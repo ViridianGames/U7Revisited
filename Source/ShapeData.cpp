@@ -114,6 +114,37 @@ namespace
 		return hinge;
 	}
 
+	// 8 pixels per tile. Top is width x depth, front is width x height, right is height x depth.
+	void SetFaceRectToFootprint(Rectangle& rect, int shape, int face)
+	{
+		if (shape < 0 || shape >= static_cast<int>(g_objectDataTable.size()))
+			return;
+		const ObjectData& objectData = g_objectDataTable[static_cast<size_t>(shape)];
+		const float w = objectData.m_width * 8.0f;
+		const float h = objectData.m_height * 8.0f;
+		const float d = objectData.m_depth * 8.0f;
+		if (face == 0)
+			rect = Rectangle{ 0.0f, 0.0f, w, d };
+		else if (face == 1)
+			rect = Rectangle{ 0.0f, 0.0f, w, h };
+		else
+			rect = Rectangle{ 0.0f, 0.0f, h, d };
+	}
+
+	// Atlas is twice the packed faces so hidden UVs (0.75–1) stay in cleared texels.
+	void CuboidAtlasPixelSize(const Rectangle& top, const Rectangle& front, const Rectangle& right, int& outW, int& outH)
+	{
+		const int topW = std::max(1, static_cast<int>(top.width));
+		const int topH = std::max(1, static_cast<int>(top.height));
+		const int frontH = std::max(1, static_cast<int>(front.height));
+		const int rightW = std::max(1, static_cast<int>(right.width));
+		const int rightH = std::max(1, static_cast<int>(right.height));
+		const int packedW = topW + 1 + rightW;
+		const int packedH = std::max(topH + 1 + frontH, rightH);
+		outW = packedW * 2;
+		outH = packedH * 2;
+	}
+
 	// Nearest flag mast (shape 713) in neighboring chunks; nullptr if none in range.
 	U7Object* FindNearestFlagPost(Vector3 flagPos)
 	{
@@ -635,6 +666,13 @@ void ShapeData::Deserialize(ifstream& inStream)
 
 void ShapeData::ResetTopTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_topTextureRect, m_shape, 0);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
 
 	m_topTextureRect.x = 0;
@@ -647,6 +685,13 @@ void ShapeData::ResetTopTextureRect()
 
 void ShapeData::ResetFrontTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_frontTextureRect, m_shape, 1);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
 	ModTexture* source = GetCuboidSource();
 	if (source == nullptr)
@@ -664,6 +709,13 @@ void ShapeData::ResetFrontTextureRect()
 
 void ShapeData::ResetRightTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_rightTextureRect, m_shape, 2);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
 	ModTexture* source = GetCuboidSource();
 	if (source == nullptr)
@@ -749,7 +801,10 @@ void ShapeData::RebuildCuboidAtlas()
 		ReleaseModTextureImage(m_cuboidTexture.get());
 	}
 
-	Image image = GenImageColor(source->m_Image.width * 2, source->m_Image.height * 2, Color{ 0, 0, 0, 0 });
+	int atlasW = 1;
+	int atlasH = 1;
+	CuboidAtlasPixelSize(m_topTextureRect, m_frontTextureRect, m_rightTextureRect, atlasW, atlasH);
+	Image image = GenImageColor(atlasW, atlasH, Color{ 0, 0, 0, 0 });
 	m_cuboidTexture = std::make_unique<ModTexture>(image);
 }
 
@@ -767,10 +822,18 @@ bool ShapeData::SetCuboidTexturePath(const std::string& path)
 		return false;
 	}
 
+	// Each face covers the footprint in that direction, not the whole image.
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_topTextureRect, m_shape, 0);
+		SetFaceRectToFootprint(m_frontTextureRect, m_shape, 1);
+		SetFaceRectToFootprint(m_rightTextureRect, m_shape, 2);
+	}
+
+	SafeAndSane();
 	RebuildCuboidAtlas();
 	if (m_cuboidTexture != nullptr)
 	{
-		SafeAndSane();
 		UpdateTextures();
 	}
 	return true;
@@ -892,15 +955,24 @@ void ShapeData::UpdateTextures()
 	if (!g_shapeTable[m_shape][m_frame].IsValid())
 		return;
 
+	SafeAndSane();
+
+	// Grow the atlas when a face rect no longer fits. Hidden UVs need the doubled size.
+	int needW = 1;
+	int needH = 1;
+	CuboidAtlasPixelSize(m_topTextureRect, m_frontTextureRect, m_rightTextureRect, needW, needH);
+	if (m_cuboidTexture == nullptr
+		|| m_cuboidTexture->m_Image.width < needW
+		|| m_cuboidTexture->m_Image.height < needH)
+	{
+		RebuildCuboidAtlas();
+	}
+
 	// If cuboid texture hasn't been created yet, skip update
 	if (m_cuboidTexture == nullptr)
 		return;
 
 	//  Fixup the texture for this object.
-	ObjectData* objectData = &g_objectDataTable[m_shape];
-
-	SafeAndSane();
-
 	ModTexture* source = GetCuboidSource();
 	if (source == nullptr || source->m_Image.data == nullptr)
 	{

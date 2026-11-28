@@ -1020,10 +1020,6 @@ void ShapeEditorState::Update()
 				shapeData.m_Scaling = frame0Data.m_Scaling;
 				shapeData.m_TweakPos = frame0Data.m_TweakPos;
 
-				shapeData.m_topTextureRect = frame0Data.m_topTextureRect;
-				shapeData.m_frontTextureRect = frame0Data.m_frontTextureRect;
-				shapeData.m_rightTextureRect = frame0Data.m_rightTextureRect;
-
 				for (int side = 0; side < static_cast<int>(CuboidSides::CUBOID_LAST); ++side)
 					shapeData.m_sideTextures[side] = frame0Data.m_sideTextures[side];
 
@@ -1040,6 +1036,10 @@ void ShapeEditorState::Update()
 				shapeData.m_pointerFrame = frame0Data.m_pointerFrame;
 				shapeData.m_luaScript = frame0Data.m_luaScript;
 				AssignCuboidTexture(shapeData, frame0Data.m_cuboidTexturePath);
+				// Assign expands the rects to the texture. Put frame 0's crops back after that.
+				shapeData.m_topTextureRect = frame0Data.m_topTextureRect;
+				shapeData.m_frontTextureRect = frame0Data.m_frontTextureRect;
+				shapeData.m_rightTextureRect = frame0Data.m_rightTextureRect;
 
 				// Keep editor model/script iterators in sync so Next/Prev stay correct.
 				for (auto node = g_ResourceManager->m_ModelList.begin();
@@ -1105,6 +1105,10 @@ void ShapeEditorState::Update()
 		}
 	}
 
+	ModTexture* cuboidLimitSource = shapeData.GetCuboidSource();
+	const int cuboidLimitW = (cuboidLimitSource != nullptr) ? cuboidLimitSource->width : 0;
+	const int cuboidLimitH = (cuboidLimitSource != nullptr) ? cuboidLimitSource->height : 0;
+
 	if (m_currentGui->GetActiveElementID() == GE_TOPXMINUSBUTTON)
 	{
 		if (shapeData.m_topTextureRect.x + shapeData.m_topTextureRect.width - 1 >= 0)
@@ -1114,7 +1118,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_TOPXPLUSBUTTON)
 	{
-		if (shapeData.m_topTextureRect.x + shapeData.m_topTextureRect.width < shapeData.m_texture->width)
+		if (shapeData.m_topTextureRect.x + shapeData.m_topTextureRect.width < cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_topTextureRect.x++;
 		}
@@ -1128,7 +1132,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_TOPYPLUSBUTTON)
 	{
-		if (shapeData.m_topTextureRect.y + shapeData.m_topTextureRect.height < shapeData.m_texture->height)
+		if (shapeData.m_topTextureRect.y + shapeData.m_topTextureRect.height < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_topTextureRect.y++;
 		}
@@ -1142,7 +1146,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_TOPWIDTHPLUSBUTTON)
 	{
-		if (shapeData.m_topTextureRect.x + shapeData.m_topTextureRect.width <= shapeData.m_texture->width)
+		if (shapeData.m_topTextureRect.x + shapeData.m_topTextureRect.width <= cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_topTextureRect.width++;
 		}
@@ -1156,7 +1160,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_TOPHEIGHTPLUSBUTTON)
 	{
-		if (shapeData.m_topTextureRect.y + shapeData.m_topTextureRect.height < shapeData.m_texture->height)
+		if (shapeData.m_topTextureRect.y + shapeData.m_topTextureRect.height < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_topTextureRect.height++;
 		}
@@ -1171,7 +1175,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_FRONTXPLUSBUTTON)
 	{
-		if (shapeData.m_frontTextureRect.x + shapeData.m_frontTextureRect.width + 1 < shapeData.m_texture->width)
+		if (shapeData.m_frontTextureRect.x + shapeData.m_frontTextureRect.width + 1 < cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_frontTextureRect.x++;
 		}
@@ -1185,7 +1189,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_FRONTYPLUSBUTTON)
 	{
-		if (shapeData.m_frontTextureRect.y + shapeData.m_frontTextureRect.height < shapeData.m_texture->height)
+		if (shapeData.m_frontTextureRect.y + shapeData.m_frontTextureRect.height < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_frontTextureRect.y++;
 		}
@@ -1199,7 +1203,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_FRONTWIDTHPLUSBUTTON)
 	{
-		if (shapeData.m_frontTextureRect.x + shapeData.m_frontTextureRect.width < shapeData.m_texture->width)
+		if (shapeData.m_frontTextureRect.x + shapeData.m_frontTextureRect.width < cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_frontTextureRect.width++;
 		}
@@ -1213,7 +1217,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_FRONTHEIGHTPLUSBUTTON)
 	{
-		if (shapeData.m_frontTextureRect.y + shapeData.m_frontTextureRect.height < shapeData.m_texture->height)
+		if (shapeData.m_frontTextureRect.y + shapeData.m_frontTextureRect.height < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_frontTextureRect.height++;
 		}
@@ -1228,7 +1232,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_RIGHTXPLUSBUTTON)
 	{
-		if (shapeData.m_rightTextureRect.x + shapeData.m_rightTextureRect.width + 1 < shapeData.m_texture->width)
+		if (shapeData.m_rightTextureRect.x + shapeData.m_rightTextureRect.width + 1 < cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_rightTextureRect.x++;
 		}
@@ -1242,7 +1246,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_RIGHTYPLUSBUTTON)
 	{
-		if (shapeData.m_rightTextureRect.y + shapeData.m_rightTextureRect.height + 1 < shapeData.m_texture->height)
+		if (shapeData.m_rightTextureRect.y + shapeData.m_rightTextureRect.height + 1 < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_rightTextureRect.y++;
 		}
@@ -1256,7 +1260,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_RIGHTWIDTHPLUSBUTTON)
 	{
-		if (shapeData.m_rightTextureRect.x + shapeData.m_rightTextureRect.width < shapeData.m_texture->width)
+		if (shapeData.m_rightTextureRect.x + shapeData.m_rightTextureRect.width < cuboidLimitW)
 		{
 			somethingChanged = true; shapeData.m_rightTextureRect.width++;
 		}
@@ -1270,7 +1274,7 @@ void ShapeEditorState::Update()
 	}
 	if (m_currentGui->GetActiveElementID() == GE_RIGHTHEIGHTPLUSBUTTON)
 	{
-		if (shapeData.m_rightTextureRect.y + shapeData.m_rightTextureRect.height + 1 < shapeData.m_texture->height)
+		if (shapeData.m_rightTextureRect.y + shapeData.m_rightTextureRect.height + 1 < cuboidLimitH)
 		{
 			somethingChanged = true; shapeData.m_rightTextureRect.height++;
 		}

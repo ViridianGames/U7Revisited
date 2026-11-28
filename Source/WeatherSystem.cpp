@@ -111,7 +111,7 @@ namespace
 	constexpr float kSunGoldenElDeg = 4.0f;
 	constexpr float kSunWarmthElDeg = kSunGoldenElDeg;
 	constexpr float kMoonWarmthElDeg = 15.0f;
-	constexpr float kPlanetRadius = 0.22f;
+	constexpr float kPlanetRadius = .44f;
 	constexpr float kSunDiscRadius = 3.6f;
 	constexpr float kSunCoronaRadius = 9.0f; // soft radial falloff (replaces hard halo disc)
 	constexpr float kSunAngularRadiusDeg = (kSunDiscRadius / kCelestialRadius) * (180.0f / PI);
@@ -4023,6 +4023,7 @@ void WeatherSystem::BuildConstellationDirections()
 			const float oxDeg = ur * c.scaleDeg;
 			const float oyDeg = vr * c.scaleDeg;
 			s.restDir = ExpMapOnSphere(center, east, north, DegToRad(oxDeg), DegToRad(oyDeg));
+			s.size *= 1.5;
 		}
 	}
 }
@@ -4131,7 +4132,7 @@ void WeatherSystem::BuildProceduralStars()
 			mag = std::max(mag, 0.72f + 0.10f * Hash01(chosen, 89));
 		}
 		star.mag = mag;
-		star.size = size;
+		star.size = size * 1.25;
 		star.tint = tint;
 		star.omega = 1.2f + 6.5f * Hash01(chosen, 71);
 		star.phase = Hash01(chosen, 73) * (2.0f * PI);

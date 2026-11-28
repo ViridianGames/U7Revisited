@@ -87,7 +87,9 @@ public:
 	ModTexture* GetCuboidSource();
 	Texture* GetCuboidSourceTexture();
 
-	// Empty path restores the sprite. Does not reset the face rects.
+	// Empty path restores the sprite and clamps the face rects to it.
+	// A loaded texture sets each face to the footprint in that direction, 8 pixels
+	// per tile, from the texture origin. A 1x5x1 is top 8x8, front 8x40, right 40x8.
 	// Returns false when a non-empty path cannot be loaded (the previous path stays).
 	bool SetCuboidTexturePath(const std::string& path);
 	bool LoadCuboidSource();

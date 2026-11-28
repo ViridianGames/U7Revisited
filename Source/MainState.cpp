@@ -988,6 +988,322 @@ void MainState::HandleEscapeKey()
 	}
 }
 
+namespace
+{
+	// World shells. DrawSphere only: an additive rlgl pass in this same spot
+	// left the world framebuffer black.
+	constexpr int kFireworkSlots = 8;
+	constexpr int kFireworkSparks = 24;
+	constexpr float kFireworkFuseSeconds = 3.0f;
+
+	struct FireworkSpark
+	{
+		Vector3 pos{ 0.0f, 0.0f, 0.0f };
+		Vector3 vel{ 0.0f, 0.0f, 0.0f };
+		float life = 0.0f;
+		float duration = 1.0f;
+	};
+
+	struct FireworkShell
+	{
+		bool active = false;
+		bool launched = false;
+		bool bursting = false;
+		bool highBurst = false;
+		Vector3 pos{ 0.0f, 0.0f, 0.0f };
+		Vector3 vel{ 0.0f, 0.0f, 0.0f };
+		Vector3 burstPos{ 0.0f, 0.0f, 0.0f };
+		float fuse = 0.0f;
+		float age = 0.0f;
+		float riseTime = 0.7f;
+		float apex = 5.0f;
+		float burstAge = 0.0f;
+		float burstTime = 1.0f;
+		Color color{ 255, 40, 40, 255 };
+		FireworkSpark sparks[kFireworkSparks]{};
+	};
+
+	FireworkShell g_fireworkShells[kFireworkSlots]{};
+	int g_fireworkColorIndex = 0;
+
+	const Color kFireworkColors[3] = {
+		{ 255, 40, 40, 255 },
+		{ 255, 214, 32, 255 },
+		{ 48, 110, 255, 255 },
+	};
+	const char* kFireworkColorNames[3] = { "Red", "Yellow", "Blue" };
+
+	float FireworkRand()
+	{
+		return static_cast<float>(GetRandomValue(0, 10000)) / 10000.0f;
+	}
+
+	// Ortho fovy is the full view height in world units. World-up is about
+	// 0.82 of screen-up on the diagonal camera. Spend most of that height
+	// and leave the top for the starburst.
+	float FireworkIsoApex()
+	{
+		const float halfH = (g_camera.projection == CAMERA_ORTHOGRAPHIC)
+			? std::max(6.0f, g_camera.fovy * 0.5f)
+			: 8.0f;
+		const float toTop = (halfH + 1.1f) / 0.82f;
+		const float safe = toTop - 3.2f;
+		return std::clamp(safe * 0.85f, 6.0f, 18.0f);
+	}
+
+	Vector3 FireworkGroundPoint(bool& ok)
+	{
+		ok = false;
+		float planeY = g_camera.target.y;
+		Vector3 feet = g_camera.target;
+		if (g_Player)
+		{
+			if (U7Object* avatar = g_Player->GetAvatarObject())
+			{
+				planeY = avatar->m_Pos.y;
+				feet = avatar->m_Pos;
+				feet.y = planeY;
+			}
+		}
+
+		Vector3 dir = Vector3Subtract(g_camera.target, g_camera.position);
+		if (Vector3LengthSqr(dir) < 0.0001f)
+		{
+			dir = Vector3{ 0.0f, -1.0f, 0.0f };
+		}
+		dir = Vector3Normalize(dir);
+
+		Vector3 hit = feet;
+		bool hitGround = false;
+		if (fabsf(dir.y) > 0.05f)
+		{
+			const float t = (planeY - g_camera.position.y) / dir.y;
+			if (t > 0.25f && t < 120.0f)
+			{
+				hit = Vector3Add(g_camera.position, Vector3Scale(dir, t));
+				hit.y = planeY;
+				hitGround = true;
+			}
+		}
+
+		// Looking level or up: the view ray never meets the stand plane.
+		if (!hitGround)
+		{
+			Vector3 flat{ dir.x, 0.0f, dir.z };
+			if (Vector3LengthSqr(flat) < 0.0001f)
+			{
+				flat = Vector3{ 0.0f, 0.0f, 1.0f };
+			}
+			flat = Vector3Normalize(flat);
+			hit = Vector3Add(feet, Vector3Scale(flat, g_firstPersonEnabled ? 10.0f : 0.0f));
+			hit.y = planeY;
+		}
+
+		if (!g_firstPersonEnabled)
+		{
+			// Sit in front of the look-at so the shell is not inside the Avatar.
+			Vector3 toCam{
+				g_camera.position.x - hit.x,
+				0.0f,
+				g_camera.position.z - hit.z
+			};
+			if (Vector3LengthSqr(toCam) > 0.01f)
+			{
+				toCam = Vector3Normalize(toCam);
+				hit = Vector3Add(hit, Vector3Scale(toCam, 2.0f));
+			}
+		}
+
+		if (hit.x < 1.0f || hit.z < 1.0f || hit.x >= 3071.0f || hit.z >= 3071.0f)
+		{
+			return hit;
+		}
+		hit.y = planeY + 0.05f;
+		ok = true;
+		return hit;
+	}
+
+	void PlaceTestFirework()
+	{
+		bool ok = false;
+		const Vector3 ground = FireworkGroundPoint(ok);
+		if (!ok)
+		{
+			AddConsoleString("Firework missed the ground.");
+			return;
+		}
+
+		FireworkShell* slot = nullptr;
+		for (FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				slot = &shell;
+				break;
+			}
+		}
+		if (!slot)
+		{
+			slot = &g_fireworkShells[0];
+		}
+
+		const int colorIndex = g_fireworkColorIndex % 3;
+		g_fireworkColorIndex = (g_fireworkColorIndex + 1) % 3;
+
+		*slot = FireworkShell{};
+		slot->active = true;
+		slot->pos = ground;
+		slot->fuse = kFireworkFuseSeconds;
+		slot->color = kFireworkColors[colorIndex];
+		AddConsoleString(std::string(kFireworkColorNames[colorIndex]) + " firework set. Goes off in 3 seconds.");
+	}
+
+	void UpdateTestFireworks(float dt)
+	{
+		if (dt < 0.0f)
+		{
+			dt = 0.0f;
+		}
+
+		for (FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				continue;
+			}
+
+			if (!shell.launched)
+			{
+				shell.fuse -= dt;
+				if (shell.fuse > 0.0f)
+				{
+					continue;
+				}
+				shell.launched = true;
+				shell.highBurst = g_firstPersonEnabled;
+				shell.apex = shell.highBurst ? 32.0f : FireworkIsoApex();
+				shell.riseTime = shell.highBurst ? 1.25f : std::clamp(shell.apex / 11.0f, 0.75f, 1.15f);
+				shell.age = 0.0f;
+				const float drift = 0.2f + 0.45f * FireworkRand();
+				const float ang = FireworkRand() * 2.0f * PI;
+				shell.vel = Vector3{
+					std::cos(ang) * drift,
+					shell.apex / shell.riseTime,
+					std::sin(ang) * drift
+				};
+			}
+
+			if (!shell.bursting)
+			{
+				shell.age += dt;
+				shell.pos = Vector3Add(shell.pos, Vector3Scale(shell.vel, dt));
+				if (shell.age >= shell.riseTime)
+				{
+					shell.bursting = true;
+					shell.burstPos = shell.pos;
+					shell.burstAge = 0.0f;
+					const float scale = shell.highBurst ? 12.0f : 2.6f;
+					float longest = 0.85f;
+					for (int i = 0; i < kFireworkSparks; ++i)
+					{
+						FireworkSpark& spark = shell.sparks[i];
+						const float z = FireworkRand() * 2.0f - 1.0f;
+						const float az = FireworkRand() * 2.0f * PI;
+						const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+						const Vector3 dir{ ring * std::cos(az), z, ring * std::sin(az) };
+						const bool longRay = (i % 2) == 0;
+						const float speed = longRay
+							? scale * (0.70f + 0.40f * FireworkRand())
+							: scale * (0.32f + 0.28f * FireworkRand());
+						spark.pos = shell.pos;
+						spark.vel = Vector3Scale(dir, speed);
+						spark.duration = 0.80f + 0.35f * FireworkRand();
+						spark.life = spark.duration;
+						longest = std::max(longest, spark.duration);
+					}
+					shell.burstTime = longest + 0.05f;
+				}
+				continue;
+			}
+
+			shell.burstAge += dt;
+			const float gravity = shell.highBurst ? 9.0f : 1.6f;
+			for (FireworkSpark& spark : shell.sparks)
+			{
+				if (spark.life <= 0.0f)
+				{
+					continue;
+				}
+				spark.life -= dt;
+				if (spark.life < 0.0f)
+				{
+					spark.life = 0.0f;
+				}
+				spark.vel.y -= gravity * dt;
+				spark.pos = Vector3Add(spark.pos, Vector3Scale(spark.vel, dt));
+			}
+			if (shell.burstAge >= shell.burstTime)
+			{
+				shell.active = false;
+			}
+		}
+	}
+
+	void DrawTestFireworks()
+	{
+		for (const FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				continue;
+			}
+
+			if (!shell.launched)
+			{
+				DrawCube(
+					Vector3{ shell.pos.x, shell.pos.y + 0.12f, shell.pos.z },
+					0.46f, 0.24f, 0.46f,
+					Color{ 36, 36, 44, 255 });
+				DrawSphereEx(
+					Vector3{ shell.pos.x, shell.pos.y + 0.40f, shell.pos.z },
+					0.22f, 6, 8, shell.color);
+				continue;
+			}
+
+			if (!shell.bursting)
+			{
+				for (int i = 4; i >= 1; --i)
+				{
+					const float fade = 1.0f - static_cast<float>(i) / 5.0f;
+					const Vector3 p = Vector3Subtract(shell.pos, Vector3Scale(shell.vel, 0.045f * static_cast<float>(i)));
+					DrawSphereEx(p, 0.10f + 0.08f * fade, 5, 6, shell.color);
+				}
+				DrawSphereEx(shell.pos, shell.highBurst ? 0.45f : 0.28f, 6, 8, shell.color);
+				continue;
+			}
+
+			if (shell.burstAge < 0.14f)
+			{
+				DrawSphereEx(shell.burstPos, shell.highBurst ? 0.9f : 0.40f, 6, 8, Color{ 255, 255, 240, 255 });
+			}
+			const float sparkR = shell.highBurst ? 0.38f : 0.16f;
+			for (const FireworkSpark& spark : shell.sparks)
+			{
+				if (spark.life <= 0.0f || spark.duration <= 0.0f)
+				{
+					continue;
+				}
+				const float u = spark.life / spark.duration;
+				if (u < 0.15f)
+				{
+					continue;
+				}
+				DrawSphereEx(spark.pos, sparkR * (0.55f + 0.45f * u), 5, 6, shell.color);
+			}
+		}
+	}
+}
+
 void MainState::HandleDebugKeys()
 {
 	if (IsKeyPressed(KEY_F1))
@@ -1060,6 +1376,13 @@ void MainState::HandleDebugKeys()
 	{
 		g_LuaDebug = !g_LuaDebug;
 		AddConsoleString(g_LuaDebug ? "Lua debug mode ENABLED" : "Lua debug mode DISABLED");
+	}
+
+	// Drop a shell on the ground under the camera. It launches after the fuse.
+	// F9 is the engine's bounding-box toggle.
+	if (IsKeyPressed(KEY_F2))
+	{
+		PlaceTestFirework();
 	}
 
 	if (IsKeyPressed(KEY_F10))
@@ -3181,6 +3504,11 @@ void MainState::Update()
 		}
 	}
 
+	if (g_Engine)
+	{
+		UpdateTestFireworks(g_Engine->LastFrameInSeconds());
+	}
+
 	if (m_showObjects)
 	{
 		UpdatePoolAmbientSounds();
@@ -4165,6 +4493,8 @@ void MainState::Draw()
 		m_combatMode->DrawWorld(*this);
 
 	DrawGroundSpellTargetMarker();
+
+	DrawTestFireworks();
 
 	EndMode3D();
 
@@ -7220,7 +7550,7 @@ void MainState::BuildSandboxHelpGUI()
 
 	textY += 48;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
 								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 
