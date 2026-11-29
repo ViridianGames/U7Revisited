@@ -5209,7 +5209,7 @@ void OpenURL(const std::string& url)
 	std::system(command.c_str());
 }
 
-// Black Gate save/load wash. Exult Game_window::plasma fills a 320x200 index
+// Black Gate save/load wash. Exult Game_window::plasma fills a VGA index
 // buffer, setup_load_palette loads INTROPAL.DAT flex entry 2, and
 // cycle_load_palette rotates indices 128-207 by 4 every 75 ms. The pixels stay
 // put; the red ramp slides, which is the "inside a moongate" look. Serpent
@@ -5219,10 +5219,13 @@ namespace
 {
 
 constexpr int kPlasmaW = 320;
-constexpr int kPlasmaH = 200;
+constexpr int kPlasmaH = 180;
 constexpr int kPlasmaStart = 128;
 constexpr int kPlasmaRange = 80;
-constexpr double kPlasmaStepSeconds = 0.075;
+// One palette entry per frame. Exult steps 4 entries every 75 ms, which is
+// the same speed, but that jump reads as a chunky pop when we cannot present
+// on every tick. Missed time is dropped instead of replayed as a burst.
+constexpr double kPlasmaStepSeconds = 1.0 / 60.0;
 
 struct PlasmaLoadScreen
 {
@@ -5233,6 +5236,107 @@ struct PlasmaLoadScreen
 	unsigned char ramp[kPlasmaRange][3] = {};
 	double cycleClock = 0.0;
 };
+
+PlasmaLoadScreen g_plasma;
+std::string g_busyStatus;
+double g_lastBusyPresent = 0.0;
+bool g_busyActive = false;
+
+// Same clip the intro moongate loops (play_looping_sound_effect id 77).
+// Raylib sounds do not loop by themselves, and a load stage does not return
+// to the mixer until it finishes, so the wash keeps a stitched copy long
+// enough to cover one stage. A later paint restarts it if the plasma outlasts
+// that copy.
+constexpr int kMoongateSfxId = 77;
+constexpr double kMoongateLoopSeconds = 20.0;
+
+Sound g_moongateLoop = {};
+bool g_moongateLoopReady = false;
+bool g_moongateHeld = false;
+
+bool EnsureMoongateLoopLoaded()
+{
+	if (g_moongateLoopReady)
+	{
+		return g_moongateLoop.frameCount > 0;
+	}
+
+	g_moongateLoopReady = true;
+	const std::string path = BuildU7SfxPath(kMoongateSfxId);
+	Wave wave = LoadWave(path.c_str());
+	if (wave.data == nullptr || wave.frameCount == 0 || wave.sampleRate == 0)
+	{
+		if (wave.data != nullptr)
+		{
+			UnloadWave(wave);
+		}
+		return false;
+	}
+
+	const int bytesPerSample = wave.sampleSize / 8;
+	const int channels = wave.channels > 0 ? wave.channels : 1;
+	int repeats = 1;
+	if (bytesPerSample > 0 && (wave.sampleSize % 8) == 0)
+	{
+		const double seconds = static_cast<double>(wave.frameCount) / static_cast<double>(wave.sampleRate);
+		if (seconds > 0.05)
+		{
+			repeats = static_cast<int>(std::ceil(kMoongateLoopSeconds / seconds));
+			if (repeats < 1)
+			{
+				repeats = 1;
+			}
+		}
+	}
+
+	Wave source = wave;
+	std::vector<unsigned char> stitched;
+	if (repeats > 1)
+	{
+		const size_t srcBytes = static_cast<size_t>(wave.frameCount) * static_cast<size_t>(bytesPerSample) * static_cast<size_t>(channels);
+		stitched.resize(srcBytes * static_cast<size_t>(repeats));
+		for (int i = 0; i < repeats; ++i)
+		{
+			std::memcpy(stitched.data() + srcBytes * static_cast<size_t>(i), wave.data, srcBytes);
+		}
+		source.data = stitched.data();
+		source.frameCount = wave.frameCount * static_cast<unsigned int>(repeats);
+	}
+
+	g_moongateLoop = LoadSoundFromWave(source);
+	UnloadWave(wave);
+	return g_moongateLoop.frameCount > 0;
+}
+
+void HoldMoongateLoop()
+{
+	g_moongateHeld = true;
+	if (!g_SoundSystem || !EnsureMoongateLoopLoaded())
+	{
+		return;
+	}
+
+	const float volume = g_SoundSystem->GetGlobalSoundVolume() / 100.0f;
+	SetSoundVolume(g_moongateLoop, volume);
+	// PlaySound restarts the cursor. Only start it when the copy has finished.
+	if (!IsSoundPlaying(g_moongateLoop))
+	{
+		SetSoundPan(g_moongateLoop, 0.5f);
+		PlaySound(g_moongateLoop);
+	}
+}
+
+void StopMoongateLoop()
+{
+	if (g_moongateLoop.frameCount == 0)
+	{
+		return;
+	}
+	if (IsSoundPlaying(g_moongateLoop))
+	{
+		StopSound(g_moongateLoop);
+	}
+}
 
 void FillFallbackRamp(unsigned char ramp[kPlasmaRange][3])
 {
@@ -5430,6 +5534,7 @@ bool EnsurePlasma(PlasmaLoadScreen& screen)
 	screen.texture = LoadTextureFromImage(img);
 	if (screen.texture.id != 0)
 	{
+		// 320x180 is half of the 640x360 UI, so point sampling stays on whole pixels.
 		SetTextureFilter(screen.texture, TEXTURE_FILTER_POINT);
 	}
 	screen.cycleClock = GetTime();
@@ -5443,14 +5548,17 @@ void AdvancePlasma(PlasmaLoadScreen& screen)
 	{
 		screen.cycleClock = now;
 	}
-	const int bursts = static_cast<int>((now - screen.cycleClock) / kPlasmaStepSeconds);
-	if (bursts <= 0)
+	if (now - screen.cycleClock < kPlasmaStepSeconds)
 	{
 		return;
 	}
 
-	RotateRamp(screen.ramp, (bursts * 4) % kPlasmaRange);
-	screen.cycleClock += bursts * kPlasmaStepSeconds;
+	RotateRamp(screen.ramp, 1);
+	screen.cycleClock += kPlasmaStepSeconds;
+	if (now - screen.cycleClock > kPlasmaStepSeconds)
+	{
+		screen.cycleClock = now;
+	}
 	PaintPlasma(screen);
 	if (screen.texture.id != 0)
 	{
@@ -5458,17 +5566,11 @@ void AdvancePlasma(PlasmaLoadScreen& screen)
 	}
 }
 
-} // namespace
-
-void PresentBusyFrame(const std::string& status)
+void PaintBusyWash()
 {
-	static PlasmaLoadScreen screen;
+	HoldMoongateLoop();
 
-	const bool haveTexture = EnsurePlasma(screen);
-	if (haveTexture)
-	{
-		AdvancePlasma(screen);
-	}
+	const bool haveTexture = EnsurePlasma(g_plasma);
 
 	int screenW = GetScreenWidth();
 	int screenH = GetScreenHeight();
@@ -5478,26 +5580,95 @@ void PresentBusyFrame(const std::string& status)
 		screenH = static_cast<int>(g_Engine->m_ScreenHeight);
 	}
 
+	if (haveTexture)
+	{
+		DrawTexturePro(g_plasma.texture,
+			Rectangle{ 0, 0, static_cast<float>(g_plasma.texture.width), static_cast<float>(g_plasma.texture.height) },
+			Rectangle{ 0, 0, static_cast<float>(screenW), static_cast<float>(screenH) },
+			Vector2{ 0, 0 }, 0.0f, WHITE);
+	}
+	if (g_Font && g_Font->texture.id != 0 && !g_busyStatus.empty())
+	{
+		// Same corner as the startup console: top-left of the window.
+		const float fontSize = static_cast<float>(g_Font->baseSize);
+		DrawOutlinedText(g_Font, g_busyStatus, Vector2{ 0, 0 }, fontSize, 1, WHITE);
+	}
+}
+
+void DrawBusyFrame()
+{
+	if (EnsurePlasma(g_plasma))
+	{
+		AdvancePlasma(g_plasma);
+	}
+
 	// EndDrawing waits out the 60 fps budget. A load pump should swap and
 	// answer the window, then get back to work.
 	SetTargetFPS(0);
 	BeginDrawing();
 	ClearBackground(BLACK);
-	if (haveTexture)
-	{
-		DrawTexturePro(screen.texture,
-			Rectangle{ 0, 0, static_cast<float>(screen.texture.width), static_cast<float>(screen.texture.height) },
-			Rectangle{ 0, 0, static_cast<float>(screenW), static_cast<float>(screenH) },
-			Vector2{ 0, 0 }, 0.0f, WHITE);
-	}
-	if (g_Font && g_Font->texture.id != 0 && !status.empty())
-	{
-		// Same corner as the startup console: top-left of the window.
-		const float fontSize = static_cast<float>(g_Font->baseSize);
-		DrawOutlinedText(g_Font, status, Vector2{ 0, 0 }, fontSize, 1, WHITE);
-	}
+	PaintBusyWash();
 	EndDrawing();
 	SetTargetFPS(60);
+	g_lastBusyPresent = GetTime();
+}
+
+} // namespace
+
+void PresentBusyFrame(const std::string& status)
+{
+	g_busyStatus = status;
+	g_busyActive = true;
+	DrawBusyFrame();
+}
+
+void DrawBusyWash()
+{
+	PaintBusyWash();
+}
+
+void PumpBusyFrame(const std::string& status)
+{
+	if (!g_busyActive)
+	{
+		return;
+	}
+	if (!status.empty())
+	{
+		g_busyStatus = status;
+	}
+	if (GetTime() - g_lastBusyPresent < kPlasmaStepSeconds)
+	{
+		return;
+	}
+	DrawBusyFrame();
+}
+
+void EndBusyFrame()
+{
+	g_busyActive = false;
+}
+
+void SettlePlasmaMoongate()
+{
+	if (g_moongateHeld)
+	{
+		g_moongateHeld = false;
+		return;
+	}
+	StopMoongateLoop();
+}
+
+void ShutdownPlasmaMoongate()
+{
+	StopMoongateLoop();
+	if (g_moongateLoop.frameCount > 0)
+	{
+		UnloadSound(g_moongateLoop);
+		g_moongateLoop = {};
+	}
+	g_moongateLoopReady = false;
+	g_moongateHeld = false;
 }
 
 // Pathfinding grid update notification

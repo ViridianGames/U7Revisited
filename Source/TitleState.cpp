@@ -43,6 +43,7 @@ void TitleState::OnEnter()
 	CreateMaleFemaleGUI();
 	ClearConsole();
 	m_LastUpdate = 0;
+	m_showNewGamePlasma = false;
 	g_SoundSystem->PlayMusic(BuildU7MusicPath(22));
 }
 
@@ -137,6 +138,13 @@ void TitleState::FadeOut(float fadeTime)
 
 void TitleState::Draw()
 {
+	// The engine frame would otherwise clear the plasma PresentBusyFrame just showed.
+	if (m_showNewGamePlasma)
+	{
+		DrawBusyWash();
+		return;
+	}
+
 	rlSetBlendMode(BLEND_ALPHA);
 
 	// Shared with MainState / Conversation / Options for consistent world look.
@@ -210,15 +218,19 @@ void TitleState::CreateTitleGUI()
 	m_TitleGui->m_Font = g_SmallFont;
 
 	m_TitleGui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
-	// Taller panel (Options row + social icons); nudged up so the footer stays inside.
-	m_TitleGui->AddOctagonBox(GUI_TITLE_PANEL2, 220, 148, 200, 212, g_Borders);
+	// Height is set after the icons so the bottom inset matches the top inset.
+	const int panelY = 148;
+	auto* titlePanel = m_TitleGui->AddOctagonBox(GUI_TITLE_PANEL2, 220, panelY, 200, 1, g_Borders);
 	//m_TitleGui->AddTextArea(GUI_TITLE_TITLE, g_Font.get(), "Ultima VII: Revisited", (320 - (MeasureText("Ultima VII: Revisited", g_Font->baseSize * g_DrawScale))) / 2, 20,
 	//   (MeasureText("Ultima VII: Revisited", g_Font->baseSize * g_DrawScale)), 0, Color{255, 255, 255, 255}, true);
 
-	int y = 156;
+	int y = 166;
+	const int topInset = y - panelY;
 	int yoffset = 22;
+	// One and a half normal steps between menu groups, the footer, and the social icons.
+	int ybreak = (yoffset * 3) / 2;
 
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_START_TRINSIC_DEMO, y, "Start Trinsic Demo",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_START_TRINSIC_DEMO, y, "Start New Game",
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
@@ -228,7 +240,7 @@ void TitleState::CreateTitleGUI()
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 									 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
-	y += yoffset;
+	y += ybreak;
 
 	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_SINGLE_PLAYER, y, "Sandbox Mode",
 												 g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
@@ -241,26 +253,37 @@ void TitleState::CreateTitleGUI()
 	//                                      g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
 	y += yoffset;
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_PATREON_VILLAGE, y, "Visit Patreon Village!",
+	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_PATREON_VILLAGE, y, "Watch The Patreon Parade!",
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
-	y += yoffset;
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_CREDITS, y, "Credits",
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	y += ybreak;
 
-	y += yoffset;
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_OPTIONS, y, "Options",
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	auto stretchWidth = [](const char* label) -> int
+	{
+		const float textWidth = float(MeasureText(label, g_SmallFont->baseSize));
+		return int(g_ActiveButtonL->m_sourceRect.width + textWidth + g_ActiveButtonR->m_sourceRect.width);
+	};
+	const int creditsW = stretchWidth("Credits");
+	const int optionsW = stretchWidth("Options");
+	const int quitW = stretchWidth("Quit");
+	const int footerGap = 8;
+	const int footerW = creditsW + optionsW + quitW + footerGap * 2;
+	int footerX = int((g_Engine->m_RenderWidth - footerW) / 2.0f);
 
-	y += yoffset;
-	m_TitleGui->AddStretchButtonCentered(GUI_TITLE_BUTTON_QUIT, y, "Quit",
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
-	                                     g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, "Credits",
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	footerX += creditsW + footerGap;
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_OPTIONS, footerX, y, optionsW, "Options",
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	footerX += optionsW + footerGap;
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_QUIT, footerX, y, quitW, "Quit",
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
+	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 
-	y += 16;
+	y += ybreak;
 	Texture* githubIcon = g_ResourceManager->GetTexture("Images/GUI/github.png");
 
 	Texture* youtubeIcon = g_ResourceManager->GetTexture("Images/GUI/youtube.png");
@@ -276,6 +299,9 @@ void TitleState::CreateTitleGUI()
 
 	Texture* kofiIcon = g_ResourceManager->GetTexture("Images/GUI/kofi.png");
 	m_TitleGui->AddIconButton(GUI_TITLE_BUTTON_KOFI, kofiIcon, 378, y, 0, 0, githubIcon->width, githubIcon->height);
+
+	const int socialBottom = y + githubIcon->height;
+	titlePanel->SetSize(200, (socialBottom + topInset) - panelY);
 
 	m_TitleGui->m_Active = true;
 
@@ -395,6 +421,18 @@ void TitleState::UpdateTitle()
 		m_fadingOut = false;
 		m_fadeState = FadeState::FADE_NONE;
 		m_currentFadeAlpha = 255; // hand off black to the next state
+		// New game holds the red moongate plasma before the world fades in.
+		// The parade and any other fade still leave immediately.
+		if (m_targetState == STATE_MAINSTATE)
+		{
+			MainState* mainState = dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE));
+			if (mainState)
+			{
+				mainState->m_newGamePlasmaUntil = GetTime() + 3.0;
+				m_showNewGamePlasma = true;
+				PresentBusyFrame("");
+			}
+		}
 		g_StateMachine->MakeStateTransition(m_targetState);
 	}
 
@@ -439,7 +477,7 @@ void TitleState::UpdateTitle()
 			m_fadingOut = true;
 			FadeOut(1.5);
 			m_TitleGui->m_AcceptingInput = false;
-			m_targetState = STATE_PATREONVILLAGESTATE;
+			m_targetState = STATE_PATREONPARADESTATE;
 		}
 	}
 
@@ -476,7 +514,9 @@ void TitleState::UpdateTitle()
 
 		m_fadingOut = true;
 		FadeOut(1.5);
-		dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE))->m_gameMode = MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO;
+		MainState* mainState = dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE));
+		mainState->m_gameMode = MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO;
+		mainState->m_loadOnEntry = false;
 		m_TitleGui->m_AcceptingInput = false;
 		m_MaleFemaleGui->m_AcceptingInput = false;
 		m_targetState = STATE_MAINSTATE;

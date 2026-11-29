@@ -105,6 +105,8 @@ public:
    float m_fadeTime = 0;
    unsigned char m_currentFadeAlpha = 255;
    bool m_fadingOut = false;
+   // One frame of plasma after the new-game fade, before MainState takes over.
+   bool m_showNewGamePlasma = false;
 
    int m_targetState = 0;
 

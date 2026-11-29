@@ -215,27 +215,25 @@ void LoadingState::Update()
 
 void LoadingState::Draw()
 {
-	BeginTextureMode(g_guiRenderTarget);
-
-	ClearBackground(BLACK);
-
 	if (m_loadingFailed == true)
 	{
+		BeginTextureMode(g_guiRenderTarget);
+		ClearBackground(BLACK);
 		std::string missingDataText = "Ultima VII files not found.  They should go into the " + g_Engine->m_EngineConfig.GetString("data_path") + " folder.";
 		DrawTextEx(*g_SmallFont, missingDataText.c_str(), Vector2{0, 0}, g_SmallFont->baseSize, 1, WHITE);
 		DrawTextEx(*g_SmallFont, "Press ESC to exit.", Vector2{ 0, g_SmallFont->baseSize * 2.0f }, g_SmallFont->baseSize, 1, WHITE);
-	}
-	else
-	{
-		DrawConsole();
+		EndTextureMode();
+
+		DrawTexturePro(g_guiRenderTarget.texture,
+			{ 0, 0, float(g_guiRenderTarget.texture.width), float(g_guiRenderTarget.texture.height) },
+			{ 0, float(g_Engine->m_ScreenHeight), float(g_Engine->m_ScreenWidth), -float(g_Engine->m_ScreenHeight) },
+			{ 0, 0 }, 0, WHITE);
+		return;
 	}
 
-	EndTextureMode();
-
-	DrawTexturePro(g_guiRenderTarget.texture,
-		{ 0, 0, float(g_guiRenderTarget.texture.width), float(g_guiRenderTarget.texture.height) },
-		{ 0, float(g_Engine->m_ScreenHeight), float(g_Engine->m_ScreenWidth), -float(g_Engine->m_ScreenHeight) },
-		{ 0, 0 }, 0, WHITE);
+	// The load stages run inside Update, which already showed the plasma.
+	// Drawing the console here covered it for one frame between each stage.
+	DrawBusyWash();
 }
 
 
@@ -450,9 +448,11 @@ void LoadingState::UpdateLoading()
 	}
 	else
 	{
+		EndBusyFrame();
 		return;
 	}
 
+	EndBusyFrame();
 	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }
 
@@ -595,6 +595,7 @@ void LoadingState::LoadIFIX()
 	{
 		for (int superchunkx = 0; superchunkx < 12; ++superchunkx)
 		{
+			PumpBusyFrame();
 			std::stringstream ss;
 			int thissuperchunk = superchunkx + (superchunky * 12);
 			if (thissuperchunk < 16)
@@ -930,6 +931,7 @@ void LoadingState::LoadFaces()
 
 	for (int thisShape = 0; thisShape < shapeEntryMap.size(); ++thisShape)
 	{
+		PumpBusyFrame();
 		//  The next 874 entries (150-1023) are objects.
 
 		//  Read the shape data.
@@ -1068,6 +1070,7 @@ void LoadingState::MakeMap()
 	{
 		for (int j = 0; j < 192; ++j)
 		{
+			PumpBusyFrame();
 			int chunkid = g_chunkTypeMap[i][j];
 			for (int k = 0; k < 16; ++k)
 			{
@@ -1710,6 +1713,7 @@ void LoadingState::CreateShapeTable()
 
 	for (int thisShape = 150; thisShape < 1024; ++thisShape)
 	{
+		PumpBusyFrame();
 		//  The next 874 entries (150-1023) are objects.
 
 		//  Read the shape data.
@@ -1958,6 +1962,7 @@ void LoadingState::LoadSprites()
 	// Process each sprite shape (same format as SHAPES.VGA)
 	for (int thisSprite = 0; thisSprite < spriteEntryMap.size() && thisSprite < 32; ++thisSprite)
 	{
+		PumpBusyFrame();
 		if (spriteEntryMap[thisSprite].offset == 0 && spriteEntryMap[thisSprite].length == 0)
 		{
 			continue; // Empty entry
@@ -2347,6 +2352,7 @@ void LoadingState::LoadModels()
 
 	for (const auto& entry : directory_iterator(directoryPath))
 	{
+		PumpBusyFrame();
         if (entry.is_regular_file())
 		{
             std::string ext = entry.path().extension().string();
@@ -2690,7 +2696,7 @@ void LoadingState::LoadInitialGameState()
 					thisNPC.magic = 0;
 					initialMana = 0;
 				}
-				(void)scheduleType; // current schedule; activity comes from schedule.dat / acty
+				// Kept for restore below. Exult restore_schedule uses this byte, not schedule.dat.
 
 				thisNPC.id = ReadU8(subFiles);
 				thisNPC.id = i;
@@ -2743,8 +2749,10 @@ void LoadingState::LoadInitialGameState()
 					g_NPCData[thisNPC.id]->m_equipment[static_cast<EquipmentSlot>(slot)] = -1;
 				}
 
-				// Initialize activity tracking (-1 = no activity)
-				g_NPCData[thisNPC.id]->m_currentActivity = -1;
+				// npc.dat schedule_type is the activity already in progress.
+				// Wait (15) is a plot hold: schedule.dat must not relocate him.
+				g_NPCData[thisNPC.id]->m_currentActivity =
+					(scheduleType <= 31) ? (int)scheduleType : -1;
 				g_NPCData[thisNPC.id]->m_lastActivity = -1;
 
 				g_objectList[nextID].get()->NPCInit(g_NPCData[thisNPC.id].get());

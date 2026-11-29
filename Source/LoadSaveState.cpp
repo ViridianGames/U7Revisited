@@ -327,6 +327,7 @@ void LoadSaveState::Update()
 		}
 		else
 		{
+			EndBusyFrame();
 			std::string error = GameSerializer::GetLastError();
 			Log("LoadSaveState::Update - ERROR: Failed to load game - " + error);
 			AddConsoleString("Load failed: " + error, RED);

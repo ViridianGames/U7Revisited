@@ -236,6 +236,21 @@ void U7Player::LoadFromJson(const json& j)
 			m_AvatarObject->m_Direction.y = j["direction"][1];
 			m_AvatarObject->m_Direction.z = j["direction"][2];
 		}
+
+		// NPCInit gives the Avatar 7.5 and everyone else 5. Joining copies the
+		// Avatar speed; a load restores the party list without going through that.
+		const float partySpeed = m_AvatarObject->m_speed;
+		for (int npcId : m_PartyMemberIDs)
+		{
+			if (npcId == 0)
+				continue;
+			auto npcIt = g_NPCData.find(npcId);
+			if (npcIt == g_NPCData.end() || !npcIt->second)
+				continue;
+			auto objIt = g_objectList.find(npcIt->second->m_objectID);
+			if (objIt != g_objectList.end() && objIt->second)
+				objIt->second->m_speed = partySpeed;
+		}
 	}
 }
 

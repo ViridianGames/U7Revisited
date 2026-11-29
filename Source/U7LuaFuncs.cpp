@@ -1738,6 +1738,53 @@ static int ResolveFindNearbyRef(int ref)
     return ref;
 }
 
+// World objects live in g_chunkObjectMap. A shape search used to walk all
+// 238k objects; a waiter starting up does that dozens of times and stalls
+// the frame. Visit only chunks the Chebyshev window can reach.
+template <typename Fn>
+static void ForObjectsNear(float worldX, float worldZ, int tiles, Fn&& visit)
+{
+    if (tiles < 0)
+    {
+        tiles = 0;
+    }
+    const int refX = static_cast<int>(std::floor(worldX));
+    const int refZ = static_cast<int>(std::floor(worldZ));
+    auto floorDiv = [](int value, int denom) -> int
+    {
+        int quot = value / denom;
+        const int rem = value % denom;
+        if (rem != 0 && value < 0)
+        {
+            --quot;
+        }
+        return quot;
+    };
+    // +1 tile: the distance tests truncate a float delta, so a hit can sit
+    // just across the chunk edge from floor(ref) +/- tiles.
+    int minCX = floorDiv(refX - tiles - 1, 16);
+    int maxCX = floorDiv(refX + tiles + 1, 16);
+    int minCZ = floorDiv(refZ - tiles - 1, 16);
+    int maxCZ = floorDiv(refZ + tiles + 1, 16);
+    if (minCX < 0) minCX = 0;
+    if (minCZ < 0) minCZ = 0;
+    if (maxCX > 191) maxCX = 191;
+    if (maxCZ > 191) maxCZ = 191;
+    for (int cz = minCZ; cz <= maxCZ; ++cz)
+    {
+        for (int cx = minCX; cx <= maxCX; ++cx)
+        {
+            for (U7Object* obj : g_chunkObjectMap[cx][cz])
+            {
+                if (obj)
+                {
+                    visit(obj);
+                }
+            }
+        }
+    }
+}
+
 // Exult intrinsic 0x35: find_nearby
 // Finds objects near a reference object, filtered by shape and distance.
 // Accepts Exult (ref, shape, dist, mask) or reversed (mask, dist, shape, ref).
@@ -1766,20 +1813,19 @@ static int LuaFindNearby(lua_State *L)
 
     Vector3 refPos = refObj->GetPos();
 
-    for (const auto& pair : g_objectList)
+    ForObjectsNear(refPos.x, refPos.z, distance, [&](U7Object* obj)
     {
-        int objId = pair.first;
-        U7Object* obj = pair.second.get();
-        if (!obj || objId == objectref)
-            continue;
+        const int objId = obj->m_ID;
+        if (objId == objectref)
+            return;
         if (obj->m_isContained)
-            continue;
+            return;
         // remove_item leftovers stay in g_objectList until purge.
         if (obj->GetIsDead())
-            continue;
+            return;
 
         if (!anyShape && obj->m_ObjectType != shape)
-            continue;
+            return;
 
         // Chebyshev distance on horizontal XZ (U7 tile distance)
         Vector3 objPos = obj->GetPos();
@@ -1787,11 +1833,11 @@ static int LuaFindNearby(lua_State *L)
         int dz = (int)std::abs(objPos.z - refPos.z);
         int dist = (dx > dz) ? dx : dz;
         if (dist > distance)
-            continue;
+            return;
 
         lua_pushinteger(L, objId);
         lua_rawseti(L, -2, tableIndex++);
-    }
+    });
 
     if (g_LuaDebug)
         NPCDebugPrint("LUA: find_nearby found " + std::to_string(tableIndex - 1) + " object(s)");
@@ -2999,20 +3045,20 @@ static int LuaFindNearest(lua_State *L)
     Vector3 source_pos = g_objectList[object_id]->GetPos();
     int closest_id = -1;
     int best_dist_sq = max_distance * max_distance + 1;
+    // Negative distances only accept a tile or two under the test above.
+    const int reach = max_distance < 0 ? 1 : max_distance;
 
-    // Search all objects for nearest match
-    for (const auto& pair : g_objectList)
+    ForObjectsNear(source_pos.x, source_pos.z, reach, [&](U7Object* candidate)
     {
-        int candidate_id = pair.first;
-        U7Object* candidate = pair.second.get();
+        const int candidate_id = candidate->m_ID;
 
         // Skip self
         if (candidate_id == object_id)
-            continue;
+            return;
 
         // Check if shape matches (or shape == -1 for any object)
         if (shape != -1 && candidate->m_ObjectType != shape)
-            continue;
+            return;
 
         // Calculate distance squared (Chebyshev-ish, but using actual distance for better accuracy)
         Vector3 candidate_pos = candidate->GetPos();
@@ -3027,7 +3073,7 @@ static int LuaFindNearest(lua_State *L)
             best_dist_sq = dist_sq;
             closest_id = candidate_id;
         }
-    }
+    });
 
     if (closest_id == -1)
     {
@@ -6429,21 +6475,21 @@ static int LuaFindNearestObjectOfShape(lua_State *L)
     Vector3 npcPos = npc->GetPos();
     float minDistance = 999999.0f;
     int nearestObjectId = -1;
+    // Workplace props (anvil, bed, counter). Farther than this is another town.
+    constexpr int kNearestObjectTiles = 64;
 
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, kNearestObjectTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (obj && obj->m_ObjectType == shape_id)
+        if (obj->m_ObjectType != shape_id)
+            return;
+        Vector3 objPos = obj->GetPos();
+        float distance = Vector3Distance(npcPos, objPos);
+        if (distance < minDistance && distance <= (float)kNearestObjectTiles)
         {
-            Vector3 objPos = obj->GetPos();
-            float distance = Vector3Distance(npcPos, objPos);
-            if (distance < minDistance)
-            {
-                minDistance = distance;
-                nearestObjectId = obj->m_ID;
-            }
+            minDistance = distance;
+            nearestObjectId = obj->m_ID;
         }
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6522,22 +6568,21 @@ static int LuaFindNearestBed(lua_State *L)
     float minDistanceSq = 1e30f;
     int nearestObjectId = -1;
 
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, (int)kMaxBedSearchTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (!obj || !isBedShape(obj->m_ObjectType))
-            continue;
+        if (!isBedShape(obj->m_ObjectType))
+            return;
         if (claimed.count(obj->m_ID))
-            continue;
+            return;
         Vector3 objPos = obj->GetPos();
         const float dx = objPos.x - npcPos.x;
         const float dz = objPos.z - npcPos.z;
         const float distSq = dx * dx + dz * dz;
         if (distSq > kMaxBedSearchTilesSq || distSq >= minDistanceSq)
-            continue;
+            return;
         minDistanceSq = distSq;
         nearestObjectId = obj->m_ID;
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6598,22 +6643,21 @@ static int LuaFindNearestChair(lua_State *L)
     float minDistanceSq = 1e30f;
     int nearestObjectId = -1;
 
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, (int)kMaxChairSearchTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (!obj || !isChairShape(obj->m_ObjectType))
-            continue;
+        if (!isChairShape(obj->m_ObjectType))
+            return;
         if (claimed.count(obj->m_ID))
-            continue;
+            return;
         Vector3 objPos = obj->GetPos();
         const float dx = objPos.x - npcPos.x;
         const float dz = objPos.z - npcPos.z;
         const float distSq = dx * dx + dz * dz;
         if (distSq > kMaxChairSearchTilesSq || distSq >= minDistanceSq)
-            continue;
+            return;
         minDistanceSq = distSq;
         nearestObjectId = obj->m_ID;
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6677,36 +6721,31 @@ static int LuaFindNearestShape(lua_State *L)
     Vector3 npcPos = npc->GetPos();
     float minDistance = 999999.0f;
     int nearestObjectId = -1;
+    constexpr int kNearestShapeTiles = 64;
 
-    // Search through all objects
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, kNearestShapeTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (obj)
+        bool matchesShape = false;
+        for (int shapeId : shapeIds)
         {
-            // Check if this object matches any of the shape IDs
-            bool matchesShape = false;
-            for (int shapeId : shapeIds)
+            if (obj->m_ObjectType == shapeId)
             {
-                if (obj->m_ObjectType == shapeId)
-                {
-                    matchesShape = true;
-                    break;
-                }
-            }
-
-            if (matchesShape)
-            {
-                Vector3 objPos = obj->GetPos();
-                float distance = Vector3Distance(npcPos, objPos);
-                if (distance < minDistance)
-                {
-                    minDistance = distance;
-                    nearestObjectId = obj->m_ID;
-                }
+                matchesShape = true;
+                break;
             }
         }
-    }
+
+        if (matchesShape)
+        {
+            Vector3 objPos = obj->GetPos();
+            float distance = Vector3Distance(npcPos, objPos);
+            if (distance < minDistance && distance <= (float)kNearestShapeTiles)
+            {
+                minDistance = distance;
+                nearestObjectId = obj->m_ID;
+            }
+        }
+    });
 
     if (nearestObjectId >= 0)
     {

@@ -217,6 +217,7 @@ set(SOURCES
     Source/PathfindingSystem.cpp
     Source/PerfTelemetry.cpp
     Source/PatreonVillageState.cpp
+    Source/PatreonParadeState.cpp
     Source/ShapeData.cpp
     Source/ShapeEditorState.cpp
     Source/Terrain.cpp

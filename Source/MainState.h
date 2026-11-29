@@ -341,7 +341,9 @@ public:
 	bool m_ranIntroScript = false;
 	bool m_introScriptRunning = false;
 
-	// Trinsic fresh start: stay black until initial schedule pathfinds finish, then fade+music.
+	// Trinsic fresh start: red plasma until this time and until schedules settle, then fade+music.
+	// 0 means the wash is not showing.
+	double m_newGamePlasmaUntil = 0;
 	bool m_awaitingInitialScheduleSettle = false;
 	int m_initialScheduleQuietFrames = 0;
 	float m_initialScheduleTimeout = 0.0f;

@@ -164,6 +164,7 @@ enum GameStates
 	STATE_ASKEXITSTATE,
 	STATE_ASKSAVESTATE,
 	STATE_PATREONVILLAGESTATE,
+	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
 	STATE_LASTSTATE
 };
@@ -1102,6 +1103,21 @@ void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
 // Paint the Black Gate load plasma, swap buffers, and return.
 // Does not run a game update. status is drawn only when a font is already loaded.
 void PresentBusyFrame(const std::string& status);
+
+// Draw the current plasma into an already open frame. Startup uses this so the
+// console pass between load stages does not cover the wash.
+void DrawBusyWash();
+
+// If a busy frame is up and about a frame has passed, paint it again.
+// A non-empty status replaces the line in the corner. Safe in tight loops.
+// No-ops once EndBusyFrame() runs, so gameplay rebakes do not cover the world.
+void PumpBusyFrame(const std::string& status = {});
+void EndBusyFrame();
+
+// Call after each frame's Draw. The moongate loop stays up while this frame
+// painted the plasma, and stops once a frame does not.
+void SettlePlasmaMoongate();
+void ShutdownPlasmaMoongate();
 
 // After world load: raise shop goods buried in tables under shape 518
 // "glass counter tops" up onto the display surface (idempotent).

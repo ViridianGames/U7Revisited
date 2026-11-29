@@ -531,6 +531,7 @@ bool GameSerializer::LoadFromStream(std::ifstream& stream)
 
 		for (const auto& objData : saveData["objects"])
 		{
+			PumpBusyFrame();
 			U7Object* raw = U7Object::LoadFromJson(objData);
 			if (raw == nullptr)
 			{
@@ -664,6 +665,7 @@ bool GameSerializer::LoadFromStream(std::ifstream& stream)
 		// Second pass: inventories + equipment (validate IDs exist)
 		for (const auto& objData : saveData["objects"])
 		{
+			PumpBusyFrame();
 			int objId = objData.value("id", -1);
 			auto oit = g_objectList.find(objId);
 			if (objId == -1 || oit == g_objectList.end() || !oit->second)

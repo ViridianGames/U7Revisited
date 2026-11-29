@@ -3084,6 +3084,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 	// Reset building fields (leave walkable/canReach alone if already filled).
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];
@@ -3117,12 +3118,14 @@ void PathfindingSystem::BuildChunkBuildingData()
 	// Full clear of 3072^2 is ~9MB — acceptable once at load.
 	for (int z = 0; z < 3072; ++z)
 	{
+		PumpBusyFrame();
 		std::memset((*s_roofMask)[z].data(), 0, 3072);
 		std::memset((*s_matGrid)[z].data(), 0, 3072);
 	}
 
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!obj || obj->GetIsDead() || !obj->m_objectData)
 		{
@@ -3187,6 +3190,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 	int dungeonTileCount = 0;
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!obj || obj->GetIsDead() || !obj->m_objectData)
 		{
@@ -3267,11 +3271,13 @@ void PathfindingSystem::BuildChunkBuildingData()
 	}
 	for (int z = 0; z < 3072; ++z)
 	{
+		PumpBusyFrame();
 		std::memset((*s_visited)[z].data(), 0, 3072);
 	}
 
 	for (int wz = 0; wz < 3072; ++wz)
 	{
+		PumpBusyFrame();
 		for (int wx = 0; wx < 3072; ++wx)
 		{
 			if (!(*s_roofMask)[wz][wx] || (*s_visited)[wz][wx])
@@ -3287,6 +3293,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 			while (!q.empty())
 			{
+				PumpBusyFrame();
 				const auto [x, z] = q.front();
 				q.pop_front();
 
@@ -3389,6 +3396,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];
@@ -3739,6 +3747,7 @@ void PathfindingSystem::PopulateGroundCostMap()
 	const int worldZMax = std::min(kWorldSize, (int)g_World.size());
 	for (int z = 0; z < worldZMax; ++z)
 	{
+		PumpBusyFrame();
 		const int worldXMax = std::min(kWorldSize, (int)g_World[z].size());
 		for (int x = 0; x < worldXMax; ++x)
 			m_groundCost[z][x] = TerrainCostAt(x, z);
@@ -3763,6 +3772,7 @@ void PathfindingSystem::BakeBlockingObjectsIntoGroundCost()
 
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!ShouldStampObjectAsGroundBlocker(obj))
 			continue;
@@ -3848,6 +3858,7 @@ void PathfindingSystem::PopulateChunkPathfindingGrid()
 	// Connectivity: center→center is walkable iff every ground tile on the line is.
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];

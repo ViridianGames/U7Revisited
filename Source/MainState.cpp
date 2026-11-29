@@ -516,6 +516,9 @@ void MainState::OnEnter()
 		g_lastScheduleTimeCheck = -1;
 		if (m_loadOnEntry)
 		{
+			// A new-game plasma hold does not belong on the load-from-save path.
+			m_newGamePlasmaUntil = 0.0;
+			EndBusyFrame();
 			// Load-from-save: ensure Iolo is in the party (save may already list him).
 			g_Player->AddPartyMember(1);
 			m_loadOnEntry = false;
@@ -531,8 +534,8 @@ void MainState::OnEnter()
 			m_fadeTime = 1.0f;
 			m_currentFadeAlpha = 255;
 		}
-		// Fresh Trinsic start: enter black (title already faded out), set up the
-		// intro camera/cast while still black, wait for schedule settle, then fade+music.
+		// Fresh Trinsic start: the title hands off on the red plasma. Set up the
+		// intro camera and cast under that wash, wait out schedules, then fade+music.
 		else
 		{
 			// Do NOT AddPartyMember(1) here — party follow would pull Iolo to the
@@ -3025,14 +3028,6 @@ void MainState::Update()
 		m_sandboxHelpScreen->m_Active = false;
 	}
 
-	int camTileX = (int)g_camera.target.x;
-	int camTileZ = (int)g_camera.target.z;
-	if (camTileX < 0) camTileX = 0;
-	if (camTileX >= 3072) camTileX = 3071;
-	if (camTileZ < 0) camTileZ = 0;
-	if (camTileZ >= 3072) camTileZ = 3071;
-	unsigned short currentTargetTile = g_World[camTileZ][camTileX];
-	currentTargetTile = currentTargetTile & 0x3ff; // We just need the shape, not the frame.
 	U7Object* avatarForCutoff = (g_Player ? g_Player->GetAvatarObject() : nullptr);
 
 	// Dungeon view: avatar under a mountain-top ceiling (Exult in_dungeon + skip_above).
@@ -3059,19 +3054,11 @@ void MainState::Update()
 			// Slightly under ceiling so y == ceiling (mountain tops) fail the y > cutoff test.
 			m_heightCutoff = dungeonCeilingY - 0.001f;
 		}
-		else if (currentTargetTile == 0 || currentTargetTile == 5 || currentTargetTile == 17 || currentTargetTile == 18 ||
-			currentTargetTile == 21 || currentTargetTile == 23 || currentTargetTile == 27 || currentTargetTile == 47 ||
-			// Cavefloors 49-63 (only shape 5 was listed before)
-			(currentTargetTile >= 49 && currentTargetTile <= 63) ||
-			currentTargetTile >= 149)
-		{
-			float avatarY = avatarForCutoff ? avatarForCutoff->m_Pos.y : 0.0f;
-			if (avatarY < 3.5f) m_heightCutoff = 4.0f;
-			else if (avatarY < 11.0f) m_heightCutoff = 10.0f;
-			else m_heightCutoff = 16.0f;
-		}
 		else
 		{
+			// Carpet, planking, dirt, cavefloor, and shapes >= 149 are outdoor
+			// ground in places (867, 1767 is cavefloor 51). Do not drop the
+			// cutoff from the tile under the camera; that hid lift-5 roofs.
 			m_heightCutoff = 16.0f;
 		}
 	}
@@ -3603,15 +3590,25 @@ void MainState::Update()
 
 		constexpr int kQuietFramesNeeded = 3;
 		constexpr float kTimeoutSec = 5.0f;
-		if (m_initialScheduleQuietFrames >= kQuietFramesNeeded
-			|| m_initialScheduleTimeout >= kTimeoutSec)
+		const bool scheduleReady = m_initialScheduleQuietFrames >= kQuietFramesNeeded
+			|| m_initialScheduleTimeout >= kTimeoutSec;
+		// Keep the wash up for at least three seconds, and longer if schedules
+		// are still settling, so the world does not pop in early.
+		const bool plasmaReady = m_newGamePlasmaUntil <= 0.0 || GetTime() >= m_newGamePlasmaUntil;
+		if (scheduleReady && plasmaReady)
 		{
 			m_awaitingInitialScheduleSettle = false;
+			m_newGamePlasmaUntil = 0.0;
+			EndBusyFrame();
 			m_fadeState = FadeState::FADE_IN;
 			m_fadeDuration = 1.5f;
 			m_fadeTime = 1.5f;
 			m_currentFadeAlpha = 255;
 			g_SoundSystem->PlayMusic(BuildU7MusicPath(35));
+		}
+		else if (m_newGamePlasmaUntil > 0.0)
+		{
+			PumpBusyFrame();
 		}
 	}
 
@@ -3881,6 +3878,13 @@ void MainState::OpenLoadSaveGump()
 
 void MainState::Draw()
 {
+	// New-game moongate. The world fade-in starts once this hold ends.
+	if (m_newGamePlasmaUntil > 0.0)
+	{
+		DrawBusyWash();
+		return;
+	}
+
 	// Legacy stencil outlines need the default framebuffer (RenderTextures often
 	// lack a working stencil). Screen-space / pixelated modes use a world RT.
 	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
@@ -4905,9 +4909,9 @@ void MainState::RebuildWorldFromLoadedData()
 
 				obj->SetPos(obj->m_Pos, false);
 				++placed;
-				if ((placed % 4000) == 0)
+				if ((placed & 63) == 0)
 				{
-					PresentBusyFrame("Placing objects... " + std::to_string(placed) + " / " + std::to_string(worldTotal));
+					PumpBusyFrame("Placing objects... " + std::to_string(placed) + " / " + std::to_string(worldTotal));
 				}
 			}
 		}
@@ -4992,6 +4996,7 @@ void MainState::RebuildWorldFromLoadedData()
 		+ " ms, walk map " + std::to_string(walkMs) + " ms, roofs " + std::to_string(roofMs) + " ms)");
 
 	Log("MainState::RebuildWorldFromLoadedData - Complete");
+	EndBusyFrame();
 }
 
 void MainState::SetStatsPanelMode(StatsPanelMode mode)

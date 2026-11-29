@@ -1531,11 +1531,28 @@ namespace
 		return false;
 	}
 
-	bool AttackModeFoeOk(const U7Object* self, U7Object* foe, bool requireLos)
+	// Knocked out, not a corpse. Party original combat keeps swinging at these.
+	bool IsDownedHostile(U7Object* foe)
+	{
+		if (!foe || foe->m_isContained)
+			return false;
+		if (foe->GetIsDead() || foe->IsDeathStatus() || foe->m_hp > 0.0f)
+			return false;
+		if (foe->m_Team != 1)
+			return false;
+		return foe->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER
+			|| foe->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC;
+	}
+
+	bool AttackModeFoeOk(const U7Object* self, U7Object* foe, bool requireLos, bool allowDowned)
 	{
 		if (!self || !foe || foe == self || foe->m_isContained)
 			return false;
-		if (foe->GetIsDead() || foe->IsDeathStatus() || foe->m_hp <= 0.0f)
+		if (foe->GetIsDead() || foe->IsDeathStatus())
+			return false;
+		// Hostiles still ignore a downed party member. Party members do not
+		// ignore a downed hostile: they finish them.
+		if (!allowDowned && foe->m_hp <= 0.0f)
 			return false;
 		if (foe->IsInvisible() && !self->CanSeeInvisible())
 			return false;
@@ -1647,7 +1664,8 @@ int U7Object::SelectAttackModeTarget(bool foesAreParty)
 					continue;
 				for (U7Object* obj : g_chunkObjectMap[cx][cz])
 				{
-					if (!IsHostileCombatUnit(obj))
+					// Standing hostiles, plus knocked-out ones the party can finish.
+					if (!IsHostileCombatUnit(obj) && !IsDownedHostile(obj))
 						continue;
 					bool seen = false;
 					for (U7Object* have : raw)
@@ -1668,7 +1686,8 @@ int U7Object::SelectAttackModeTarget(bool foesAreParty)
 	std::vector<AttackModeFoe> foes;
 	for (U7Object* obj : raw)
 	{
-		if (!AttackModeFoeOk(this, obj, true))
+		// foesAreParty: a hostile is picking. Do not hand them a downed companion.
+		if (!AttackModeFoeOk(this, obj, true, !foesAreParty))
 			continue;
 		if (foesAreParty)
 		{
@@ -1794,7 +1813,9 @@ void U7Object::UpdateOriginalCombat()
 	}
 
 	U7Object* current = (m_target > 0) ? GetObjectFromID(m_target) : nullptr;
-	if (!AttackModeFoeOk(this, current, false) || !IsHostileCombatUnit(current))
+	// Stay on a foe who just went down. Death, or leaving range, is what clears it.
+	const bool finishable = IsHostileCombatUnit(current) || IsDownedHostile(current);
+	if (!AttackModeFoeOk(this, current, false, true) || !finishable)
 		m_target = 0;
 	if (m_target == 0)
 		m_target = SelectAttackModeTarget(false);
@@ -5892,12 +5913,22 @@ static void JukeboxAcquire(int track, bool continuous)
 	if (!music)
 		return;
 
-	// A second continuous egg of the track already playing joins it.
-	// A one-shot always starts, including when this egg is entered again.
-	if (continuous && g_jukeboxTrack == track && g_SoundSystem->GetCurrentMusicName() == path)
+	// PlayMusic restarts the stream. Any egg whose song is already playing
+	// leaves the playhead where it is. A continuous egg still joins the hold
+	// and keeps the track looping until the last one is left.
+	if (g_SoundSystem->GetCurrentMusicName() == path)
 	{
-		++g_jukeboxHolders;
-		g_SoundSystem->SetMusicLooping(true);
+		if (continuous)
+		{
+			if (g_jukeboxTrack == track)
+				++g_jukeboxHolders;
+			else
+			{
+				g_jukeboxTrack = track;
+				g_jukeboxHolders = 1;
+			}
+			g_SoundSystem->SetMusicLooping(true);
+		}
 		return;
 	}
 
@@ -7753,6 +7784,9 @@ void U7Object::DrawMeshId()
 	m_shapeData->DrawMeshId(m_Pos, m_Angle, idColor);
 }
 
+// Exult Schedule::wait. schedule_npcs does not move an NPC who is already waiting.
+static constexpr int kActivityWait = 15;
+
 // Helper function to convert activity ID to script name
 static std::string GetActivityScriptName(int activityId)
 {
@@ -8153,7 +8187,15 @@ void U7Object::NPCUpdate()
 		// Time changed, first apply, or wake-into-range (m_lastSchedule forced to -1).
 		if (m_lastSchedule != (int)g_scheduleTime)
 		{
-			if (!npcData->m_schedule.empty())
+			// Exult schedule_npcs skips Wait. Gilberto's npc.dat Wait is the healer;
+			// his 6:00 sleep entry is his own house, and must not pull him there.
+			if (npcData->m_currentActivity == kActivityWait)
+			{
+				m_lastSchedule = (int)g_scheduleTime;
+				m_pendingScheduleTime = -1;
+				m_scheduleWakeSnapPending = false;
+			}
+			else if (!npcData->m_schedule.empty())
 			{
 				// Exact slot if listed; else continue the most recent earlier slot
 				// (Paul/Meryl/Dustin only define times 0 and 2).
@@ -8313,15 +8355,19 @@ void U7Object::NPCUpdate()
 
 			// Only start activity once near the schedule destination. Otherwise
 			// eat_at_inn finds a chair in the NPC's house (west of Spark) instead of the inn.
-			bool nearScheduleDest = true;
-			if (const NPCSchedule* active =
-					FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
+			// Wait is already where npc.dat left him; schedule.dat is not that spot.
+			bool nearScheduleDest = (currentActivity == kActivityWait);
+			if (!nearScheduleDest)
 			{
-				Vector3 schedDest = {
-					float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
-				};
-				nearScheduleDest =
-					Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
+				if (const NPCSchedule* active =
+						FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
+				{
+					Vector3 schedDest = {
+						float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
+					};
+					nearScheduleDest =
+						Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
+				}
 			}
 
 			if (!m_pathfindingPending && !m_isSchedulePath && nearScheduleDest)
