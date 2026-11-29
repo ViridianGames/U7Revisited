@@ -239,6 +239,34 @@ void LoadingState::Draw()
 }
 
 
+namespace
+{
+
+// Shows the moongate wash before the work, then logs how long the stage took.
+struct LoadStageTimer
+{
+	const char* m_label;
+	double m_started;
+
+	explicit LoadStageTimer(const char* label)
+		: m_label(label)
+		, m_started(GetTime())
+	{
+		PresentBusyFrame(m_label);
+	}
+
+	~LoadStageTimer()
+	{
+		const int ms = static_cast<int>((GetTime() - m_started) * 1000.0 + 0.5);
+		Log(std::string(m_label) + " took " + std::to_string(ms) + " ms");
+	}
+
+	LoadStageTimer(const LoadStageTimer&) = delete;
+	LoadStageTimer& operator=(const LoadStageTimer&) = delete;
+};
+
+}
+
 void LoadingState::UpdateLoading()
 {
 
@@ -246,6 +274,7 @@ void LoadingState::UpdateLoading()
 	{
 		if (!m_loadingVersion)
 		{
+			LoadStageTimer stage("Loading version...");
 			AddConsoleString(std::string("Loading version..."));
 			//splitUsecodeDis();
 			LoadVersion();
@@ -255,6 +284,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingChunks)
 		{
+			LoadStageTimer stage("Loading chunks...");
 			AddConsoleString(std::string("Loading chunks..."));
 			LoadChunks();
 			m_loadingChunks = true;
@@ -263,6 +293,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingMap)
 		{
+			LoadStageTimer stage("Loading mapfile...");
 			AddConsoleString(std::string("Loading mapfile..."));
 			LoadMap();
 			m_loadingMap = true;
@@ -271,6 +302,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingObjects)
 		{
+			LoadStageTimer stage("Loading objects...");
 			CreateObjectTable();
 			AddConsoleString(std::string("Loading objects..."));
 			DebugPrint(std::string("Loading objects..."));
@@ -281,6 +313,7 @@ void LoadingState::UpdateLoading()
 
 		if(!m_loadingModels)
 		{
+			LoadStageTimer stage("Loading models...");
 			AddConsoleString(std::string("Loading models..."));
 			LoadModels();
 			m_loadingModels = true;
@@ -289,6 +322,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingShapes)
 		{
+			LoadStageTimer stage("Loading shapes...");
 			AddConsoleString(std::string("Loading shapes..."));
 			CreateShapeTable();
 			m_loadingShapes = true;
@@ -297,6 +331,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingSprites)
 		{
+			LoadStageTimer stage("Loading sprites...");
 			AddConsoleString(std::string("Loading sprites..."));
 			LoadSprites();
 			ExtractGumps();
@@ -310,6 +345,7 @@ void LoadingState::UpdateLoading()
 
 		if(!m_loadingFaces)
 		{
+			LoadStageTimer stage("Loading faces...");
 			AddConsoleString(std::string("Loading faces..."));
 			LoadFaces();
 			m_loadingFaces = true;
@@ -318,6 +354,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_makingMap)
 		{
+			LoadStageTimer stage("Making map...");
 			AddConsoleString(std::string("Making map..."));
 			MakeMap();
 			m_makingMap = true;
@@ -326,6 +363,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingIFIX)
 		{
+			LoadStageTimer stage("Loading IFIX...");
 			LoadIFIX();
 			AddConsoleString(std::string("Loading IFIX..."));
 			DebugPrint(std::string("Loading IFIX..."));
@@ -336,6 +374,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingInitialGameState)
 		{
+			LoadStageTimer stage("Loading Initial Game State...");
 			LoadInitialGameState();
 			AddConsoleString(std::string("Loading Initial Game State..."));
 			DebugPrint(std::string("Loading Initial Game State..."));
@@ -348,6 +387,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingRoofs)
 		{
+			LoadStageTimer stage("Loading Roofs (flat tiles only)...");
 			// Flat roof tiles only for now. Morph/GLB roofs (roofload.csv, roof_*.glb,
 			// baked Images/roof composites) are disabled — they UV-skewed iso art and
 			// hid the underlying tiles. We'll fix z-fighting/gaps/clipping on flats first.
@@ -361,6 +401,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingNPCSchedules)
 		{
+			LoadStageTimer stage("Loading NPC Schedules...");
 			AddConsoleString(std::string("Loading NPC Schedules..."));
 			LoadNPCSchedules();
 			m_loadingNPCSchedules = true;
@@ -369,6 +410,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingSpells)
 		{
+			LoadStageTimer stage("Loading spell data...");
 			AddConsoleString(std::string("Loading spell data..."));
 			LoadSpellData();
 			m_loadingSpells = true;
@@ -377,6 +419,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingMonsters)
 		{
+			LoadStageTimer stage("Loading monsters...");
 			AddConsoleString(std::string("Loading monsters..."));
 			LoadMonsterData();
 			m_loadingMonsters = true;
@@ -385,6 +428,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_buildingPathfindingGrid)
 		{
+			LoadStageTimer stage("Initializing pathfinding system...");
 			AddConsoleString(std::string("Initializing pathfinding system..."));
 			AddConsoleString(std::string("Pathfinding thread pool initialized with 4 workers"));
 

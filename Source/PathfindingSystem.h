@@ -276,6 +276,9 @@ public:
 	// Build / refresh pathfinding + chunk building data (after world load).
 	void BuildChunkBuildingData();
 	void PopulateChunkPathfindingGrid();
+	// Full ground-cost rebake (terrain + tall solids). A save rebuild calls this
+	// once instead of refreshing a neighborhood around every placed object.
+	void PopulateGroundCostMap();
 
 	void UpdateBuildingRoofVisibility(float avatarWorldX, float avatarWorldZ, float avatarWorldY);
 
@@ -370,7 +373,6 @@ public:
 
 private:
 	void LoadTerrainCosts(const std::string& filename);
-	void PopulateGroundCostMap();
 	void BakeBlockingObjectsIntoGroundCost();
 	bool ShouldStampObjectAsGroundBlocker(const U7Object* obj) const;
 	float TerrainCostAt(int worldX, int worldZ) const;

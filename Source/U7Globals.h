@@ -1099,6 +1099,10 @@ inline float CombatGroundMarkerY(float feetY)
 // radius covers multi-tile footprints (metal walls are 4 wide).
 void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
 
+// Paint the Black Gate load plasma, swap buffers, and return.
+// Does not run a game update. status is drawn only when a font is already loaded.
+void PresentBusyFrame(const std::string& status);
+
 // After world load: raise shop goods buried in tables under shape 518
 // "glass counter tops" up onto the display surface (idempotent).
 void RestackGlassCounterDisplays();

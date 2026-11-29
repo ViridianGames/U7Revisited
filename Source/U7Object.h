@@ -432,7 +432,9 @@ public:
 
 	void SetInitialPos(Vector3 pos);
 
-	virtual void SetPos(Vector3 pos);
+	// updatePathfinding false skips the neighborhood walk-cost refresh.
+	// Bulk world rebuild places everything, then bakes the cost map once.
+	virtual void SetPos(Vector3 pos, bool updatePathfinding = true);
 
 	virtual void SetDest(Vector3 pos);
 

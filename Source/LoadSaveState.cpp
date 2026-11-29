@@ -300,6 +300,10 @@ void LoadSaveState::Update()
 		// Close all gumps before loading to prevent stale data
 		g_gumpManager->CloseAllGumps();
 
+		// The load and world rebuild run inside this update, so paint before
+		// they start. RebuildWorldFromLoadedData keeps the wash moving.
+		PresentBusyFrame("Loading save...");
+
 		// Attempt to load game
 		if (GameSerializer::LoadGame(m_selectedSlot))
 		{

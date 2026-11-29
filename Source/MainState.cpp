@@ -4824,6 +4824,7 @@ void MainState::SetupGame()
 
 void MainState::RebuildWorldFromLoadedData()
 {
+	const double rebuildStart = GetTime();
 	Log("MainState::RebuildWorldFromLoadedData - Rebuilding world after load");
 
 	// ---- OnLoadReset: clear transient runtime state ----
@@ -4869,10 +4870,22 @@ void MainState::RebuildWorldFromLoadedData()
 	// BUT skip contained objects (they're in inventories, not in the world).
 	// SetPos refreshes bbox/center and re-registers via UpdateObjectChunk (which also
 	// ensures membership when the chunk index did not change — critical after a full clear).
+	// Pathfinding is off here: one SetPos used to refresh a 9x9 around every wall,
+	// which is a full rebake done thousands of times. Bake the walk map once below.
+	int worldTotal = 0;
+	for (const auto& [id, obj] : g_objectList)
+	{
+		if (obj && !obj->m_isContained)
+			++worldTotal;
+	}
+
 	int staticCount = 0;
 	int dynamicCount = 0;
 	int containedCount = 0;
 	int npcCount = 0;
+	int placed = 0;
+	const double placeStart = GetTime();
+	PresentBusyFrame("Placing objects... 0 / " + std::to_string(worldTotal));
 	for (auto& [id, obj] : g_objectList)
 	{
 		if (obj != nullptr)
@@ -4890,24 +4903,35 @@ void MainState::RebuildWorldFromLoadedData()
 				else
 					dynamicCount++;
 
-				obj->SetPos(obj->m_Pos);
+				obj->SetPos(obj->m_Pos, false);
+				++placed;
+				if ((placed % 4000) == 0)
+				{
+					PresentBusyFrame("Placing objects... " + std::to_string(placed) + " / " + std::to_string(worldTotal));
+				}
 			}
 		}
 	}
+	const int placeMs = static_cast<int>((GetTime() - placeStart) * 1000.0 + 0.5);
 	Log("MainState::RebuildWorldFromLoadedData - Assigned to chunks: " + std::to_string(staticCount) + " static, " + std::to_string(dynamicCount) + " objects, " + std::to_string(npcCount) + " NPCs, " + std::to_string(containedCount) + " contained (skipped)");
 
 	RestackGlassCounterDisplays();
 
+	int walkMs = 0;
+	int roofMs = 0;
 	// Rebuild roof groups / interior map against the restored object list.
+	// One ground-cost bake covers doors and crates that moved since the map build.
 	if (g_pathfindingSystem)
 	{
+		PresentBusyFrame("Building walk map...");
+		const double walkStart = GetTime();
+		g_pathfindingSystem->PopulateGroundCostMap();
+		walkMs = static_cast<int>((GetTime() - walkStart) * 1000.0 + 0.5);
+
+		PresentBusyFrame("Building roofs...");
+		const double roofStart = GetTime();
 		g_pathfindingSystem->BuildChunkBuildingData();
-		// Refresh walkability around avatar (doors/items may have moved vs pristine world).
-		if (g_Player && g_Player->GetAvatarObject())
-		{
-			const Vector3& p = g_Player->GetAvatarObject()->GetPos();
-			NotifyPathfindingGridUpdate((int)p.x, (int)p.z, 8);
-		}
+		roofMs = static_cast<int>((GetTime() - roofStart) * 1000.0 + 0.5);
 	}
 
 	// Camera: if session restore did not set a target, snap to avatar.
@@ -4962,6 +4986,10 @@ void MainState::RebuildWorldFromLoadedData()
 	Log("MainState::RebuildWorldFromLoadedData - g_objectList after rebuild: " + std::to_string(finalTotal) +
 		" total (" + std::to_string(finalStatic) + " static, " + std::to_string(finalObjects) +
 		" objects, " + std::to_string(finalNpcs) + " NPCs)");
+
+	const int rebuildMs = static_cast<int>((GetTime() - rebuildStart) * 1000.0 + 0.5);
+	Log("Save rebuild took " + std::to_string(rebuildMs) + " ms (place " + std::to_string(placeMs)
+		+ " ms, walk map " + std::to_string(walkMs) + " ms, roofs " + std::to_string(roofMs) + " ms)");
 
 	Log("MainState::RebuildWorldFromLoadedData - Complete");
 }

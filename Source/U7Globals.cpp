@@ -32,6 +32,7 @@
 #include <cstring>
 #include <cctype>
 #include <cstdint>
+#include <random>
 
 #include "InputSystem.h"
 #include "raylib.h"
@@ -5206,6 +5207,297 @@ void OpenURL(const std::string& url)
 	return; // Unsupported platform
 #endif
 	std::system(command.c_str());
+}
+
+// Black Gate save/load wash. Exult Game_window::plasma fills a 320x200 index
+// buffer, setup_load_palette loads INTROPAL.DAT flex entry 2, and
+// cycle_load_palette rotates indices 128-207 by 4 every 75 ms. The pixels stay
+// put; the red ramp slides, which is the "inside a moongate" look. Serpent
+// Isle uses a blue ramp from MAINSHP.FLX instead. Entry 2 is a 1536-byte
+// double palette: pal1 is the even bytes (Palette::set_loaded).
+namespace
+{
+
+constexpr int kPlasmaW = 320;
+constexpr int kPlasmaH = 200;
+constexpr int kPlasmaStart = 128;
+constexpr int kPlasmaRange = 80;
+constexpr double kPlasmaStepSeconds = 0.075;
+
+struct PlasmaLoadScreen
+{
+	bool ready = false;
+	Texture2D texture = {};
+	std::vector<unsigned char> indices;
+	std::vector<unsigned char> pixels;
+	unsigned char ramp[kPlasmaRange][3] = {};
+	double cycleClock = 0.0;
+};
+
+void FillFallbackRamp(unsigned char ramp[kPlasmaRange][3])
+{
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int rise = (i < 40) ? (8 + i) : (8 + (kPlasmaRange - 1 - i));
+		const int r = std::min(63, rise);
+		const int b = (i > 50) ? std::min(63, (i - 50) / 2) : 0;
+		ramp[i][0] = static_cast<unsigned char>(r * 255 / 63);
+		ramp[i][1] = 0;
+		ramp[i][2] = static_cast<unsigned char>(b * 255 / 63);
+	}
+}
+
+bool LoadBgIntroRamp(unsigned char ramp[kPlasmaRange][3])
+{
+	std::string path = "Data/U7/STATIC/INTROPAL.DAT";
+	if (g_Engine)
+	{
+		const std::string dataPath = g_Engine->m_EngineConfig.GetString("data_path");
+		if (!dataPath.empty())
+		{
+			path = dataPath + "/STATIC/INTROPAL.DAT";
+		}
+	}
+
+	std::ifstream file(path, std::ios::binary);
+	if (!file)
+	{
+		return false;
+	}
+
+	file.seekg(80);
+	unsigned int ignored = 0;
+	unsigned int count = 0;
+	file.read(reinterpret_cast<char*>(&ignored), 4);
+	file.read(reinterpret_cast<char*>(&count), 4);
+	(void)ignored;
+	if (!file || count < 3)
+	{
+		return false;
+	}
+
+	file.seekg(40, std::ios::cur);
+
+	int offset = 0;
+	int length = 0;
+	for (unsigned int i = 0; i < 3; ++i)
+	{
+		file.read(reinterpret_cast<char*>(&offset), 4);
+		file.read(reinterpret_cast<char*>(&length), 4);
+	}
+	if (!file || offset <= 0 || length < 1536)
+	{
+		return false;
+	}
+
+	std::vector<unsigned char> buf(static_cast<size_t>(length));
+	file.seekg(offset);
+	file.read(reinterpret_cast<char*>(buf.data()), length);
+	if (!file)
+	{
+		return false;
+	}
+
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int index = kPlasmaStart + i;
+		const int base = index * 3;
+		const int r = buf[static_cast<size_t>(base * 2)];
+		const int g = buf[static_cast<size_t>(base * 2 + 2)];
+		const int b = buf[static_cast<size_t>(base * 2 + 4)];
+		ramp[i][0] = static_cast<unsigned char>(r * 255 / 63);
+		ramp[i][1] = static_cast<unsigned char>(g * 255 / 63);
+		ramp[i][2] = static_cast<unsigned char>(b * 255 / 63);
+	}
+	return true;
+}
+
+void StampIndex(std::vector<unsigned char>& indices, int x, int y, int w, int h, unsigned char color)
+{
+	for (int yy = y; yy < y + h; ++yy)
+	{
+		if (yy < 0 || yy >= kPlasmaH)
+		{
+			continue;
+		}
+		for (int xx = x; xx < x + w; ++xx)
+		{
+			if (xx < 0 || xx >= kPlasmaW)
+			{
+				continue;
+			}
+			indices[static_cast<size_t>(yy * kPlasmaW + xx)] = color;
+		}
+	}
+}
+
+void BuildPlasmaIndices(std::vector<unsigned char>& indices)
+{
+	indices.assign(static_cast<size_t>(kPlasmaW * kPlasmaH), static_cast<unsigned char>(kPlasmaStart));
+
+	std::mt19937 rng(0x7531u);
+	std::uniform_int_distribution<int> colorDist(kPlasmaStart, kPlasmaStart + kPlasmaRange - 1);
+	std::uniform_int_distribution<int> xDist(0, kPlasmaW - 1);
+	std::uniform_int_distribution<int> yDist(0, kPlasmaH - 1);
+	std::uniform_int_distribution<int> jitter(-8, 8);
+
+	const int splats = kPlasmaW * kPlasmaH;
+	for (int i = 0; i < splats; ++i)
+	{
+		const unsigned char color = static_cast<unsigned char>(colorDist(rng));
+		const int px = xDist(rng);
+		const int py = yDist(rng);
+		for (int j = 0; j < 6; ++j)
+		{
+			const int px2 = px + jitter(rng);
+			const int py2 = py + jitter(rng);
+			StampIndex(indices, px2 - 1, py2, 3, 1, color);
+			StampIndex(indices, px2, py2 - 1, 1, 3, color);
+		}
+	}
+}
+
+void PaintPlasma(PlasmaLoadScreen& screen)
+{
+	const size_t count = screen.indices.size();
+	screen.pixels.resize(count * 4);
+	for (size_t i = 0; i < count; ++i)
+	{
+		int slot = static_cast<int>(screen.indices[i]) - kPlasmaStart;
+		if (slot < 0 || slot >= kPlasmaRange)
+		{
+			slot = 0;
+		}
+		const size_t p = i * 4;
+		screen.pixels[p] = screen.ramp[slot][0];
+		screen.pixels[p + 1] = screen.ramp[slot][1];
+		screen.pixels[p + 2] = screen.ramp[slot][2];
+		screen.pixels[p + 3] = 255;
+	}
+}
+
+// Exult rotate_colors(..., +1) moves the last color in the range to the front.
+void RotateRamp(unsigned char ramp[kPlasmaRange][3], int steps)
+{
+	steps %= kPlasmaRange;
+	if (steps < 0)
+	{
+		steps += kPlasmaRange;
+	}
+	if (steps == 0)
+	{
+		return;
+	}
+
+	unsigned char next[kPlasmaRange][3];
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int src = (i - steps + kPlasmaRange) % kPlasmaRange;
+		next[i][0] = ramp[src][0];
+		next[i][1] = ramp[src][1];
+		next[i][2] = ramp[src][2];
+	}
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		ramp[i][0] = next[i][0];
+		ramp[i][1] = next[i][1];
+		ramp[i][2] = next[i][2];
+	}
+}
+
+bool EnsurePlasma(PlasmaLoadScreen& screen)
+{
+	if (screen.ready)
+	{
+		return screen.texture.id != 0;
+	}
+
+	screen.ready = true;
+	if (!LoadBgIntroRamp(screen.ramp))
+	{
+		Log("INTROPAL.DAT plasma palette missing; using a red stand-in.");
+		FillFallbackRamp(screen.ramp);
+	}
+	BuildPlasmaIndices(screen.indices);
+	PaintPlasma(screen);
+
+	Image img = {};
+	img.data = screen.pixels.data();
+	img.width = kPlasmaW;
+	img.height = kPlasmaH;
+	img.mipmaps = 1;
+	img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+	screen.texture = LoadTextureFromImage(img);
+	if (screen.texture.id != 0)
+	{
+		SetTextureFilter(screen.texture, TEXTURE_FILTER_POINT);
+	}
+	screen.cycleClock = GetTime();
+	return screen.texture.id != 0;
+}
+
+void AdvancePlasma(PlasmaLoadScreen& screen)
+{
+	const double now = GetTime();
+	if (screen.cycleClock <= 0.0)
+	{
+		screen.cycleClock = now;
+	}
+	const int bursts = static_cast<int>((now - screen.cycleClock) / kPlasmaStepSeconds);
+	if (bursts <= 0)
+	{
+		return;
+	}
+
+	RotateRamp(screen.ramp, (bursts * 4) % kPlasmaRange);
+	screen.cycleClock += bursts * kPlasmaStepSeconds;
+	PaintPlasma(screen);
+	if (screen.texture.id != 0)
+	{
+		UpdateTexture(screen.texture, screen.pixels.data());
+	}
+}
+
+} // namespace
+
+void PresentBusyFrame(const std::string& status)
+{
+	static PlasmaLoadScreen screen;
+
+	const bool haveTexture = EnsurePlasma(screen);
+	if (haveTexture)
+	{
+		AdvancePlasma(screen);
+	}
+
+	int screenW = GetScreenWidth();
+	int screenH = GetScreenHeight();
+	if (g_Engine && g_Engine->m_ScreenWidth > 0.0f && g_Engine->m_ScreenHeight > 0.0f)
+	{
+		screenW = static_cast<int>(g_Engine->m_ScreenWidth);
+		screenH = static_cast<int>(g_Engine->m_ScreenHeight);
+	}
+
+	// EndDrawing waits out the 60 fps budget. A load pump should swap and
+	// answer the window, then get back to work.
+	SetTargetFPS(0);
+	BeginDrawing();
+	ClearBackground(BLACK);
+	if (haveTexture)
+	{
+		DrawTexturePro(screen.texture,
+			Rectangle{ 0, 0, static_cast<float>(screen.texture.width), static_cast<float>(screen.texture.height) },
+			Rectangle{ 0, 0, static_cast<float>(screenW), static_cast<float>(screenH) },
+			Vector2{ 0, 0 }, 0.0f, WHITE);
+	}
+	if (g_Font && g_Font->texture.id != 0 && !status.empty())
+	{
+		// Same corner as the startup console: top-left of the window.
+		const float fontSize = static_cast<float>(g_Font->baseSize);
+		DrawOutlinedText(g_Font, status, Vector2{ 0, 0 }, fontSize, 1, WHITE);
+	}
+	EndDrawing();
+	SetTargetFPS(60);
 }
 
 // Pathfinding grid update notification

@@ -9101,7 +9101,7 @@ void U7Object::SetInitialPos(Vector3 pos)
 	SetDest(pos);
 }
 
-void U7Object::SetPos(Vector3 pos)
+void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 {
 	Vector3 fromPos = m_Pos;
 
@@ -9221,7 +9221,9 @@ void U7Object::SetPos(Vector3 pos)
 	// NPCs and monsters use dynamic AreUnitsHostile checks instead — baking
 	// them into the grid (e.g. Swarm insects) permanently blocks tiles.
 	// Spell missiles skip the grid entirely (they also skip ValidateMove scans).
-	if (m_objectData && m_objectData->m_isNotWalkable &&
+	// A bulk rebuild passes updatePathfinding false and rebakes the whole map once.
+	if (updatePathfinding &&
+	    m_objectData && m_objectData->m_isNotWalkable &&
 	    m_UnitType != UnitTypes::UNIT_TYPE_NPC &&
 	    m_UnitType != UnitTypes::UNIT_TYPE_MONSTER &&
 	    !m_isProjectile)
