@@ -66,5 +66,6 @@ void DebugPrint(std::string msg)
 
 void NPCDebugPrint(std::string msg)
 {
+	return;
 	Log(msg, "npcdebug.log", true);
 }

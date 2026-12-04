@@ -3056,10 +3056,12 @@ void MainState::Update()
 		}
 		else
 		{
+			m_heightCutoff = avatarForCutoff->m_Pos.y + 0.001f;
+
 			// Carpet, planking, dirt, cavefloor, and shapes >= 149 are outdoor
 			// ground in places (867, 1767 is cavefloor 51). Do not drop the
 			// cutoff from the tile under the camera; that hid lift-5 roofs.
-			m_heightCutoff = 16.0f;
+			//m_heightCutoff = 16.0f;
 		}
 	}
 
