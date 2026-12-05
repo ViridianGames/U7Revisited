@@ -7252,174 +7252,274 @@ void MainState::ClearPartyFollowPaths()
 		member->m_isSchedulePath = false;
 		member->ClearPendingUsecode();
 	}
+	// Followers re-plan from scratch on the next update.
+	m_partyFollowState.clear();
+}
+
+bool MainState::IsWorldPosOnScreen(Vector3 pos) const
+{
+	const Vector2 s = GetWorldToScreen(Vector3{ pos.x, pos.y + 1.0f, pos.z }, g_camera);
+	return s.x >= 0.0f && s.y >= 0.0f &&
+		s.x <= (float)GetScreenWidth() && s.y <= (float)GetScreenHeight();
+}
+
+void MainState::HoldPartyFollower(U7Object* member)
+{
+	member->m_pathWaypoints.clear();
+	member->m_currentWaypointIndex = 0;
+	member->SetDest(member->GetPos());
+	member->m_isMoving = false;
+}
+
+bool MainState::PlanPartyFollowerPath(U7Object* member, const Vector3& goal)
+{
+	const Vector3 pos = member->GetPos();
+	auto xzDist = [](const Vector3& a, const Vector3& b)
+	{
+		return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+	};
+
+	// 1. A* to the slot. Accept it only if it really ends there; a near miss
+	//    on the wrong side of a rail or a river is how followers used to end
+	//    up walking into bridges.
+	auto path = g_pathfindingSystem->FindPath(pos, goal, member, true, PathCallerTag::AvatarParty);
+	if (!path.empty() && xzDist(path.back(), goal) <= 1.5f && fabsf(path.back().y - goal.y) <= 1.1f)
+	{
+		member->m_isSchedulePath = false;
+		member->ApplyPathWaypoints(std::move(path));
+		return true;
+	}
+
+	// 2. The Avatar's own trail: every point on it is a tile he stood on, at
+	//    the height he stood at, so it crosses bridges and gaps A* missed.
+	const auto& trail = m_avatarTrail.Points();
+	const int from = m_avatarTrail.FindNear(pos, 1.5f, 1.1f);
+	const int to = m_avatarTrail.FindNear(goal, 3.0f, 1.1f);
+	if (from < 0 || to < 0 || from == to)
+		return false;
+
+	std::vector<Vector3> waypoints;
+	waypoints.push_back(pos);
+	const int stepDir = from < to ? 1 : -1;
+	for (int i = from; ; i += stepDir)
+	{
+		waypoints.push_back(trail[i]);
+		if (i == to)
+			break;
+	}
+	if (xzDist(trail[to], goal) > 0.1f)
+		waypoints.push_back(goal);
+	member->m_isSchedulePath = false;
+	member->ApplyPathWaypoints(std::move(waypoints));
+	return !member->m_pathWaypoints.empty();
 }
 
 void MainState::MaybeUpdatePartyFollowing()
 {
-	// Continuous formation steering: each frame, retarget Dest toward a slot
-	// behind the Avatar so followers keep walking while you move (no arrive-and-stop).
-	if (!g_Player || !IsCameraLockedToAvatar() || !g_allowInput)
+	// Original party follow (partymov.c): the Avatar leads, rows of 2, 3 and 2
+	// behind, turned in quarter turns. Each follower walks a path (or the
+	// Avatar's trail) to a slot that has been checked as reachable, or stands
+	// still. Nobody walks straight at a slot that has not been checked.
+	if (!g_Player || !IsCameraLockedToAvatar() || !g_allowInput || !g_pathfindingSystem)
 		return;
 
 	U7Object* avatar = g_Player->GetAvatarObject();
-	if (!avatar) return;
+	if (!avatar)
+		return;
 
-	Vector3 avatarPos = avatar->GetPos();
+	const Vector3 avatarPos = avatar->GetPos();
+	const float now = (float)GetTime();
+	const float dt = g_Engine->LastFrameInSeconds();
 
-	Vector3 dir = avatar->m_Direction;
-	dir.y = 0.0f;
-	if (Vector3Length(dir) < 0.0001f)
+	// Anchor tile with a little hysteresis: the Avatar moves freely, and one
+	// stopped on a tile edge must not flip the whole formation back and forth.
 	{
-		Vector3 camForward = Vector3Subtract(g_camera.target, g_camera.position);
-		camForward.y = 0.0f;
-		if (Vector3Length(camForward) > 0.0001f)
-			dir = Vector3Normalize(camForward);
-		else
-			dir = Vector3{ 0.0f, 0.0f, 1.0f };
-	}
-	dir = Vector3Normalize(dir);
-	// Right relative to facing (XZ): fan companions left/right behind the Avatar.
-	Vector3 right = Vector3{ dir.z, 0.0f, -dir.x };
-
-	// Pyramid behind Avatar (companion slots only): 2, then 3, then 4, then 5...
-	// Each deeper row is wider: outer half-width = 1 + 0.5*row so the trio
-	// spreads past Iolo/Spark and the quartet past the trio.
-	auto pyramidSlot = [](int companionSlot, int& outRow, int& outIndexInRow, int& outRowWidth)
-	{
-		int remaining = companionSlot;
-		int row = 0;
-		int width = 2;
-		while (remaining >= width)
+		const float cx = m_partyAnchorX + 0.5f;
+		const float cz = m_partyAnchorZ + 0.5f;
+		const bool keep = m_partyAnchorX != INT_MIN &&
+			fabsf(avatarPos.x - cx) < 0.75f && fabsf(avatarPos.z - cz) < 0.75f &&
+			fabsf(avatarPos.y - m_partyAnchorY) < 0.5f;
+		if (!keep)
 		{
-			remaining -= width;
-			++row;
-			++width; // 2, 3, 4, 5...
+			m_partyAnchorX = (int)floorf(avatarPos.x);
+			m_partyAnchorZ = (int)floorf(avatarPos.z);
+			m_partyAnchorY = avatarPos.y;
+			m_partyAnchorSince = now;
 		}
-		outRow = row;
-		outIndexInRow = remaining;
-		outRowWidth = width;
-	};
+	}
+	const int ax = m_partyAnchorX;
+	const int az = m_partyAnchorZ;
+	// Resting: the Avatar has not left his tile for a moment.
+	const bool avatarResting = now - m_partyAnchorSince > 0.4f && !avatar->m_isMoving;
 
-	const auto& party = g_Player->GetPartyMemberIds();
-	int companionSlot = 0;
-	for (int npcId : party)
+	m_avatarTrail.Record(avatarPos);
+
+	// Facing comes from where the Avatar has been walking, not his exact
+	// facing, so a small turn does not swing every slot into a wall.
+	if (m_partyFacing < 0)
+	{
+		m_partyFacing = PartyFormation::UpdateFacing(-1,
+			PartyFormation::HeadingFromDelta(avatar->m_Direction.x * 4.0f, avatar->m_Direction.z * 4.0f));
+	}
+	m_partyFacing = PartyFormation::UpdateFacing(m_partyFacing, m_avatarTrail.RecentHeading(3));
+
+	// Formation members in party order. Downed and sleeping members drop out
+	// of the formation, as in the original, and the rest close up.
+	std::vector<U7Object*> following;
+	for (int npcId : g_Player->GetPartyMemberIds())
 	{
 		if (npcId == 0)
 			continue;
-
 		auto itNpc = g_NPCData.find(npcId);
 		if (itNpc == g_NPCData.end() || !itNpc->second)
 			continue;
-		int objId = itNpc->second->m_objectID;
-		auto itObj = g_objectList.find(objId);
+		auto itObj = g_objectList.find(itNpc->second->m_objectID);
 		if (itObj == g_objectList.end() || !itObj->second)
 			continue;
 		U7Object* member = itObj->second.get();
-		if (member->IsDeathStatus() || member->GetIsDead())
+		if (member == avatar || member->IsDeathStatus() || member->GetIsDead())
 			continue;
-
-		// Down / asleep companions stay in formation slots but do not walk.
 		if (member->IsKnockedOut() || (member->m_flags & kObjFlagAsleep) != 0)
-		{
-			++companionSlot;
 			continue;
-		}
+		following.push_back(member);
+	}
+	if (following.empty())
+		return;
+	const int partySize = std::min(1 + (int)following.size(), PartyFormation::kMaxPartySize);
+
+	// Work the formation out again only when the anchor tile, facing or party
+	// changes. While the Avatar stands still the spots stay put.
+	std::vector<int> memberIds;
+	for (U7Object* member : following)
+		memberIds.push_back(member->m_NPCID);
+	const bool formationChanged = !m_partyReach.IsBuiltAt(ax, az, m_partyAnchorY) ||
+		m_partyGoalsFacing != m_partyFacing || m_partyGoalsMembers != memberIds;
+	if (formationChanged)
+	{
+		m_partyReach.Build(*g_pathfindingSystem, ax, az, m_partyAnchorY, 8, avatar);
+		m_partyGoals = PartyFormation::AssignGoals(*g_pathfindingSystem, m_partyReach, m_avatarTrail,
+			ax, az, m_partyFacing, partySize);
+		m_partyGoalsFacing = m_partyFacing;
+		m_partyGoalsMembers = memberIds;
+		for (auto& entry : m_partyFollowState)
+			entry.second.settled = false;
+	}
+	const auto& goals = m_partyGoals;
+
+	int replansLeft = m_partyFollowReplansPerFrame;
+	for (int k = 0; k < (int)following.size(); ++k)
+	{
+		U7Object* member = following[k];
+		PartyFollowState& st = m_partyFollowState[member->m_NPCID];
 
 		// Same pose-script lock as the Avatar. Formation must not pull them
 		// out of a stumble or cast. Other Lua scripts do not set this.
 		if (member->IsInUsecodeScript())
 		{
-			member->m_pathWaypoints.clear();
-			member->m_currentWaypointIndex = 0;
 			member->m_pathfindingPending = false;
-			member->SetDest(member->GetPos());
-			member->m_isMoving = false;
-			++companionSlot;
+			HoldPartyFollower(member);
 			continue;
 		}
 
 		// Manual combat orders own the actor; do not yank them into formation.
-		if (HasManualCombatOrder(member))
+		if (HasManualCombatOrder(member) || member->m_pathfindingPending)
+			continue;
+
+		const Vector3 pos = member->GetPos();
+		const float distAvatar = sqrtf((pos.x - avatarPos.x) * (pos.x - avatarPos.x) +
+			(pos.z - avatarPos.z) * (pos.z - avatarPos.z));
+		const bool onScreen = IsWorldPosOnScreen(pos);
+		const PartyFormation::Goal goal = (k + 1 < (int)goals.size()) ? goals[k + 1] : PartyFormation::Goal{};
+
+		if (!goal.valid)
 		{
-			++companionSlot;
+			// Nowhere checked to stand near the Avatar right now (crowded
+			// ledge, mid-teleport). Wait rather than walk at nothing.
+			HoldPartyFollower(member);
+			st.lostSeconds += dt;
 			continue;
 		}
 
-		if (member->m_pathfindingPending)
-		{
-			++companionSlot;
-			continue;
-		}
-
-		int row = 0;
-		int indexInRow = 0;
-		int rowWidth = 2;
-		pyramidSlot(companionSlot, row, indexInRow, rowWidth);
-
-		const float back = m_partyBackSpacing * (1.0f + float(row));
-		float sideFactor = 0.0f;
-		if (rowWidth > 1)
-		{
-			const float outer = 1.0f + 0.5f * float(row); // 1, 1.5, 2, ...
-			sideFactor = -outer + (2.0f * outer) * float(indexInRow) / float(rowWidth - 1);
-		}
-		const float side = m_partySideSpacing * sideFactor;
-
-		Vector3 desired = Vector3Add(
-			Vector3Subtract(avatarPos, Vector3Scale(dir, back)),
-			Vector3Scale(right, side));
-		// Keep current feet height; UpdateMovement / ValidateMove resolve climbs.
-		desired.y = avatar->GetPos().y;
-
-		Vector3 memberPos = member->GetPos();
-		Vector3 toSlot = Vector3Subtract(memberPos, desired);
-		toSlot.y = 0.0f;
-		const float distSlot = Vector3Length(toSlot);
-
-		Vector3 toAvatar = Vector3Subtract(memberPos, avatarPos);
-		toAvatar.y = 0.0f;
-		const float distAvatar = Vector3Length(toAvatar);
-
-		if (distAvatar > m_partyFollowWarpDistance)
-		{
-			desired.x = floorf(desired.x) + 0.5f;
-			desired.z = floorf(desired.z) + 0.5f;
-			member->m_pathWaypoints.clear();
-			member->m_currentWaypointIndex = 0;
-			member->SetPos(desired);
-			member->SetDest(desired);
-			member->m_isMoving = false;
-			++companionSlot;
-			continue;
-		}
-
-		if (distSlot <= m_partyFollowStopDistance)
+		// The original only teleports followers the player cannot see.
+		const bool farBehind = distAvatar > m_partyFollowWarpDistance;
+		const bool lostLong = st.lostSeconds > m_partyFollowLostSeconds;
+		if ((!onScreen && (farBehind || lostLong)) || st.lostSeconds > m_partyFollowGiveUpSeconds)
 		{
 			member->m_pathWaypoints.clear();
 			member->m_currentWaypointIndex = 0;
-			member->SetDest(memberPos);
+			member->SetPos(goal.pos);
+			member->SetDest(goal.pos);
 			member->m_isMoving = false;
-			++companionSlot;
+			st = PartyFollowState{};
 			continue;
 		}
 
-		// Mid A* catch-up around an obstacle: let it finish unless badly stuck.
-		if (!member->m_pathWaypoints.empty())
+		const float goalDist = sqrtf((pos.x - goal.pos.x) * (pos.x - goal.pos.x) +
+			(pos.z - goal.pos.z) * (pos.z - goal.pos.z));
+		const bool sameLevel = fabsf(pos.y - goal.pos.y) < 0.6f;
+
+		// Settled followers stay put until the formation changes (the Avatar
+		// moves on). They do not shuffle to perfect their spot.
+		if (st.settled)
 		{
-			if (member->m_moveStuckFrames >= 28)
-				member->PathfindToDest(desired);
-			++companionSlot;
+			if (member->m_pathWaypoints.empty())
+				HoldPartyFollower(member);
+			st.lostSeconds = 0.0f;
 			continue;
 		}
 
-		// Soft steer toward the live formation slot (party followers may crow-fly).
-		member->PathfindToDest(desired);
-		member->m_isMoving = true;
+		// Arrived: within about a tile's width of the spot. A follower that
+		// stops a hair short, over a tile edge, is not sent back for it.
+		const bool arrived = sameLevel && goalDist <= 0.75f;
 
-		if (member->m_moveStuckFrames >= 20)
-			member->SetDest(desired);
+		// With the Avatar resting, a follower close to its spot that has
+		// nowhere left to go (path done, or blocked by a friend) stops there.
+		const bool closeEnough = avatarResting && sameLevel &&
+			((member->m_pathWaypoints.empty() && goalDist <= 1.5f) ||
+			 (member->m_moveStuckFrames >= 15 && goalDist <= 2.5f));
 
-		++companionSlot;
+		if (arrived || closeEnough)
+		{
+			if (member->m_pathWaypoints.empty() || closeEnough)
+				HoldPartyFollower(member);
+			st.goal = goal.pos;
+			st.hasGoal = true;
+			st.lostSeconds = 0.0f;
+			if (avatarResting)
+				st.settled = true;
+			continue;
+		}
+
+		// Keep walking the current path unless the slot has moved off its end
+		// or the follower is stuck.
+		bool needPlan = member->m_pathWaypoints.empty() || !st.hasGoal;
+		if (!needPlan)
+		{
+			const Vector3& end = member->m_pathWaypoints.back();
+			const float drift = sqrtf((end.x - goal.pos.x) * (end.x - goal.pos.x) +
+				(end.z - goal.pos.z) * (end.z - goal.pos.z));
+			needPlan = drift >= 1.5f || fabsf(end.y - goal.pos.y) > 1.1f || member->m_moveStuckFrames >= 15;
+		}
+
+		if (needPlan && replansLeft > 0 && now >= st.nextReplanTime)
+		{
+			--replansLeft;
+			st.nextReplanTime = now + 0.25f;
+			st.goal = goal.pos;
+			st.hasGoal = true;
+			if (!PlanPartyFollowerPath(member, goal.pos))
+				HoldPartyFollower(member);
+		}
+		else if (needPlan && member->m_pathWaypoints.empty())
+		{
+			// Waiting for a planning slot: stand rather than walk blind.
+			HoldPartyFollower(member);
+		}
+
+		if (member->m_pathWaypoints.empty())
+			st.lostSeconds += dt;
+		else
+			st.lostSeconds = 0.0f;
 	}
 }
 

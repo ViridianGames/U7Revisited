@@ -1111,6 +1111,48 @@ bool PathfindingSystem::CheckTileWalkable(int worldX, int worldZ, float agentBas
 	return false;
 }
 
+bool PathfindingSystem::FindStandHeight(int worldX, int worldZ, float fromY, const U7Object* agent,
+	float& outY) const
+{
+	if (worldZ < 0 || worldZ >= (int)g_World.size() ||
+		worldX < 0 || worldX >= (int)g_World[worldZ].size())
+	{
+		return false;
+	}
+
+	// Same early terrain reject as IsPositionWalkable (door tiles excepted),
+	// then one object scan for both the height list and the body checks.
+	const auto overlapping = GetOverlappingObjects(worldX, worldZ);
+	if (fromY <= 0.05f && m_groundCostValid && !IsGroundTerrainWalkable(worldX, worldZ))
+	{
+		bool hasDoor = false;
+		for (const auto& ov : overlapping)
+		{
+			if (ov.obj && ov.obj->m_objectData && ov.obj->m_objectData->m_isDoor)
+				hasDoor = true;
+		}
+		if (!hasDoor)
+			return false;
+	}
+
+	const auto heights = GetWalkableSurfaceHeightsFromObjects(overlapping);
+	const float step = MAX_CLIMBABLE_HEIGHT + 0.05f;
+	bool found = false;
+	float bestDelta = 1e9f;
+	for (float h : heights)
+	{
+		const float delta = fabsf(h - fromY);
+		if (delta > step || delta >= bestDelta)
+			continue;
+		if (!CanStandOnSurface(worldX, worldZ, h, agent, overlapping))
+			continue;
+		bestDelta = delta;
+		outY = h;
+		found = true;
+	}
+	return found;
+}
+
 void PathfindingSystem::DrawDebugOverlayTileLevel(float lowerY, float upperY)
 {
 	// Draw tile-level walkability using batched meshes (2 draw calls total!)

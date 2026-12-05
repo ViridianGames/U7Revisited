@@ -273,6 +273,10 @@ public:
 	bool HasWallLineOfSight(Vector3 start, Vector3 goal) const;
 
 	bool IsPositionWalkable(int worldX, int worldZ, float agentBaseY, const U7Object* agent = nullptr) const;
+	// Like IsPositionWalkable, but also reports which surface an agent stepping
+	// in from fromY would stand on: the standable height within one step of
+	// fromY that is closest to it.
+	bool FindStandHeight(int worldX, int worldZ, float fromY, const U7Object* agent, float& outY) const;
 	bool EvaluateTileWalkable(int worldX, int worldZ, float agentBaseY, const U7Object* agent = nullptr) const;
 
 	std::string GetTerrainName(int shapeID) const;

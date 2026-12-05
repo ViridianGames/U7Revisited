@@ -154,3 +154,38 @@ All NPCs (not the Avatar or party) now share one planner and one mover.
   the NPC takes up the activity where it stands until the next slot.
 - Tests: `PathfindingTests` (CTest) builds a small synthetic town and checks
   the planner's rules.
+
+# 2026-12-04 party follow rework
+
+Party members follow the Avatar in the original formation (partymov.c):
+the Avatar leads, then rows of 2, 3 and 2, two tiles apart. Code:
+`PartyFormation.h/.cpp`, `MainState::MaybeUpdatePartyFollowing`.
+
+- **Facing** comes from where the Avatar has been walking (his trail), not his
+  exact facing. Like the original's TurnFormation, it turns a quarter when the
+  heading is 90 degrees off and a half turn at 135-180, so small turns do not
+  swing every slot into a wall.
+- **Reach map**: a flood fill of the tiles the Avatar can walk to within 8
+  tiles, with the surface height each is reached at
+  (`PathfindingSystem::FindStandHeight`). Rebuilt when he changes tile and
+  twice a second.
+- **Slots are checked.** A slot is used only if it is reachable almost directly
+  (steps <= distance + 1, so no detour round a wall), not ahead of the Avatar,
+  and in the same building as him. Otherwise the follower takes the nearest
+  usable tile within 2 of its slot, and failing that a tile on the Avatar's
+  trail (single file on narrow bridges and corridors).
+- **No blind walking.** A follower walks an A* path to its spot, or the
+  Avatar's own trail (tiles he stood on, at his height, so it crosses bridges),
+  or stands still. It replans when its spot moves 1.5 tiles off the end of its
+  path or it is stuck, at most 2 followers per frame.
+- **Teleports** only when the player cannot see the follower: off-screen and
+  more than 25 tiles away, or off-screen and lost for 3 s. A follower lost for
+  10 s is moved even on screen rather than left stuck.
+- **Standing still**: the formation is worked out for an anchor tile (with a
+  little hysteresis at tile edges) and kept until the anchor, facing or party
+  changes. Once the Avatar rests, a follower within about a tile of its spot,
+  or blocked by a friend near it, settles and stays put until he moves on.
+- Downed and sleeping members drop out of the formation and the rest close up,
+  as in the original.
+- Tests: `PathfindingTests` covers the slot table, turning, a 1-wide bridge over
+  a river, posts on slots and a house wall beside the Avatar.

@@ -16,6 +16,9 @@
 #include <cstdint>
 #include "U7Globals.h"
 #include "CombatMode.h"
+#include "PartyFormation.h"
+#include <unordered_map>
+#include <climits>
 
 class ParticleSystem;
 class Gui;
@@ -401,10 +404,42 @@ public:
 	// Drop companions' independent A* so they resume formation follow behind the Avatar.
 	void ClearPartyFollowPaths();
 
-	float  m_partyBackSpacing = 2.25f;          // tiles behind Avatar per pyramid row
-	float  m_partySideSpacing = 1.75f;          // lateral unit for pyramid outer half-width
-	float  m_partyFollowStopDistance = 1.5f;    // idle when this close to formation slot
-	float  m_partyFollowWarpDistance = 25.0f;   // teleport if farther than this from Avatar
+	// Party follow: original formation (PartyFormation.h). Followers walk a
+	// path or the Avatar's trail to a checked slot, or stand still; they
+	// never walk blind. Teleports happen only out of sight.
+	float  m_partyFollowWarpDistance = 25.0f;   // off-screen and this far from the Avatar: teleport
+	float  m_partyFollowLostSeconds = 3.0f;     // off-screen and lost this long: teleport
+	float  m_partyFollowGiveUpSeconds = 10.0f;  // lost this long even on screen: teleport
+	int    m_partyFollowReplansPerFrame = 2;    // A* plans for followers per frame
+
+	struct PartyFollowState
+	{
+		Vector3 goal{ 0.0f, 0.0f, 0.0f };
+		bool hasGoal = false;
+		bool settled = false;        // stopped near its spot while the Avatar rests
+		float nextReplanTime = 0.0f;
+		float lostSeconds = 0.0f;
+	};
+	PartyFormation::AvatarTrail m_avatarTrail;
+	PartyFormation::ReachMap m_partyReach;
+	int m_partyFacing = -1;
+
+	// The formation is worked out for an anchor tile and kept until the anchor,
+	// facing or party changes, so followers do not chase spots that shift
+	// while the Avatar stands still.
+	int m_partyAnchorX = INT_MIN;
+	int m_partyAnchorZ = INT_MIN;
+	float m_partyAnchorY = 0.0f;
+	float m_partyAnchorSince = 0.0f;   // time the anchor last changed
+	int m_partyGoalsFacing = -1;
+	std::vector<int> m_partyGoalsMembers;
+	std::vector<PartyFormation::Goal> m_partyGoals;
+	std::unordered_map<int, PartyFollowState> m_partyFollowState;   // by NPC id
+
+	bool IsWorldPosOnScreen(Vector3 pos) const;
+	// A* to the goal, or the Avatar's trail when A* cannot get there.
+	bool PlanPartyFollowerPath(U7Object* member, const Vector3& goal);
+	static void HoldPartyFollower(U7Object* member);
 
 	// Combat mode (peace/sword) — runs inside MainState; no PushState.
 	void EnterCombatMode();
