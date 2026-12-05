@@ -12548,7 +12548,13 @@ json U7Object::SaveToJson() const
 	// Creature combat stats (shared by NPCs and Monsters)
 	if (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
 	{
+		// Which way they face (NPCs otherwise all face the default after a load).
+		if (m_Direction.x != 0.0f || m_Direction.y != 0.0f || m_Direction.z != 0.0f)
+			j["direction"] = { m_Direction.x, m_Direction.y, m_Direction.z };
 		j["hp"] = m_hp;
+		// Spawned and cloned creatures get max HP when they are made, not from
+		// a file, so a load cannot rebuild it.
+		j["maxHp"] = m_BaseMaxHP;
 		j["mana"] = m_mana;
 		j["combat"] = m_combat;
 		j["magic"] = m_magic;
@@ -12566,9 +12572,9 @@ json U7Object::SaveToJson() const
 		if (m_hasConversationTree)
 			j["hasConversationTree"] = m_hasConversationTree;
 
-		// Save movement state if true (default is false)
-		if (m_isMoving)
-			j["isMoving"] = m_isMoving;
+		// Walking is not saved here: a peacetime load leaves NPCs on their tiles
+		// and schedules plan the walk again (the slot commits only on arrival).
+		// Combat movement is saved whole in combatState.motion.
 
 		// Save schedule state
 		if (m_followingSchedule)
@@ -12833,7 +12839,11 @@ U7Object* U7Object::LoadFromJson(const json& j)
 	else if (obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
 	{
 		// Rebuild walk textures / combat defaults, then apply saved stats.
+		// MonsterInit centres a fresh spawn on its tile; a loaded monster stays
+		// exactly where it was saved.
+		const Vector3 savedPos = obj->m_Pos;
 		obj->MonsterInit();
+		obj->SetPos(savedPos);
 		obj->m_hp = j.value("hp", 25.0f);
 		obj->m_mana = j.value("mana", 0.0f);
 		obj->m_combat = 10.0f;
@@ -12843,6 +12853,22 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		}
 		obj->m_magic = j.value("magic", 0.0f);
 		obj->m_Team = j.value("team", 0);
+	}
+
+	// After NPCInit / MonsterInit. Older saves have no maxHp: NPCs keep the
+	// record's health, monsters keep whatever setup gave them.
+	if ((obj->m_UnitType == UnitTypes::UNIT_TYPE_NPC || obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
+	    j.contains("maxHp") && j["maxHp"].is_number())
+	{
+		obj->m_BaseMaxHP = j["maxHp"].get<float>();
+	}
+
+	if ((obj->m_UnitType == UnitTypes::UNIT_TYPE_NPC || obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
+	    j.contains("direction") && j["direction"].is_array() && j["direction"].size() == 3)
+	{
+		obj->m_Direction.x = j["direction"][0].get<float>();
+		obj->m_Direction.y = j["direction"][1].get<float>();
+		obj->m_Direction.z = j["direction"][2].get<float>();
 	}
 
 	// NPCInit / MonsterInit load the file or rolled stance. A saved stance wins,

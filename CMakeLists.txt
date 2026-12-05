@@ -435,6 +435,25 @@ if(WIN32)
 endif()
 add_test(NAME PathfindingTests COMMAND PathfindingTests)
 
+# Save/load tests on a synthetic world (no window, assets or game data).
+add_executable(SaveTests
+    Tests/SaveTests.cpp
+    ${TEST_SOURCES}
+)
+target_link_libraries(SaveTests PRIVATE
+    lua
+    raylib
+)
+target_include_directories(SaveTests PRIVATE
+    Source
+    Source/Geist
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+if(WIN32)
+    target_link_libraries(SaveTests PRIVATE winmm)
+endif()
+add_test(NAME SaveTests COMMAND SaveTests)
+
 # ============================================================================
 # Ghost GUI Editor (Standalone Tool)
 # ============================================================================

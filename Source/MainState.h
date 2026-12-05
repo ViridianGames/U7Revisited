@@ -74,6 +74,15 @@ public:
    void OpenMinimapGump(int npcId);
    void OpenStatsGump(int npcId);
    void OpenLoadSaveGump();
+   // Saving and loading are off in Sandbox mode.
+   bool IsSaveLoadAllowed() const { return m_gameMode != MainStateModes::MAIN_STATE_MODE_SANDBOX; }
+   // False while a cutscene or script holds the game: running scripts are not
+   // saved, so a save made then could leave the event half done for good.
+   bool CanSaveNow(std::string& outReason) const;
+   // Ctrl+Shift+R asks for a save/load round-trip check; it runs at the start
+   // of the next update, outside input handling (the load rebuilds the world).
+   bool m_roundTripCheckPending = false;
+   void RunPendingRoundTripCheck();
 
    // Paperdoll management
    bool HasAnyPaperdollOpen() const;

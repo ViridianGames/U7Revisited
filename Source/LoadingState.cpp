@@ -6,6 +6,7 @@
 #include "U7Globals.h"
 #include "U7VgaFont.h"
 #include "LoadingState.h"
+#include "GameSerializer.h"
 #include "PathfindingSystem.h"
 #include "WeatherSystem.h"
 
@@ -453,6 +454,9 @@ void LoadingState::UpdateLoading()
 	}
 
 	EndBusyFrame();
+	// The world as a fresh start has it: a load resets to this first, so
+	// loading in the same session matches loading after a restart.
+	GameSerializer::CapturePristineWorld();
 	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }
 

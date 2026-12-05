@@ -3,6 +3,7 @@
 
 #include <string>
 #include <fstream>
+#include <iosfwd>
 #include <ctime>
 #include <optional>
 
@@ -26,8 +27,20 @@ public:
 	static std::string GetLastError();  // Returns user-friendly error message from last failed operation
 
 	// Low-level serialization (called by Save/LoadGame)
-	static bool SaveToStream(std::ofstream& stream, const std::string& saveName);
-	static bool LoadFromStream(std::ifstream& stream);
+	static bool SaveToStream(std::ostream& stream, const std::string& saveName);
+	static bool LoadFromStream(std::istream& stream);
+
+	// Record the world as it stands right after the map loads (NPC records and
+	// fixed scenery). A load resets to this before applying the save, so loading
+	// in the same session gives the same world as loading after a restart.
+	static void CapturePristineWorld();
+	static bool HasPristineWorld();
+
+	// Save to memory, load it back, and compare the world before and after,
+	// field by field (independently of the save code), plus a second save
+	// against the first. Writes Saves/roundtrip_report.txt. Returns the number
+	// of differences, or -1 if the check could not run.
+	static int RunRoundTripCheck(std::string& outSummary);
 
 	// Filename sanitization (replaces Windows reserved characters with underscores)
 	static std::string SanitizeSaveName(const std::string& name);

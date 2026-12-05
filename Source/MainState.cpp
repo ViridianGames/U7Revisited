@@ -1288,6 +1288,27 @@ namespace
 
 void MainState::HandleDebugKeys()
 {
+	// Ctrl+Shift+R: save/load round-trip check (Saves/roundtrip_report.txt).
+	if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) &&
+		(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) && IsKeyPressed(KEY_R))
+	{
+		std::string reason;
+		if (!IsSaveLoadAllowed())
+		{
+			AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+		}
+		else if (!CanSaveNow(reason))
+		{
+			AddConsoleString("Round-trip check: can't save right now - " + reason, YELLOW);
+		}
+		else
+		{
+			AddConsoleString("Round-trip check: saving and loading back...", WHITE);
+			m_roundTripCheckPending = true;
+		}
+		return;
+	}
+
 	if (IsKeyPressed(KEY_F1))
 		g_StateMachine->PushState(STATE_SHAPEEDITORSTATE, false);
 
@@ -3137,8 +3158,56 @@ void MainState::ApplyNpcPathResults()
 	}
 }
 
+// Original roof cut (Exult Map_chunk::is_roof + set_above_main_actor): the roof
+// is the lowest thing over the Avatar's tile from 4 lifts above his feet
+// upward, and it and everything above it are not drawn. Under open sky
+// everything is drawn. Returns the cutoff for ApplyObjectDrawVisibility
+// (objects with a base above it are hidden).
+static float FindRoofCutoff(U7Object* avatar)
+{
+	constexpr float kNoRoof = 16.0f;
+	if (!avatar || !g_pathfindingSystem)
+		return kNoRoof;
+
+	const int tx = static_cast<int>(floorf(avatar->m_Pos.x));
+	const int tz = static_cast<int>(floorf(avatar->m_Pos.z));
+	const float roofBand = floorf(avatar->m_Pos.y + 0.001f) + 4.0f;
+	float roof = 1e9f;
+	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
+	{
+		U7Object* o = ov.obj;
+		if (!o || o == avatar || o->m_isContained || o->GetIsDead())
+			continue;
+		const float top = PathfindingSystem::GetObjectSurfaceY(o);
+		if (top <= roofBand)
+			continue;
+		roof = std::min(roof, std::max(o->m_Pos.y, roofBand));
+	}
+	return roof < 1e8f ? roof - 0.001f : kNoRoof;
+}
+
+void MainState::RunPendingRoundTripCheck()
+{
+	m_roundTripCheckPending = false;
+
+	// Same clean-up as a load from the Save/Load screen: nothing may still point
+	// at objects the load replaces.
+	if (g_gumpManager)
+		g_gumpManager->CloseAllGumps();
+	ClearBarks();
+	g_objectUnderMousePointer = nullptr;
+	g_doubleClickedObject = nullptr;
+
+	std::string summary;
+	const int differences = GameSerializer::RunRoundTripCheck(summary);
+	AddConsoleString(summary, differences == 0 ? GREEN : (differences < 0 ? RED : YELLOW));
+}
+
 void MainState::Update()
 {
+	if (m_roundTripCheckPending)
+		RunPendingRoundTripCheck();
+
 	// Decrement error cursor frame counter
 	if (m_errorCursorFramesRemaining > 0)
 	{
@@ -3196,12 +3265,9 @@ void MainState::Update()
 		}
 		else
 		{
-			m_heightCutoff = avatarForCutoff->m_Pos.y + 0.001f;
-
-			// Carpet, planking, dirt, cavefloor, and shapes >= 149 are outdoor
-			// ground in places (867, 1767 is cavefloor 51). Do not drop the
-			// cutoff from the tile under the camera; that hid lift-5 roofs.
-			//m_heightCutoff = 16.0f;
+			// Was the Avatar's own height, which hid everything raised off the
+			// floor (windows at lift 2, items on tables) indoors and out.
+			m_heightCutoff = FindRoofCutoff(avatarForCutoff);
 		}
 	}
 
@@ -3770,8 +3836,34 @@ void MainState::OpenStatsGump(int npcId)
 	g_gumpManager->AddGump(statsGump);
 }
 
+bool MainState::CanSaveNow(std::string& outReason) const
+{
+	if (m_introScriptRunning)
+	{
+		outReason = "the opening is still playing";
+		return false;
+	}
+	if (!g_allowInput)
+	{
+		outReason = "a scene is playing";
+		return false;
+	}
+	if (g_Player && g_Player->GetAvatarObject() && g_Player->GetAvatarObject()->IsInUsecodeScript())
+	{
+		outReason = "the Avatar is busy";
+		return false;
+	}
+	outReason.clear();
+	return true;
+}
+
 void MainState::OpenLoadSaveGump()
 {
+	if (!IsSaveLoadAllowed())
+	{
+		AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+		return;
+	}
 	Log("MainState::OpenLoadSaveGump - Pushing load/save state");
 	g_StateMachine->PushState(STATE_LOADSAVESTATE);
 }
@@ -4746,6 +4838,14 @@ void MainState::RebuildWorldFromLoadedData()
 		m_scheduleResults.clear();
 	}
 	m_pendingNpcPathRequestIds.clear();
+	// Party follow starts over around the loaded Avatar.
+	m_partyFollowState.clear();
+	m_avatarTrail.Clear();
+	m_partyFacing = -1;
+	m_partyAnchorX = INT_MIN;
+	m_partyAnchorZ = INT_MIN;
+	m_partyGoalsMembers.clear();
+	m_partyGoals.clear();
 	// Pending NPC path flags were cleared on objects during LoadFromJson; double-clear paths.
 	for (auto& [id, obj] : g_objectList)
 	{
