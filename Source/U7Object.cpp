@@ -7982,19 +7982,12 @@ void U7Object::NPCUpdate()
 	bool isPartyMember = (m_NPCID == 0) || (g_Player && g_Player->NPCIDInParty(m_NPCID));
 	bool skipScheduleActivities = isPartyMember; // Avatar + companions
 
-	// Entering the Avatar interest bubble after being out of range (or first tick):
-	// force a fresh "most recent schedule slot" apply on the next activity batch.
-	constexpr unsigned int kDormantUpdateGap = 90; // ~1.5s at 60fps
-	const bool wakingIntoInterest =
-		(m_lastNpcUpdateFrame == 0) ||
-		(g_CurrentUpdate > m_lastNpcUpdateFrame + kDormantUpdateGap);
+	// First tick (new game or load): resolve the schedule slot and start the
+	// activity fresh. Every NPC in the world is simulated every frame now, so
+	// there is no dormant "wake into the Avatar bubble" (and no teleport snap).
+	const bool wakingIntoInterest = (m_lastNpcUpdateFrame == 0);
 	if (wakingIntoInterest)
 	{
-		// Only arm wake-snap when actually schedule-following. Otherwise a later
-		// start_npc_schedule (e.g. Petre/Finnigan after the intro) inherits a stale
-		// snap flag and teleports across town instead of pathfinding.
-		if (m_followingSchedule && !skipScheduleActivities)
-			m_scheduleWakeSnapPending = true;
 		// Re-resolve schedule even if the clock slot hasn't changed since we last ran.
 		m_lastSchedule = -1;
 		// Restart activity scripts when coming back online (stale coroutines from
@@ -8213,36 +8206,35 @@ void U7Object::NPCUpdate()
 						float(activeSchedule->m_destY) + 0.5f
 					};
 
-					// Schedule coords often land on tables/chairs — snap to nearest ground-walkable.
+					// Schedule spots often sit on a table, chair or bed. Use the nearest
+					// tile a character can stand on, in the same building as the spot
+					// (the old ring search could pick a tile outside the wall, or in
+					// the house next door).
 					if (g_pathfindingSystem)
 					{
 						const int gx = (int)floorf(dest.x);
 						const int gz = (int)floorf(dest.z);
-						if (!g_pathfindingSystem->GetCachedGroundWalkable(gx, gz))
+						float standY;
+						bool standDoor;
+						if (!g_pathfindingSystem->GetGroundStand(gx, gz, standY, standDoor) || standDoor)
 						{
-							bool found = false;
-							for (int r = 1; r <= 8 && !found; ++r)
+							Vector3 stand;
+							if (g_pathfindingSystem->FindStandNear(gx, gz, 8,
+								g_pathfindingSystem->GetRoofGroupAt(gx, gz), stand))
 							{
-								for (int dz = -r; dz <= r && !found; ++dz)
-								{
-									for (int dx = -r; dx <= r && !found; ++dx)
-									{
-										if (abs(dx) != r && abs(dz) != r)
-											continue;
-										const int tx = gx + dx;
-										const int tz = gz + dz;
-										if (g_pathfindingSystem->GetCachedGroundWalkable(tx, tz))
-										{
-											dest = { tx + 0.5f, 0.0f, tz + 0.5f };
-											found = true;
-										}
-									}
-								}
+								dest = stand;
 							}
 						}
 					}
 
 					const float distToSched = Vector2Distance({ m_Pos.x, m_Pos.z }, { dest.x, dest.z });
+
+					// A new slot starts its failure count over.
+					if (m_pendingScheduleTime != (int)g_scheduleTime)
+					{
+						m_schedulePathFailures = 0;
+						m_scheduleGaveUp = false;
+					}
 
 					// Already at (or next to) schedule destination — commit slot, allow activity.
 					if (distToSched <= 2.5f)
@@ -8252,44 +8244,42 @@ void U7Object::NPCUpdate()
 						m_isSchedulePath = false;
 						m_pathfindingPending = false;
 						m_scheduleWakeSnapPending = false;
+						m_schedulePathFailures = 0;
 					}
 					else if (g_mainState->IsNpcSchedulesEnabled() && g_mainState->m_npcPathfindingEnabled)
 					{
-						// Snap on wake into the Avatar bubble (or teleport-in). Continuously
-						// simulated NPCs pathfind — don't teleport Spark to lunch mid-walk.
-						constexpr float kScheduleSnapTiles = 16.0f;
-						if (m_scheduleWakeSnapPending && distToSched > kScheduleSnapTiles)
+						constexpr int kMaxSchedulePathFailures = 4;
+						if (m_schedulePathFailures >= kMaxSchedulePathFailures)
 						{
-							if (IsSittingPose() || IsSleepingPose() || m_furnitureObjectId >= 0)
-								ClearOverrideFrame(&dest);
-							SetPos(dest);
-							SetDest(dest);
+							// No way there. The original falls back to wandering; here the
+							// NPC takes up the slot's activity where it stands and tries
+							// again at the next slot. Nobody teleports.
 							m_lastSchedule = (int)g_scheduleTime;
 							m_pendingScheduleTime = -1;
-							m_isSchedulePath = false;
-							m_pathfindingPending = false;
-							m_pathWaypoints.clear();
-							m_currentWaypointIndex = 0;
-							m_isMoving = false;
-							m_scheduleWakeSnapPending = false;
+							m_scheduleGaveUp = true;
+							NPCDebugPrint("Schedule: NPC " + std::to_string(m_NPCID) + " gave up walking to (" +
+								std::to_string((int)dest.x) + "," + std::to_string((int)dest.z) + ")");
 						}
-						// Don't commit m_lastSchedule until a path succeeds — otherwise a single
-						// failure (Spark→inn) never retries and eat_at_inn paths to a house chair.
 						else
 						{
-							m_scheduleWakeSnapPending = false;
+							// Don't commit m_lastSchedule until the walk arrives — otherwise a single
+							// failure (Spark→inn) never retries and eat_at_inn paths to a house chair.
 							const float now = GetTime();
 							if (!m_pathfindingPending && !m_isSchedulePath && now >= m_schedulePathRetryAt)
 							{
-								// Stand up immediately toward the new schedule dest — don't wait for
-								// the background path result (that delay looked like stand-up lag).
-								if (IsSittingPose() || IsSleepingPose() || m_furnitureObjectId >= 0)
-									ClearOverrideFrame(&dest);
+								// The old slot's activity ends here; the new one starts on arrival.
+								if (npcData->m_lastActivity >= 0 && g_ScriptingSystem)
+								{
+									const std::string oldScript =
+										GetActivityScriptName(npcData->m_lastActivity) + "_" + std::to_string(m_NPCID);
+									if (g_ScriptingSystem->IsCoroutineActive(oldScript))
+										g_ScriptingSystem->CleanupCoroutine(oldScript);
+									npcData->m_lastActivity = -1;
+								}
 
-								m_pathfindingPending = true;
 								m_pendingScheduleTime = (int)g_scheduleTime;
 								m_schedulePathRetryAt = now + 2.0f;
-								g_mainState->EnqueueSchedulePathRequest(m_NPCID, GetPos(), dest);
+								g_mainState->EnqueueNpcPathRequest(this, dest, /*activity=*/false, /*continuation=*/false);
 							}
 						}
 					}
@@ -8353,22 +8343,13 @@ void U7Object::NPCUpdate()
 				}
 			}
 
-			// Only start activity once near the schedule destination. Otherwise
-			// eat_at_inn finds a chair in the NPC's house (west of Spark) instead of the inn.
+			// Only start the activity once the schedule walk has arrived (the slot is
+			// committed on arrival, or when the walk was given up). Starting it on the
+			// way let eat_at_inn find a chair in the NPC's own house instead of the
+			// inn, and sleep pick a bed in the house next door.
 			// Wait is already where npc.dat left him; schedule.dat is not that spot.
-			bool nearScheduleDest = (currentActivity == kActivityWait);
-			if (!nearScheduleDest)
-			{
-				if (const NPCSchedule* active =
-						FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
-				{
-					Vector3 schedDest = {
-						float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
-					};
-					nearScheduleDest =
-						Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
-				}
-			}
+			const bool nearScheduleDest = (currentActivity == kActivityWait) ||
+				(m_lastSchedule == (int)g_scheduleTime);
 
 			if (!m_pathfindingPending && !m_isSchedulePath && nearScheduleDest)
 			{
@@ -8420,16 +8401,10 @@ void U7Object::NPCUpdate()
 		// Activity hasn't changed - resume if not on schedule path and near dest
 		else if (currentActivity >= 0 && !m_pathfindingPending && !m_isSchedulePath)
 		{
-			bool nearForResume = true;
-			if (const NPCSchedule* active =
-					FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
-			{
-				Vector3 schedDest = {
-					float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
-				};
-				nearForResume =
-					Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
-			}
+			// Activities roam (loiter walks 12 tiles out), so resuming no longer
+			// requires standing near the schedule spot, only that its walk is done.
+			const bool nearForResume = (m_lastSchedule == (int)g_scheduleTime) ||
+				(currentActivity == kActivityWait);
 			if (nearForResume)
 			{
 				std::string script_name = GetActivityScriptName(currentActivity) + "_" + std::to_string(m_NPCID);
@@ -8595,6 +8570,18 @@ void U7Object::UpdateMovement()
 	// (Stand tiles between furniture are often unreachable; don't wait for exact arrival.)
 	if (m_hasPendingUsecode && TryCompletePendingUsecodeByProximity(kPathRunUseRange))
 		return;
+
+	// Doors this NPC opened close behind it once it walks on.
+	UpdateHeldDoor();
+
+	// NPCs walk their planned tiles with the planner's own walkability test,
+	// so a planned path is always a walkable path (no wall-sliding, no
+	// waypoint skipping, no bounding-box disagreements with the planner).
+	if (UsesNpcPathMovement() && !m_pathWaypoints.empty() && !steppingOffShared)
+	{
+		if (UpdateNpcPathMovement())
+			return;
+	}
 
 	auto advanceWaypoint = [this]() {
 		const bool isLast = (m_currentWaypointIndex >= static_cast<int>(m_pathWaypoints.size()) - 1);
@@ -9137,6 +9124,278 @@ void U7Object::UpdateMovement()
 		if (m_pathWaypoints.empty() && !m_pathfindingPending)
 			m_isMoving = false;
 	}
+}
+
+// ============================================================================
+// NPC walking (schedules and activities)
+// ============================================================================
+
+namespace
+{
+	// A long walk is planned in legs; this caps how many before giving up.
+	constexpr int kMaxNpcPathLegs = 30;
+	// Replans per walk when the world changes under the path.
+	constexpr int kMaxNpcRepaths = 4;
+	// Waiting on a character in the next tile: replan after this long...
+	constexpr float kNpcBlockedRepathSec = 0.75f;
+	// ...and walk through them after this long, rather than deadlock in a doorway.
+	constexpr float kNpcBlockedPassSec = 3.0f;
+}
+
+bool U7Object::UsesNpcPathMovement() const
+{
+	if (m_UnitType != UnitTypes::UNIT_TYPE_NPC)
+		return false;
+	if (m_NPCID == 0)
+		return false;
+	if (g_Player)
+	{
+		if (g_Player->GetAvatarObject() == this)
+			return false;
+		if (m_NPCID > 0 && g_Player->NPCIDInParty(m_NPCID))
+			return false;
+	}
+	if (m_target != 0 && IsHostileCombatUnit(this))
+		return false;
+	if (IsAlliedSummonUnit(this))
+		return false;
+	return true;
+}
+
+void U7Object::StopNpcWalk(bool failed)
+{
+	if (failed && m_isSchedulePath)
+		++m_schedulePathFailures;
+	m_pathWaypoints.clear();
+	m_currentWaypointIndex = 0;
+	m_pathfindingPending = false;
+	m_pathIsPartial = false;
+	m_isSchedulePath = false;
+	m_isMoving = false;
+	m_npcBlockedTime = 0.0f;
+	m_npcRepathedForBlock = false;
+	SetDest(m_Pos);
+}
+
+bool U7Object::RequestNpcRepath()
+{
+	if (!g_pathfindingSystem || m_npcRepathCount >= kMaxNpcRepaths)
+		return false;
+	++m_npcRepathCount;
+
+	bool partial = false;
+	auto path = g_pathfindingSystem->FindNpcPath(m_Pos, m_pathFinalGoal, this, partial);
+	if (path.empty())
+		return false;
+
+	const bool wasSchedule = m_isSchedulePath;
+	ApplyPathWaypoints(std::move(path));
+	if (!m_pathWaypoints.empty())
+	{
+		m_isSchedulePath = wasSchedule;
+		m_pathIsPartial = partial;
+	}
+	return true;
+}
+
+void U7Object::FinishNpcPathLeg()
+{
+	m_pathWaypoints.clear();
+	m_currentWaypointIndex = 0;
+	m_isMoving = false;
+	m_moveStuckFrames = 0;
+
+	if (m_pathIsPartial && g_mainState)
+	{
+		m_pathIsPartial = false;
+		if (m_pathLegs < kMaxNpcPathLegs)
+		{
+			// Plan the next leg from here; m_isSchedulePath stays set meanwhile.
+			g_mainState->EnqueueNpcPathRequest(this, m_pathFinalGoal, m_pathIsActivity, true);
+			return;
+		}
+		StopNpcWalk(true);
+		return;
+	}
+
+	m_pathIsPartial = false;
+	m_isSchedulePath = false;
+	SetDest(m_Pos);
+	// Exult path_run_usecode: run target usecode when the walk finishes.
+	FirePendingUsecodeIfAny();
+}
+
+void U7Object::OpenDoorOnTile(int worldX, int worldZ)
+{
+	if (!g_pathfindingSystem)
+		return;
+	U7Object* door = g_pathfindingSystem->FindDoorAt(worldX, worldZ);
+	if (!door || door->IsLocked() || !PathfindingSystem::IsDoorClosed(door))
+		return;
+	if (!PathfindingSystem::CanAgentOpenDoors(this))
+		return;
+
+	door->Interact(1);  // Event 1 = double-click / open
+	m_heldDoorId = door->m_ID;
+	m_heldDoorNearest = 999;
+	m_heldDoorTime = 0.0f;
+}
+
+void U7Object::UpdateHeldDoor()
+{
+	if (m_heldDoorId < 0)
+		return;
+
+	U7Object* door = GetObjectFromID(m_heldDoorId);
+	if (!door || door->GetIsDead() || !door->m_objectData || !g_pathfindingSystem)
+	{
+		m_heldDoorId = -1;
+		return;
+	}
+
+	m_heldDoorTime += g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f;
+
+	// Distance in tiles from this NPC to the door's footprint.
+	const int w = std::max(1, (int)door->m_objectData->m_width);
+	const int d = std::max(1, (int)door->m_objectData->m_depth);
+	const int maxX = (int)floorf(door->m_Pos.x);
+	const int maxZ = (int)floorf(door->m_Pos.z);
+	const int minX = maxX - w + 1;
+	const int minZ = maxZ - d + 1;
+	const int tx = (int)floorf(m_Pos.x);
+	const int tz = (int)floorf(m_Pos.z);
+	const int ddx = tx < minX ? minX - tx : (tx > maxX ? tx - maxX : 0);
+	const int ddz = tz < minZ ? minZ - tz : (tz > maxZ ? tz - maxZ : 0);
+	const int dist = std::max(ddx, ddz);
+
+	if (dist < m_heldDoorNearest)
+		m_heldDoorNearest = dist;
+
+	// Original Route::checkDoorDistance: shut it once the walker is 2 tiles
+	// further away than its closest approach. Also shut it if the walk ended
+	// beside the door and the NPC has stood clear of the doorway for a while.
+	const bool walkedOn = dist > m_heldDoorNearest + 2;
+	const bool lingering = m_heldDoorTime > 20.0f && dist >= 1;
+	if (!walkedOn && !lingering)
+		return;
+
+	m_heldDoorId = -1;
+	if (PathfindingSystem::IsDoorClosed(door))
+		return;
+
+	// Never shut a door on someone standing in it.
+	for (int z = minZ; z <= maxZ; ++z)
+	{
+		for (int x = minX; x <= maxX; ++x)
+		{
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this))
+				return;
+		}
+	}
+	door->Interact(1);
+}
+
+bool U7Object::UpdateNpcPathMovement()
+{
+	if (m_pathWaypoints.empty() || !g_pathfindingSystem)
+		return false;
+	if (m_currentWaypointIndex < 0 || m_currentWaypointIndex >= (int)m_pathWaypoints.size())
+	{
+		FinishNpcPathLeg();
+		return true;
+	}
+
+	const float dt = g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f;
+	float budget = m_speed * dt;
+	if (budget < 1e-6f)
+		budget = 0.001f;
+
+	bool moved = false;
+	for (int guard = 0; guard < 8 && budget > 1e-5f; ++guard)
+	{
+		const Vector3 wp = m_pathWaypoints[m_currentWaypointIndex];
+		const float dx = wp.x - m_Pos.x;
+		const float dz = wp.z - m_Pos.z;
+		const float dist = sqrtf(dx * dx + dz * dz);
+
+		if (dist <= 1e-3f)
+		{
+			// On the waypoint: snap to its surface and go on to the next one.
+			if (fabsf(wp.y - m_Pos.y) > 1e-4f)
+				SetPos(wp);
+			if (m_currentWaypointIndex >= (int)m_pathWaypoints.size() - 1)
+			{
+				FinishNpcPathLeg();
+				return true;
+			}
+			++m_currentWaypointIndex;
+			SetDest(m_pathWaypoints[m_currentWaypointIndex]);
+			continue;
+		}
+
+		const float step = std::min(budget, dist);
+		const float t = step / dist;
+		Vector3 next = {
+			m_Pos.x + dx * t,
+			m_Pos.y + (wp.y - m_Pos.y) * t,
+			m_Pos.z + dz * t
+		};
+		m_Direction = Vector3{ dx / dist, 0.0f, dz / dist };
+
+		const int curTx = (int)floorf(m_Pos.x);
+		const int curTz = (int)floorf(m_Pos.z);
+		const int nextTx = (int)floorf(next.x);
+		const int nextTz = (int)floorf(next.z);
+		if (nextTx != curTx || nextTz != curTz)
+		{
+			// Stepping into a new tile: same test the planner used.
+			float standY = next.y;
+			if (!g_pathfindingSystem->CanNpcEnterTile(nextTx, nextTz, m_Pos.y, this, &standY))
+			{
+				// The world changed under the plan (a door was locked, a crate
+				// was moved). Plan again from here, or give up the walk.
+				if (!RequestNpcRepath())
+					StopNpcWalk(true);
+				return true;
+			}
+
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this))
+			{
+				m_npcBlockedTime += dt;
+				if (m_npcBlockedTime < kNpcBlockedRepathSec)
+				{
+					m_isMoving = false;
+					return true;
+				}
+				if (!m_npcRepathedForBlock)
+				{
+					// The planner treats characters next to the walker as walls,
+					// so this finds a way around them if there is one.
+					m_npcRepathedForBlock = true;
+					if (RequestNpcRepath())
+						return true;
+				}
+				if (m_npcBlockedTime < kNpcBlockedPassSec)
+				{
+					m_isMoving = false;
+					return true;
+				}
+				// Still blocked: walk through rather than deadlock in a doorway.
+			}
+
+			OpenDoorOnTile(nextTx, nextTz);
+			m_npcBlockedTime = 0.0f;
+			m_npcRepathedForBlock = false;
+		}
+
+		SetPos(next);
+		SetDest(wp);
+		budget -= step;
+		moved = true;
+	}
+
+	m_isMoving = moved || !m_pathWaypoints.empty();
+	return true;
 }
 
 void U7Object::SetInitialPos(Vector3 pos)
@@ -10641,23 +10900,19 @@ void U7Object::TryOpenDoorAtCurrentPosition()
 	if (!g_pathfindingSystem)
 		return;
 
-	// Standing on a door tile, or adjacent (approach). Closed doors block the
-	// opening; pathfinding plans through them and we open on contact.
-	for (int dz = -1; dz <= 1; ++dz)
+	// The door on this tile or the one just ahead. Only a closed, unlocked door
+	// is opened: Interact toggles, so touching an open door used to shut it,
+	// and checking all eight neighbors opened doors the walker only passed by.
+	const int aheadX = worldX + (int)roundf(m_Direction.x);
+	const int aheadZ = worldZ + (int)roundf(m_Direction.z);
+	const int tiles[2][2] = { { worldX, worldZ }, { aheadX, aheadZ } };
+	for (const auto& tile : tiles)
 	{
-		for (int dx = -1; dx <= 1; ++dx)
-		{
-			auto overlappingObjects =
-				g_pathfindingSystem->GetOverlappingObjects(worldX + dx, worldZ + dz);
-			for (const auto& ovObj : overlappingObjects)
-			{
-				U7Object* obj = ovObj.obj;
-				if (!obj || !obj->m_objectData || !obj->m_objectData->m_isDoor)
-					continue;
-				obj->Interact(1);  // Event 1 = double-click / open
-				return;
-			}
-		}
+		U7Object* door = g_pathfindingSystem->FindDoorAt(tile[0], tile[1]);
+		if (!door || door->IsLocked() || !PathfindingSystem::IsDoorClosed(door))
+			continue;
+		door->Interact(1);  // Event 1 = double-click / open
+		return;
 	}
 }
 
@@ -11557,6 +11812,8 @@ void U7Object::ApplyPathWaypoints(std::vector<Vector3> waypoints)
 	m_pathWaypoints = std::move(waypoints);
 	m_currentWaypointIndex = 0;
 	m_pathfindingPending = false;
+	m_pathIsPartial = false;
+	m_moveStuckFrames = 0;
 
 	if (m_pathWaypoints.empty())
 	{
@@ -11593,6 +11850,30 @@ void U7Object::ApplyPathWaypoints(std::vector<Vector3> waypoints)
 	}
 }
 
+void U7Object::LeaveFurnitureToward(const Vector3& dest)
+{
+	// Leaving a sit/sleep pose: step off furniture toward the new destination
+	// immediately so the first path step isn't trapped in the chair AABB.
+	if (m_isFrameOverridden || m_furnitureObjectId >= 0)
+		ClearOverrideFrame(&dest);
+	else if (m_claimedFurnitureId >= 0)
+	{
+		// Soft-claimed a chair/bed but pathing elsewhere (schedule change, wander) —
+		// drop the reservation so another NPC can take it.
+		auto it = g_objectList.find(m_claimedFurnitureId);
+		bool goingToClaim = false;
+		if (it != g_objectList.end() && it->second)
+		{
+			const Vector3 fp = it->second->GetPos();
+			const int dx = std::abs((int)floorf(dest.x) - (int)floorf(fp.x));
+			const int dz = std::abs((int)floorf(dest.z) - (int)floorf(fp.z));
+			goingToClaim = (std::max(dx, dz) <= 2);
+		}
+		if (!goingToClaim)
+			ReleaseFurnitureClaim();
+	}
+}
+
 void U7Object::PathfindToDest(Vector3 dest, bool allowHierarchical, PathCallerTag tag)
 {
 	if (m_NPCID == 19)
@@ -11616,25 +11897,22 @@ void U7Object::PathfindToDest(Vector3 dest, bool allowHierarchical, PathCallerTa
 		return;
 	}
 
-	// Leaving a sit/sleep pose: step off furniture toward the new destination
-	// immediately so the first path step isn't trapped in the chair AABB.
-	if (m_isFrameOverridden || m_furnitureObjectId >= 0)
-		ClearOverrideFrame(&dest);
-	else if (m_claimedFurnitureId >= 0)
+	LeaveFurnitureToward(dest);
+
+	// NPCs (not the Avatar or party) use the NPC planner: flat tile search,
+	// door and building costs, walked in legs when the walk is long.
+	if (UsesNpcPathMovement())
 	{
-		// Soft-claimed a chair/bed but pathing elsewhere (schedule change, wander) —
-		// drop the reservation so another NPC can take it.
-		auto it = g_objectList.find(m_claimedFurnitureId);
-		bool goingToClaim = false;
-		if (it != g_objectList.end() && it->second)
-		{
-			const Vector3 fp = it->second->GetPos();
-			const int dx = std::abs((int)floorf(dest.x) - (int)floorf(fp.x));
-			const int dz = std::abs((int)floorf(dest.z) - (int)floorf(fp.z));
-			goingToClaim = (std::max(dx, dz) <= 2);
-		}
-		if (!goingToClaim)
-			ReleaseFurnitureClaim();
+		bool partial = false;
+		auto npcPath = g_pathfindingSystem->FindNpcPath(m_Pos, dest, this, partial);
+		m_pathFinalGoal = dest;
+		m_pathLegs = 1;
+		m_npcRepathCount = 0;
+		m_pathIsActivity = !m_isSchedulePath;
+		++m_pathRequestSerial;
+		ApplyPathWaypoints(std::move(npcPath));
+		m_pathIsPartial = partial && !m_pathWaypoints.empty();
+		return;
 	}
 
 	// Infer Avatar/party tag when caller left default Other.

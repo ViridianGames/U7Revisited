@@ -6542,7 +6542,8 @@ static int LuaFindNearestBed(lua_State *L)
 
     // Check for multiple bed shapes
     const int bedShapes[] = {696, 1011};
-    constexpr float kMaxBedSearchTiles = 40.0f;
+    // Original sleep schedule searches 25 tiles from the NPC's spot (scheslep.c).
+    constexpr float kMaxBedSearchTiles = 25.0f;
     constexpr float kMaxBedSearchTilesSq = kMaxBedSearchTiles * kMaxBedSearchTiles;
 
     auto isBedShape = [&](int shape) {
@@ -6568,6 +6569,13 @@ static int LuaFindNearestBed(lua_State *L)
     float minDistanceSq = 1e30f;
     int nearestObjectId = -1;
 
+    // A bed in the NPC's own building beats a nearer one next door. Indoors
+    // that is the roof group the NPC stands under; outdoors any bed will do.
+    const int npcGroup = g_pathfindingSystem
+        ? g_pathfindingSystem->GetRoofGroupAt((int)floorf(npcPos.x), (int)floorf(npcPos.z))
+        : -1;
+    bool bestInBuilding = false;
+
     ForObjectsNear(npcPos.x, npcPos.z, (int)kMaxBedSearchTiles, [&](U7Object* obj)
     {
         if (!isBedShape(obj->m_ObjectType))
@@ -6578,8 +6586,15 @@ static int LuaFindNearestBed(lua_State *L)
         const float dx = objPos.x - npcPos.x;
         const float dz = objPos.z - npcPos.z;
         const float distSq = dx * dx + dz * dz;
-        if (distSq > kMaxBedSearchTilesSq || distSq >= minDistanceSq)
+        if (distSq > kMaxBedSearchTilesSq)
             return;
+        const bool inBuilding = npcGroup >= 0 && g_pathfindingSystem &&
+            g_pathfindingSystem->GetRoofGroupAt((int)floorf(objPos.x), (int)floorf(objPos.z)) == npcGroup;
+        if (bestInBuilding && !inBuilding)
+            return;
+        if (inBuilding == bestInBuilding && distSq >= minDistanceSq)
+            return;
+        bestInBuilding = inBuilding;
         minDistanceSq = distSq;
         nearestObjectId = obj->m_ID;
     });
@@ -7030,10 +7045,16 @@ static int LuaFindApproachSpot(lua_State *L)
 		return true;
 	};
 
-	// Prefer the innermost ring outside the footprint; within a ring, closest to NPC.
+	// Stand on the object's side of any wall: tiles in the object's building
+	// (or outdoors, for an outdoor object) beat closer tiles across a wall.
+	const int targetGroup = g_pathfindingSystem->GetRoofGroupAt(maxX, maxZ);
+
+	// Prefer the innermost ring outside the footprint; within a ring, the
+	// object's building, then closest to NPC.
 	for (int r = 1; r <= ring; ++r)
 	{
 		bool ringFound = false;
+		bool ringBestSameGroup = false;
 		Vector3 ringBest{};
 		float ringBestDistSq = 1e30f;
 		for (int tz = minZ - r; tz <= maxZ + r; ++tz)
@@ -7048,9 +7069,13 @@ static int LuaFindApproachSpot(lua_State *L)
 				const float dx = stand.x - npcPos.x;
 				const float dz = stand.z - npcPos.z;
 				const float distSq = dx * dx + dz * dz;
-				if (!ringFound || distSq < ringBestDistSq)
+				const bool sameGroup = (g_pathfindingSystem->GetRoofGroupAt(tx, tz) == targetGroup);
+				if (ringFound && ringBestSameGroup && !sameGroup)
+					continue;
+				if (!ringFound || (sameGroup && !ringBestSameGroup) || distSq < ringBestDistSq)
 				{
 					ringFound = true;
+					ringBestSameGroup = sameGroup;
 					ringBest = stand;
 					ringBestDistSq = distSq;
 				}
@@ -7100,18 +7125,20 @@ static int LuaRequestPathfind(lua_State *L)
         return 1;
     }
 
-    // Stop movement while new path is being computed
-    // (PathfindToDestTracked will clear waypoints and set m_pathfindingPending)
-    npc->m_isMoving = false;
+    // NPCs: queue the walk; it is planned on the main thread within a per-frame
+    // budget and is_path_ready(request_id) turns true when it has been applied.
+    if (npc->UsesNpcPathMovement() && g_mainState)
+    {
+        const int requestId = g_mainState->EnqueueNpcPathRequest(npc, Vector3{ x, y, z },
+            /*activity=*/true, /*continuation=*/false);
+        lua_pushinteger(L, requestId);
+        return 1;
+    }
 
-	// Activity/script walks: flat tile A* only (Exult-style). Hierarchical
-	// chunk routing fights indoor geometry and is not needed for schedule loops.
+    // Avatar / party in scripted scenes: plan now (flat tile A*).
+    npc->m_isMoving = false;
     npc->PathfindToDest({x, y, z}, /*allowHierarchical=*/false);
-	static int s_nextPathRequestId = 1;
-	const int requestId = s_nextPathRequestId++;
-	if (s_nextPathRequestId <= 0)
-		s_nextPathRequestId = 1;
-	lua_pushinteger(L, requestId);
+    lua_pushinteger(L, 0);
     return 1;
 }
 
@@ -7119,7 +7146,10 @@ static int LuaRequestPathfind(lua_State *L)
 // Step 2: Check if async pathfinding request is complete (consumes the result)
 static int LuaIsPathReady(lua_State *L)
 {
-    lua_pushboolean(L, true);
+    const int requestId = (int)luaL_optinteger(L, 1, 0);
+    const bool ready = (requestId == 0) || !g_mainState ||
+        g_mainState->IsNpcPathRequestDone(requestId);
+    lua_pushboolean(L, ready);
     return 1;
 }
 
@@ -7191,8 +7221,9 @@ static int LuaWaitMoveEnd(lua_State *L)
         return 1;
     }
 
-    // Check if path is complete (no more waypoints)
-    bool path_complete = npc->m_pathWaypoints.empty();
+    // Path is complete when no waypoints are left and no leg is being planned
+    // (long walks pause briefly between legs with no waypoints).
+    bool path_complete = npc->m_pathWaypoints.empty() && !npc->m_pathfindingPending;
     lua_pushboolean(L, path_complete);
     return 1;
 }
@@ -7329,6 +7360,21 @@ static int LuaGetTicks(lua_State* L)
     return 1;
 }
 
+// same_building(x1, z1, x2, z2) -> bool
+// True when both tiles are under the same roof group (one building), or both
+// are under open sky. Activities use it to keep wandering NPCs out of other
+// people's houses.
+static int LuaSameBuilding(lua_State* L)
+{
+    const int x1 = (int)floor(luaL_checknumber(L, 1));
+    const int z1 = (int)floor(luaL_checknumber(L, 2));
+    const int x2 = (int)floor(luaL_checknumber(L, 3));
+    const int z2 = (int)floor(luaL_checknumber(L, 4));
+    const bool same = !g_pathfindingSystem || g_pathfindingSystem->SameBuilding(x1, z1, x2, z2);
+    lua_pushboolean(L, same ? 1 : 0);
+    return 1;
+}
+
 // Schedule-budget path test. Does not move the actor or clear a sit pose.
 // True when already beside the spot, or FindFastPath reaches it.
 static int LuaCanReach(lua_State* L)
@@ -7353,9 +7399,12 @@ static int LuaCanReach(lua_State* L)
         return 1;
     }
 
-    const std::vector<Vector3> path = g_pathfindingSystem->FindFastPath(
-        npc->GetPos(), Vector3{ x, y, z }, npc, PathCallerTag::ScheduleFast);
-    lua_pushboolean(L, path.empty() ? 0 : 1);
+    // Same planner the walk would use. A walk that needs more than one leg
+    // counts as reachable only if it got all the way there.
+    bool partial = false;
+    const std::vector<Vector3> path = g_pathfindingSystem->FindNpcPath(
+        npc->GetPos(), Vector3{ x, y, z }, npc, partial);
+    lua_pushboolean(L, (path.empty() || partial) ? 0 : 1);
     return 1;
 }
 
@@ -7667,6 +7716,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "get_object_dimensions", LuaGetObjectDimensions);
     g_ScriptingSystem->RegisterScriptFunction( "find_random_walkable", LuaFindRandomWalkable);
     g_ScriptingSystem->RegisterScriptFunction( "find_approach_spot", LuaFindApproachSpot);
+    g_ScriptingSystem->RegisterScriptFunction( "same_building", LuaSameBuilding);
     g_ScriptingSystem->RegisterScriptFunction( "is_sentient", LuaIsSentient);
     g_ScriptingSystem->RegisterScriptFunction( "can_speak", LuaCanSpeak);
     g_ScriptingSystem->RegisterScriptFunction( "actor_on_enlarged_screen", LuaActorOnEnlargedScreen);

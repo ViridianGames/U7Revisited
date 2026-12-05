@@ -9,7 +9,7 @@ function object_lever_0246(eventid, objectref)
     var_0000 = utility_frame_mod4_0795(objectref)
     if var_0000 == 1 then
         -- call [0001] (081DH, unmapped)
-        play_sound_effect(28)
+        play_sound_effect(28, objectref)
         -- usecode: if (!Func081D) fail; else Func081E — success when 0797 returns true
         if utility_position_0797(5, 3, 0, 0, 250, objectref) then
             -- call [0002] (081EH, unmapped)
@@ -21,7 +21,7 @@ function object_lever_0246(eventid, objectref)
         end
     elseif var_0000 == 0 then
         -- call [0001] (081DH, unmapped)
-        play_sound_effect(28)
+        play_sound_effect(28, objectref)
         if utility_position_0797(7, 0, 3, 1, 250, objectref) then
             -- call [0002] (081EH, unmapped)
             door_paired_stub_0798(7, 0, 0, 1, 392, 2, 0, 225, objectref)

@@ -114,3 +114,43 @@ Telemetry (`Redist/telemetry.txt`): per-second `#FindPath` by tag (`Monster`, `S
   could enter; reverted once Exult behavior was confirmed.
 - `CanStandOnSurface` still trusts a warm ground-cost map over TFA when CSV says
   walkable, so F10 overlay and ValidateMove stay aligned for other tiles.
+
+# 2026-12-04 NPC pathfinding rework
+
+All NPCs (not the Avatar or party) now share one planner and one mover.
+
+- **Every NPC is simulated every frame**, near the Avatar or not. No more
+  "wake into the interest bubble" teleport snap. (MainState object loop adds
+  all of g_NPCData; U7Object::NPCUpdate.)
+- **Planner**: `PathfindingSystem::FindNpcPath`. Flat tile A* over a 256x256
+  window, using a per-tile ground stand cache (`GetGroundStand`, refreshed by
+  NotifyPathfindingGridUpdate). Climb-aware search is used only when the start
+  or goal is above the ground floor.
+  - Terrain costs are flat (`terrain_walkable.csv`: 1, roads 0.8, fords 1.5,
+    muck 2). Indoor floors no longer beat outdoor grass.
+  - Doors are costed steps: locked = wall, closed = +2 (and only for
+    characters with intelligence >= 6), open = +0.5.
+  - Tiles inside *other* buildings (roof groups) cost +1.5, so houses are not
+    shortcuts. The start and goal buildings are free.
+  - A goal nobody can stand on (bed, counter) moves to the nearest stand tile
+    in the same building.
+  - Long walks come back in legs (`outPartial`); the next leg is planned when
+    the NPC reaches the end of the current one.
+  - Paths are straightened only where a body-wide corridor is clear, never
+    across doors or height changes.
+- **Queue**: `MainState::EnqueueNpcPathRequest` / `ProcessNpcPathQueue`.
+  Schedule and Lua activity walks are planned on the main thread, 4 ms per
+  frame (40 ms while the screen is black at game start). No worker threads.
+  `request_pathfind` returns an id; `is_path_ready(id)` turns true once applied.
+- **Mover**: `U7Object::UpdateNpcPathMovement`. Walks waypoint to waypoint and
+  checks each new tile with the planner's own test (`CanNpcEnterTile`). No
+  wall-sliding or waypoint skipping. Waits for a character in the way, replans
+  around them, and walks through after 3 s rather than deadlock.
+- **Doors**: the NPC opens a closed door when it steps into it and closes it
+  once it is 2 tiles further away than its closest approach (original
+  Route::checkDoorDistance), never on someone standing in the doorway.
+- **Schedules**: the schedule spot is snapped to a stand tile in the same
+  building. Activities start only once the walk arrives. After 4 failed walks
+  the NPC takes up the activity where it stands until the next slot.
+- Tests: `PathfindingTests` (CTest) builds a small synthetic town and checks
+  the planner's rules.

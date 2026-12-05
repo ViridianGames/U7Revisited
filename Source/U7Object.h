@@ -696,6 +696,42 @@ public:
 	int m_moveStuckFrames = 0; // Consecutive frames movement was fully blocked (slide failed)
 	float m_schedulePathRetryAt = 0.0f; // GetTime() gate so failed schedule paths retry without spamming
 	int m_pendingScheduleTime = -1; // schedule slot we're pathing for (commit m_lastSchedule on success)
+
+	// NPC walks (schedules and activities, every NPC in the world). Long walks
+	// come back from the planner in legs; each leg ends where the search budget
+	// ran out and the next one is planned from there.
+	Vector3 m_pathFinalGoal = { 0.0f, 0.0f, 0.0f }; // where the whole walk ends
+	bool m_pathIsPartial = false;   // current waypoints end short of m_pathFinalGoal
+	int m_pathLegs = 0;             // legs planned so far for this walk
+	bool m_pathIsActivity = false;  // Lua activity walk (vs. schedule walk)
+	int m_pathRequestSerial = 0;    // newest queued request; older results are dropped
+	float m_npcBlockedTime = 0.0f;  // seconds waiting on a character in the next tile
+	bool m_npcRepathedForBlock = false;
+	int m_npcRepathCount = 0;       // replans this walk (world changed under the path)
+	int m_heldDoorId = -1;          // door this NPC opened and will close behind itself
+	int m_heldDoorNearest = 999;    // closest the NPC has been to that door (tiles)
+	float m_heldDoorTime = 0.0f;
+	int m_schedulePathFailures = 0; // failed plans for the current schedule slot
+	bool m_scheduleGaveUp = false;  // slot committed without reaching its spot
+
+	// True for NPCs the NPC planner and mover handle (not the Avatar, party,
+	// or hostiles chasing a target in combat).
+	bool UsesNpcPathMovement() const;
+	// Follow m_pathWaypoints tile by tile. Returns false if there is no path.
+	bool UpdateNpcPathMovement();
+	// Close the door this NPC opened once it has walked on.
+	void UpdateHeldDoor();
+	// Open a closed door covering this tile if this NPC can.
+	void OpenDoorOnTile(int worldX, int worldZ);
+	// Plan the rest of the walk again from here (world changed under the path,
+	// or a character is in the way). True if a new path was applied.
+	bool RequestNpcRepath();
+	// Abandon the current NPC walk where it stands.
+	void StopNpcWalk(bool failed);
+	// End of the current waypoints: plan the next leg or finish the walk.
+	void FinishNpcPathLeg();
+	// Stand up / release furniture before walking toward dest.
+	void LeaveFurnitureToward(const Vector3& dest);
 	// Last floor tile that ran CheckContactFieldsAt (caltrops etc.). Sentinel forces first enter.
 	int m_contactFieldLastTx = -9999;
 	int m_contactFieldLastTz = -9999;

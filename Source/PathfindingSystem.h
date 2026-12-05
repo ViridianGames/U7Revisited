@@ -218,6 +218,49 @@ public:
 	// else tiny Monster-budget Fast. Never runs climb-aware Full A*.
 	std::vector<Vector3> FindMonsterChasePath(Vector3 start, Vector3 goal, U7Object* agent = nullptr);
 
+	// ------------------------------------------------------------------------
+	// NPC walks (schedules and activities). Every NPC in the world uses this,
+	// near the Avatar or not, so it is built to be cheap per call:
+	//   - flat tile A* over the ground stand cache when both ends are on the
+	//     ground (the common town case), climb-aware search otherwise;
+	//   - doors are costed steps (locked = wall, closed = expensive);
+	//   - tiles inside other buildings cost extra, so houses are not shortcuts;
+	//   - a blocked goal (bed, counter) is moved to the nearest stand tile in
+	//     the same building;
+	//   - when the node budget runs out the path stops at the closest point
+	//     reached and outPartial is set. Walk it, then ask again from there.
+	// Returned waypoints are tile centers the mover can walk in straight lines.
+	std::vector<Vector3> FindNpcPath(Vector3 start, Vector3 goal, const U7Object* agent,
+		bool& outPartial);
+
+	// Ground stand cache: can a character stand on this tile at ground level,
+	// ignoring other characters? outY is the surface it would stand on.
+	// outHasDoor marks door tiles; their state changes, so callers check them live.
+	// Refreshed by RefreshGroundCostAround (NotifyPathfindingGridUpdate).
+	bool GetGroundStand(int worldX, int worldZ, float& outY, bool& outHasDoor) const;
+	void InvalidateGroundStand(int minX, int minZ, int maxX, int maxZ);
+
+	// Same test the NPC planner uses, for the NPC mover: can agent step onto
+	// this tile now? Doors pass when unlocked (the mover opens them).
+	bool CanNpcEnterTile(int worldX, int worldZ, float agentBaseY, const U7Object* agent,
+		float* outStandY = nullptr) const;
+
+	// Doors. Closed follows Exult Game_object::is_closed_door: the tiles past
+	// both ends of the door's long side are blocked.
+	static bool IsDoorClosed(const U7Object* door);
+	// Exult/original: only sentient characters (intelligence >= 6) open doors.
+	static bool CanAgentOpenDoors(const U7Object* agent);
+	// First door object whose footprint covers this tile, or nullptr.
+	U7Object* FindDoorAt(int worldX, int worldZ) const;
+
+	// Buildings are roof groups from BuildChunkBuildingData (-1 = open sky).
+	bool SameBuilding(int x1, int z1, int x2, int z2) const;
+
+	// Nearest tile around (worldX, worldZ) a character can stand on at ground
+	// level, within radius. Tiles in preferGroup's building win over closer
+	// tiles elsewhere. Returns false if there is none.
+	bool FindStandNear(int worldX, int worldZ, int radius, int preferGroup, Vector3& outStand) const;
+
 	// Bresenham ground walkability along XZ (ignores Z height changes).
 	bool IsStraightPathClear(Vector3 start, Vector3 goal, const U7Object* agent = nullptr) const;
 
@@ -398,6 +441,25 @@ private:
 	// Greedy combat chase: step toward goal with orthogonal slide on block.
 	std::vector<Vector3> BuildGreedyChasePath(Vector3 start, Vector3 goal, const U7Object* agent,
 		int maxSteps = 24) const;
+
+	// NPC planner internals.
+	uint8_t ComputeGroundStand(int worldX, int worldZ) const;
+	// Door step for the planner: false if the agent cannot pass; else extra cost.
+	bool DoorStepCost(int worldX, int worldZ, const U7Object* agent, float& outExtraCost) const;
+	std::vector<Vector3> FindNpcGroundPath(Vector3 start, Vector3 goal, const U7Object* agent,
+		bool& outPartial);
+	// Straight walk between tile centers stays on standable, non-door tiles with
+	// a body's width of clearance and no height change.
+	bool IsNpcSegmentClear(const Vector3& a, const Vector3& b) const;
+	std::vector<Vector3> SmoothNpcPath(const std::vector<Vector3>& path) const;
+
+	// Ground stand cache, 3072x3072, one byte per tile:
+	//   kStandUnknown = not computed yet, kStandBlocked, kStandDoor,
+	//   else stand height * 10 (0..250).
+	static constexpr uint8_t kStandUnknown = 255;
+	static constexpr uint8_t kStandBlocked = 254;
+	static constexpr uint8_t kStandDoor = 253;
+	mutable std::vector<uint8_t> m_groundStand;
 
 	void CleanupNodes();
 

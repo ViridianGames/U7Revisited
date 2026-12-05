@@ -415,6 +415,25 @@ elseif(NOT APPLE)
     )
 endif()
 
+# NPC path planner tests on a synthetic town (no window, assets or game data).
+add_executable(PathfindingTests
+    Tests/PathfindingTests.cpp
+    ${TEST_SOURCES}
+)
+target_link_libraries(PathfindingTests PRIVATE
+    lua
+    raylib
+)
+target_include_directories(PathfindingTests PRIVATE
+    Source
+    Source/Geist
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+if(WIN32)
+    target_link_libraries(PathfindingTests PRIVATE winmm)
+endif()
+add_test(NAME PathfindingTests COMMAND PathfindingTests)
+
 # ============================================================================
 # Ghost GUI Editor (Standalone Tool)
 # ============================================================================

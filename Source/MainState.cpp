@@ -432,29 +432,8 @@ void MainState::Init(const string& configfile)
 
 	SetupGame();
 
-	// Start background pathfinding worker (small pool)
-	{
-		std::lock_guard<std::mutex> lk(m_scheduleMutex);
-		m_pathfinderRunning = true;
-	}
-	// Determine worker count: prefer (hardware_concurrency - 1) clamped to [1,4]
-	{
-		unsigned int hw = std::thread::hardware_concurrency();
-		int workerCount = 2; // 2 default
-		if (hw == 0)
-		{
-			workerCount = 2;
-		}
-		else if (hw > 2)
-		{
-			workerCount = std::min(4u, hw - 1u);
-		}
-		// Start worker threads
-		for (int i = 0; i < workerCount; ++i)
-		{
-			m_pathfinderThreads.emplace_back(&MainState::PathfindingWorkerLoop, this);
-		}
-	}
+	// NPC walks are planned on the main thread (ProcessNpcPathQueue), with a
+	// per-frame time budget. No pathfinding worker threads.
 }
 
 void MainState::OnEnter()
@@ -2985,16 +2964,177 @@ void MainState::DrawObjectInfoTooltip()
 
 void MainState::EnqueueSchedulePathRequest(int npcID, Vector3 start, Vector3 dest)
 {
-	SchedulePathRequest req;
-	req.npcID = npcID;
-	req.start = start;
-	req.dest = dest;
+	(void)start;  // planned from wherever the NPC stands when its turn comes
+	auto itNpc = g_NPCData.find(npcID);
+	if (itNpc == g_NPCData.end() || !itNpc->second)
+		return;
+	U7Object* npc = GetObjectFromID(itNpc->second->m_objectID);
+	if (npc)
+		EnqueueNpcPathRequest(npc, dest, /*activity=*/false, /*continuation=*/false);
+}
 
+int MainState::EnqueueNpcPathRequest(U7Object* npc, Vector3 dest, bool activity, bool continuation)
+{
+	if (!npc)
+		return 0;
+
+	const int requestId = m_nextNpcPathRequestId++;
+	if (m_nextNpcPathRequestId <= 0)
+		m_nextNpcPathRequestId = 1;
+
+	if (!continuation)
+	{
+		npc->m_pathLegs = 0;
+		npc->m_npcRepathCount = 0;
+		npc->LeaveFurnitureToward(dest);
+	}
+	npc->m_pathFinalGoal = dest;
+	npc->m_pathIsActivity = activity;
+	npc->m_pathIsPartial = false;
+	npc->m_pathWaypoints.clear();
+	npc->m_currentWaypointIndex = 0;
+	npc->m_isMoving = false;
+	npc->m_pathfindingPending = true;
+	if (activity)
+		npc->m_isSchedulePath = false;
+	// Any older request for this NPC is now stale.
+	++npc->m_pathRequestSerial;
+
+	SchedulePathRequest req;
+	req.npcID = npc->m_NPCID;
+	req.objectId = npc->m_ID;
+	req.serial = npc->m_pathRequestSerial;
+	req.activity = activity;
+	req.requestId = requestId;
+	req.start = npc->GetPos();
+	req.dest = dest;
 	{
 		std::lock_guard<std::mutex> lk(m_scheduleMutex);
 		m_schedulePathQueue.push_back(std::move(req));
 	}
-	m_scheduleCv.notify_one();
+	m_pendingNpcPathRequestIds.insert(requestId);
+	return requestId;
+}
+
+bool MainState::IsNpcPathRequestDone(int requestId) const
+{
+	return m_pendingNpcPathRequestIds.find(requestId) == m_pendingNpcPathRequestIds.end();
+}
+
+void MainState::ProcessNpcPathQueue(double budgetMs)
+{
+	const double t0 = GetTime();
+	int processed = 0;
+
+	for (;;)
+	{
+		// Always plan at least one request per frame so the queue drains.
+		if (processed > 0 && (GetTime() - t0) * 1000.0 >= budgetMs)
+			break;
+
+		SchedulePathRequest req;
+		{
+			std::lock_guard<std::mutex> lk(m_scheduleMutex);
+			if (m_schedulePathQueue.empty())
+				break;
+			req = std::move(m_schedulePathQueue.front());
+			m_schedulePathQueue.pop_front();
+		}
+
+		SchedulePathResult result;
+		result.npcID = req.npcID;
+		result.objectId = req.objectId;
+		result.serial = req.serial;
+		result.activity = req.activity;
+		result.requestId = req.requestId;
+		result.dest = req.dest;
+
+		U7Object* npc = GetObjectFromID(req.objectId);
+		const bool current = npc && !npc->GetIsDead() && npc->m_pathRequestSerial == req.serial;
+		if (current && g_pathfindingSystem)
+		{
+			// Plan from where the NPC stands now, not where it stood when queued.
+			bool partial = false;
+			result.path = g_pathfindingSystem->FindNpcPath(npc->GetPos(), req.dest, npc, partial);
+			result.success = !result.path.empty();
+			result.partial = partial;
+			++processed;
+
+			if (!result.success)
+			{
+				const auto& d = g_pathfindingSystem->m_lastPathDiag;
+				result.closestDist = d.closestDistToGoal;
+				result.closestX = d.closestX;
+				result.closestZ = d.closestZ;
+				result.startX = d.startX;
+				result.startZ = d.startZ;
+				result.goalX = d.goalX;
+				result.goalZ = d.goalZ;
+				std::ostringstream ss;
+				ss << "start=(" << d.startX << "," << d.startZ << ")"
+				   << " goal=(" << d.goalX << "," << d.goalZ << ") walkable=" << (d.goalWalkable ? "Y" : "N")
+				   << " nodes=" << d.nodesExplored << "/" << d.nodeBudget
+				   << (d.hitNodeBudget ? " BUDGET" : "")
+				   << " closest=" << d.closestDistToGoal << " @(" << d.closestX << "," << d.closestZ << ")";
+				result.failReason = ss.str();
+			}
+		}
+
+		std::lock_guard<std::mutex> lk(m_resultMutex);
+		m_scheduleResults.push_back(std::move(result));
+	}
+}
+
+void MainState::ApplyNpcPathResults()
+{
+	for (;;)
+	{
+		SchedulePathResult res;
+		{
+			std::lock_guard<std::mutex> lk(m_resultMutex);
+			if (m_scheduleResults.empty())
+				break;
+			res = std::move(m_scheduleResults.front());
+			m_scheduleResults.pop_front();
+		}
+		++m_resultsAppliedThisSecond; // telemetry
+		m_pendingNpcPathRequestIds.erase(res.requestId);
+
+		U7Object* npc = GetObjectFromID(res.objectId);
+		// Superseded by a newer request (schedule change, new activity walk).
+		if (!npc || npc->m_pathRequestSerial != res.serial)
+			continue;
+
+		if (res.success)
+		{
+			npc->ApplyPathWaypoints(std::move(res.path));
+			npc->m_pathIsPartial = res.partial && !npc->m_pathWaypoints.empty();
+			npc->m_pathIsActivity = res.activity;
+			++npc->m_pathLegs;
+			if (!res.activity)
+				npc->m_isSchedulePath = !npc->m_pathWaypoints.empty();
+			if (g_pathfindingSystem && g_pathfindingSystem->GetFrozenSearchObjectId() == npc->m_ID)
+				g_pathfindingSystem->ClearFrozenSearchGraph();
+
+			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+				std::to_string(res.npcID) + " walking to (" +
+				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
+				") waypoints=" + std::to_string(npc->m_pathWaypoints.size()) +
+				(npc->m_pathIsPartial ? " (leg " + std::to_string(npc->m_pathLegs) + ")" : ""));
+		}
+		else
+		{
+			// No way there: stand still. Schedule walks retry (NPCUpdate) and
+			// give up after a few failures; activity walks report back to Lua.
+			if (!res.activity)
+				++npc->m_schedulePathFailures;
+			npc->StopNpcWalk(false);
+			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+				std::to_string(res.npcID) + " has no path to (" +
+				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) + ")" +
+				(res.failReason.empty() ? "" : (" | " + res.failReason)));
+		}
+	}
 }
 
 void MainState::Update()
@@ -3097,193 +3237,13 @@ void MainState::Update()
 		m_numberofDrawnObjects = 0;
 		m_numberofObjectsPassingFirstCheck = 0;
 
-		// Apply any completed paths from the background worker
+		// NPC walks: plan queued requests on the main thread (no worker thread
+		// reading the world while it changes), then hand results to their NPCs.
+		// While the screen is still black at game start there is time to spare.
+		if (!m_paused)
 		{
-			// Measure time spent applying results this frame (helps identify main-thread stall)
-			float applyStart = GetTime();
-			std::lock_guard<std::mutex> resLock(m_resultMutex);
-
-			int processed = 0;
-
-			// Adaptive budget: reduce work if frame time is high to avoid visible stalls.
-			float frameTime = g_Engine->LastFrameInSeconds(); // current frame delta
-			int budget = m_schedulePathBudgetPerFrame; // baseline
-			if (frameTime > 0.033f)            // worse than ~30 FPS
-				budget = 1;
-			else if (frameTime > 0.020f)       // between ~30-50 FPS
-				budget = std::max(1, m_schedulePathBudgetPerFrame / 3);
-			else                                // ~60 FPS or better
-				budget = m_schedulePathBudgetPerFrame;
-
-			// Always allow at least one result per frame
-			budget = std::max(1, budget);
-
-			while (!m_scheduleResults.empty() && processed < budget)
-			{
-				auto res = std::move(m_scheduleResults.front());
-				m_scheduleResults.pop_front();
-				++processed;
-				++m_resultsAppliedThisSecond; // telemetry
-
-				// Validate NPC & object
-				auto itNpc = g_NPCData.find(res.npcID);
-				if (itNpc == g_NPCData.end() || !itNpc->second) continue;
-				int objId = itNpc->second->m_objectID;
-				auto itObj = g_objectList.find(objId);
-				if (itObj == g_objectList.end() || !itObj->second) continue;
-				U7Object* npcObj = itObj->second.get();
-
-				if (res.success && !res.path.empty())
-				{
-					// Stand up / leave chair before applying the path so they don't
-					// spend a beat colliding with furniture on the seat tile.
-					// (Often already cleared when the schedule path was enqueued.)
-					const bool wasPosed = npcObj->IsSittingPose() || npcObj->IsSleepingPose();
-					if (wasPosed || npcObj->GetFurnitureObjectId() >= 0)
-						npcObj->ClearOverrideFrame(&res.dest);
-
-					// Assign waypoints computed by worker. If they were still seated
-					// when this result arrived, the worker path started from the seat
-					// — repath from the new stand tile so the first step is clean.
-					if (wasPosed && g_pathfindingSystem)
-					{
-						npcObj->m_pathWaypoints = g_pathfindingSystem->FindFastPath(
-							npcObj->GetPos(), res.dest, npcObj, PathCallerTag::ScheduleFast);
-						if (npcObj->m_pathWaypoints.empty())
-							npcObj->m_pathWaypoints = std::move(res.path);
-					}
-					else
-					{
-						npcObj->m_pathWaypoints = std::move(res.path);
-					}
-					npcObj->m_pathfindingPending = false;
-					npcObj->m_isSchedulePath = true;
-					if (g_pathfindingSystem && g_pathfindingSystem->GetFrozenSearchObjectId() == objId)
-						g_pathfindingSystem->ClearFrozenSearchGraph();
-					// Commit schedule slot only on success so failures can retry.
-					if (npcObj->m_pendingScheduleTime >= 0)
-						npcObj->m_lastSchedule = npcObj->m_pendingScheduleTime;
-					npcObj->m_pendingScheduleTime = -1;
-
-					// Determine starting index (mirror PathfindToDest logic)
-					if (npcObj->m_pathWaypoints.size() > 1)
-						npcObj->m_currentWaypointIndex = 1;
-					else
-						npcObj->m_currentWaypointIndex = 0;
-
-					// Skip waypoints that match current XZ (common after unstick).
-					while (npcObj->m_currentWaypointIndex < static_cast<int>(npcObj->m_pathWaypoints.size()) &&
-						(int)npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex].x == (int)npcObj->m_Pos.x &&
-						(int)npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex].z == (int)npcObj->m_Pos.z)
-					{
-						npcObj->m_currentWaypointIndex++;
-					}
-
-					if (npcObj->m_currentWaypointIndex >= 0 && npcObj->m_currentWaypointIndex < static_cast<int>(npcObj->m_pathWaypoints.size()))
-					{
-						npcObj->SetDest(npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex]);
-						npcObj->m_isMoving = true;
-					}
-
-					NPCDebugPrint("Schedule: NPC " + std::to_string(res.npcID) + " assigned path to (" +
-						std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
-						") len=" + std::to_string(npcObj->m_pathWaypoints.size()) + " (background)");
-				}
-				else
-				{
-					// No path found: stay put and retry (do not commit m_lastSchedule).
-					npcObj->m_pathWaypoints.clear();
-					npcObj->m_currentWaypointIndex = 0;
-					npcObj->m_isMoving = false;
-					npcObj->m_isSchedulePath = false;
-					npcObj->m_pathfindingPending = false;
-					npcObj->SetDest(npcObj->m_Pos);
-					// F10: freeze A* visited graph when this is the sticky-selected unit.
-					// Only capture once so schedule retries don't thrash/realloc the overlay.
-					if (g_pathfindingSystem && m_showPathfindingDebug &&
-						m_pathDebugNpcObjectId == objId && !res.visitedKeys.empty() &&
-						!(g_pathfindingSystem->GetFrozenSearchObjectId() == objId &&
-						  g_pathfindingSystem->HasFrozenSearchGraph()))
-					{
-						g_pathfindingSystem->FreezeFailedSearchGraph(objId, res.visitedKeys,
-							res.startX, res.startZ,
-							res.goalX, res.goalZ, res.closestX, res.closestZ);
-						AddConsoleString("Path debug: froze A* visited graph (" +
-							std::to_string(res.visitedKeys.size()) + " nodes) for id " +
-							std::to_string(objId) + " closest=(" +
-							std::to_string(res.closestX) + "," + std::to_string(res.closestZ) +
-							") goal=(" + std::to_string(res.goalX) + "," +
-							std::to_string(res.goalZ) + ")", ORANGE);
-					}
-					NPCDebugPrint("Schedule: NPC " + std::to_string(res.npcID) + " had no path to (" +
-						std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
-						") — staying put, will retry"
-						+ (res.failReason.empty() ? "" : (" | " + res.failReason)));
-
-					// Near-miss: dump walkability + overlapping objects along closest→goal.
-					if (res.closestDist <= 16.0f && g_pathfindingSystem)
-					{
-												NPCDebugPrint("PathApproachStrip npc=" + std::to_string(res.npcID) +
-							" from closest=(" + std::to_string(res.closestX) + "," + std::to_string(res.closestZ) +
-							") to goal=(" + std::to_string(res.goalX) + "," + std::to_string(res.goalZ) + ")");
-
-						int x0 = res.closestX, z0 = res.closestZ;
-						int x1 = res.goalX, z1 = res.goalZ;
-						const int dx = abs(x1 - x0), dz = abs(z1 - z0);
-						const int sx = x0 < x1 ? 1 : -1;
-						const int sz = z0 < z1 ? 1 : -1;
-						int err = dx - dz;
-						int x = x0, z = z0;
-						int guard = 0;
-						while (guard++ < 64)
-						{
-							const bool cacheOk = g_pathfindingSystem->GetCachedGroundWalkable(x, z);
-							const bool liveOk = g_pathfindingSystem->EvaluateTileWalkable(x, z, 0.0f);
-							std::ostringstream line;
-							line << "  tile=(" << x << "," << z << ") cache=" << (cacheOk ? "Y" : "N")
-								 << " live=" << (liveOk ? "Y" : "N");
-							auto ov = g_pathfindingSystem->GetOverlappingObjects(x, z);
-							if (ov.empty())
-								line << " objs=(none)";
-							else
-							{
-								line << " objs=";
-								for (size_t i = 0; i < ov.size(); ++i)
-								{
-									U7Object* o = ov[i].obj;
-									if (!o || !o->m_objectData)
-										continue;
-									if (i) line << "; ";
-									const int shape = o->m_shapeData ? o->m_shapeData->m_shape : -1;
-									line << "'" << o->m_objectData->m_name << "'#" << shape
-										 << " fr=" << o->m_Frame
-										 << " door=" << (o->m_objectData->m_isDoor ? 1 : 0)
-										 << " solid=" << (o->m_objectData->m_isNotWalkable ? 1 : 0)
-										 << " pos=(" << (int)floorf(o->m_Pos.x) << "," << (int)floorf(o->m_Pos.z) << ")"
-										 << " " << (int)o->m_objectData->m_width << "x" << (int)o->m_objectData->m_depth
-										 << "h" << (int)o->m_objectData->m_height;
-								}
-							}
-							NPCDebugPrint(line.str());
-
-							if (x == x1 && z == z1)
-								break;
-							const int e2 = 2 * err;
-							if (e2 > -dz) { err -= dz; x += sx; }
-							if (e2 < dx) { err += dx; z += sz; }
-						}
-					}
-				}
-			}
-
-			float applyEnd = GetTime();
-			float applyMs = (applyEnd - applyStart) * 1000.0f;
-			// Optionally log heavy apply cost (only if > 10ms to avoid noise)
-			if (applyMs > 10.0f)
-			{
-				DebugPrint("MAIN: apply-results took " + std::to_string(applyMs) + " ms, processed=" + std::to_string(processed));
-			}
-			// leave remainder for next frame if any
+			ProcessNpcPathQueue(m_awaitingInitialScheduleSettle ? 40.0 : 4.0);
+			ApplyNpcPathResults();
 		}
 
 		// Interest spheres (Option A): only sim-tick objects near players / camera.
@@ -3341,10 +3301,35 @@ void MainState::Update()
 				}
 			}
 
+			// Every NPC in the world is simulated every frame, near a player or not:
+			// schedules and walks keep running everywhere (and multiplayer needs
+			// the whole world live). NPCs already listed above are skipped below.
+			for (const auto& [npcId, npcData] : g_NPCData)
+			{
+				(void)npcId;
+				if (!npcData || npcData->m_objectID < 0)
+				{
+					continue;
+				}
+				U7Object* npc = GetObjectFromID(npcData->m_objectID);
+				if (!npc || npc->m_isContained || npc->GetIsDead())
+				{
+					continue;
+				}
+				interestSnapshot.push_back(npc);
+			}
+
 			for (U7Object* object : interestSnapshot)
 			{
 				// Object may have been destroyed mid-pass (rare); skip null/dead.
 				if (!object || object->GetIsDead())
+				{
+					continue;
+				}
+
+				// Already updated this frame (an NPC in an interest chunk is listed twice).
+				if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC &&
+					object->m_lastInterestUpdateFrame == g_CurrentUpdate)
 				{
 					continue;
 				}
@@ -3653,93 +3638,6 @@ void MainState::Update()
 	// }
 
 	UpdateObjectInfoTooltip();
-}
-
-void MainState::PathfindingWorkerLoop()
-{
-	// Worker loop: wait for requests, compute path using PathfindingSystem, post results.
-	while (true)
-	{
-		SchedulePathRequest req;
-		bool haveRequest = false;
-		{
-			std::unique_lock<std::mutex> lk(m_scheduleMutex);
-			m_scheduleCv.wait(lk, [&]() { return !m_schedulePathQueue.empty() || !m_pathfinderRunning; });
-
-			if (!m_pathfinderRunning && m_schedulePathQueue.empty())
-				return; // shutdown requested and no work left
-
-			if (!m_schedulePathQueue.empty())
-			{
-				req = std::move(m_schedulePathQueue.front());
-				m_schedulePathQueue.pop_front();
-				haveRequest = true;
-			}
-		}
-
-		if (!haveRequest)
-			continue;
-
-		// Compute path off the main thread.
-		std::vector<Vector3> path;
-		bool success = false;
-		try
-		{
-			if (g_pathfindingSystem)
-			{
-				U7Object* agent = nullptr;
-				auto itNpc = g_NPCData.find(req.npcID);
-				if (itNpc != g_NPCData.end() && itNpc->second)
-				{
-					auto itObj = g_objectList.find(itNpc->second->m_objectID);
-					if (itObj != g_objectList.end() && itObj->second)
-						agent = itObj->second.get();
-				}
-
-				// Exult Fast A* for schedule destinations (tight max_cost, current floor).
-				path = g_pathfindingSystem->FindFastPath(req.start, req.dest, agent,
-					PathCallerTag::ScheduleFast);
-				success = !path.empty();
-			}
-		}
-		catch (...)
-		{
-			success = false;
-			path.clear();
-		}
-
-		SchedulePathResult result;
-		result.npcID = req.npcID;
-		result.path = std::move(path);
-		result.success = success;
-		result.dest = req.dest;
-		if (!success && g_pathfindingSystem)
-		{
-			const auto& d = g_pathfindingSystem->m_lastPathDiag;
-			result.closestDist = d.closestDistToGoal;
-			result.closestX = d.closestX;
-			result.closestZ = d.closestZ;
-			result.startX = d.startX;
-			result.startZ = d.startZ;
-			result.goalX = d.goalX;
-			result.goalZ = d.goalZ;
-			result.visitedKeys = g_pathfindingSystem->CopyVisitedKeys();
-			std::ostringstream ss;
-			ss << "start=(" << d.startX << "," << d.startZ << ") walkable=" << (d.startWalkable ? "Y" : "N")
-			   << " goal=(" << d.goalX << "," << d.goalZ << ") walkable=" << (d.goalWalkable ? "Y" : "N")
-			   << " manhattan=" << d.manhattan
-			   << " nodes=" << d.nodesExplored << "/" << d.nodeBudget
-			   << (d.hitNodeBudget ? " BUDGET" : "")
-			   << " closest=" << d.closestDistToGoal << " @(" << d.closestX << "," << d.closestZ << ")"
-			   << " visited=" << result.visitedKeys.size();
-			result.failReason = ss.str();
-		}
-
-		{
-			std::lock_guard<std::mutex> lk(m_resultMutex);
-			m_scheduleResults.push_back(std::move(result));
-		}
-	}
 }
 
 void MainState::OpenGump(int id)
@@ -4843,6 +4741,11 @@ void MainState::RebuildWorldFromLoadedData()
 		std::lock_guard<std::mutex> lk(m_scheduleMutex);
 		m_schedulePathQueue.clear();
 	}
+	{
+		std::lock_guard<std::mutex> lk(m_resultMutex);
+		m_scheduleResults.clear();
+	}
+	m_pendingNpcPathRequestIds.clear();
 	// Pending NPC path flags were cleared on objects during LoadFromJson; double-clear paths.
 	for (auto& [id, obj] : g_objectList)
 	{

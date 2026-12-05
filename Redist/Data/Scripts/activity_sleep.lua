@@ -19,25 +19,20 @@ function activity_sleep(npc_id)
     if distance_to(npc_id, bed) > 2.0 then
         debug_npc(npc_id, "walking to bed (bed ID: " .. tostring(bed) .. ")")
 
+        -- walk_to_pos gives up if the walk stalls, instead of waiting forever
+        -- beside a bed it cannot reach. The planner stands us beside the bed
+        -- (in the bed's room) since nobody can stand on it.
         local obj_pos = get_object_position(bed)
-        -- debug_npc(npc_id, "get_object_position returned: " .. tostring(obj_pos))
         if obj_pos then
-            -- debug_npc(npc_id, "walking to (" .. obj_pos.x .. "," .. obj_pos.y .. "," .. obj_pos.z .. ")")
-            local request_id = request_pathfind(npc_id, obj_pos.x, obj_pos.y, obj_pos.z)
-            -- debug_npc(npc_id, "made request " .. request_id)
-
-            -- Wait for path to be computed
-            while not is_path_ready(request_id) do
-                coroutine.yield()
-            end
-
-            -- Start following the path
-            start_following_path(npc_id)
+            walk_to_pos(npc_id, obj_pos.x, obj_pos.y, obj_pos.z, 2.0)
         end
 
-        -- Wait until we reach the bed
-        while distance_to(npc_id, bed) > 2.0 do
-            coroutine.yield()
+        -- Original sleep schedule: no way to the bed means loiter instead of
+        -- lying down in the street.
+        if distance_to(npc_id, bed) > 3.0 then
+            debug_npc(npc_id, "cannot reach bed; loitering")
+            activity_loiter(npc_id)
+            return
         end
     end
 

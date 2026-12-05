@@ -171,17 +171,28 @@ public:
 	// NPC list window for debugging/navigation
 	NpcListWindow* m_npcListWindow = nullptr;
 		// Request for scheduled pathfinding (non-blocking enqueue)
-		struct SchedulePathRequest
-		{
+	// NPC walk request (schedule or Lua activity). Planned on the main thread
+	// from the NPC's position at planning time.
+	struct SchedulePathRequest
+	{
 		int npcID = -1;
-		Vector3 start = { 0.0f, 0.0f, 0.0f }; // start position at enqueue time (avoid reading later)
+		int objectId = -1;      // walker (activity walks may be non-npc.dat objects)
+		int serial = 0;         // U7Object::m_pathRequestSerial at enqueue; stale if it moved on
+		bool activity = false;  // Lua activity walk (vs. schedule walk)
+		int requestId = 0;      // id handed to Lua's is_path_ready
+		Vector3 start = { 0.0f, 0.0f, 0.0f };
 		Vector3 dest = { 0.0f, 0.0f, 0.0f };
 	};
 
-	// Result posted back from background worker
+	// Planned walk waiting to be applied to its NPC.
 	struct SchedulePathResult
 	{
 		int npcID = -1;
+		int objectId = -1;
+		int serial = 0;
+		bool activity = false;
+		int requestId = 0;
+		bool partial = false;   // leg ends short of dest; the next leg is planned on arrival
 		std::vector<Vector3> path;
 		bool success = false;
 		Vector3 dest = { 0.0f, 0.0f, 0.0f };
@@ -210,9 +221,6 @@ public:
 	std::mutex m_resultMutex;                   // protects m_scheduleResults
 
 	friend class U7Object;
-
-	// Worker loop entry
-	void PathfindingWorkerLoop();
 
 	// Telemetry: track synchronous FindPath calls observed on main thread
 	std::atomic<uint64_t> m_syncFindPathCalls{0};
@@ -360,6 +368,18 @@ public:
 	bool m_npcPathfindingEnabled = false;  // Default disabled - NPCs stay in place when schedules change
 
 	void EnqueueSchedulePathRequest(int npcID, Vector3 start, Vector3 dest);
+
+	// Queue a walk for an NPC (every NPC in the world goes through here). The
+	// queue is planned on the main thread a few milliseconds per frame, so 300
+	// NPCs changing schedule on the hour spread over a few frames instead of
+	// stalling one. continuation = next leg of the same walk (keeps leg and
+	// replan counts). Returns an id for Lua's is_path_ready.
+	int EnqueueNpcPathRequest(U7Object* npc, Vector3 dest, bool activity, bool continuation);
+	bool IsNpcPathRequestDone(int requestId) const;
+	void ProcessNpcPathQueue(double budgetMs);
+	void ApplyNpcPathResults();
+	std::unordered_set<int> m_pendingNpcPathRequestIds;
+	int m_nextNpcPathRequestId = 1;
 
 	// Pathfinding debug visualization
 	bool m_showPathfindingDebug = false;  // F10: Tile-level visualization (shows objects)
@@ -538,4 +558,4 @@ private:
 	bool m_helpConsoleLineShown = false;
 };
 
-#endif
+#endif

@@ -51,22 +51,17 @@ function activity_desk_work(npc_id)
     if distance_to(npc_id, chair) > 2.0 then
         debug_npc(npc_id, "walking to desk")
 
+        -- walk_to_pos gives up if the walk stalls instead of waiting forever.
         local obj_pos = get_object_position(chair)
         if obj_pos then
-            local request_id = request_pathfind(npc_id, obj_pos.x, obj_pos.y, obj_pos.z)
-
-            -- Wait for path to be computed
-            while not is_path_ready(request_id) do
-                coroutine.yield()
-            end
-
-            -- Start following the path
-            start_following_path(npc_id)
+            walk_to_pos(npc_id, obj_pos.x, obj_pos.y, obj_pos.z, 2.0)
         end
 
-        -- Wait until we reach the chair
-        while distance_to(npc_id, chair) > 2.0 do
-            coroutine.yield()
+        -- No way to the desk: loiter rather than snap into a chair through a wall.
+        if distance_to(npc_id, chair) > 3.0 then
+            debug_npc(npc_id, "cannot reach desk; loitering")
+            activity_loiter(npc_id)
+            return
         end
     end
 
