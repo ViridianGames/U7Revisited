@@ -455,7 +455,10 @@ void LoadingState::UpdateLoading()
 	}
 
 	// 3D roofs from the roof tiles (needs the view groups built above).
-	RoofMeshes::Build();
+	{
+		LoadStageTimer stage("Building roofs...");
+		RoofMeshes::Build();
+	}
 
 	EndBusyFrame();
 	// The world as a fresh start has it: a load resets to this first, so

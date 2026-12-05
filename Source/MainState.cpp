@@ -3903,7 +3903,7 @@ void MainState::Draw()
 	// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
 	ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
 
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 
 	// FP-only sky fill + high cloud billboards behind terrain (Weather 07).
 	if (g_WeatherSystem)

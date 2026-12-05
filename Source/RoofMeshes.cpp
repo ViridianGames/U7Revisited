@@ -656,6 +656,7 @@ namespace
 							ridge.lo = (centre2 - width) / 2;
 							ridge.hi = ridge.lo + width - 1;
 						}
+						PumpBusyFrame();   // big roofs try many shapes
 						std::swap(m_splits, row);
 						m_ridge = ridge;
 						BuildDistanceField();
@@ -694,6 +695,7 @@ namespace
 				{
 					if (used[k])
 						continue;
+					PumpBusyFrame();
 					m_splits.push_back(candidates[k]);
 					BuildDistanceField();
 					const double s = std::min(Score(cap), Score(m_maxDist + 1.0f));
@@ -1162,8 +1164,12 @@ namespace RoofMeshes
 		// Walls (and anything solid) that rise from below a roof up to it.
 		std::unordered_map<int, std::vector<std::pair<int, int>>> wallsByRoof;
 		std::unordered_map<int64_t, bool> wallSeen;
+		int scanned = 0;
 		for (auto& entry : g_objectList)
 		{
+			// Keep the loading plasma moving (it only repaints about once a frame).
+			if ((++scanned & 4095) == 0)
+				PumpBusyFrame();
 			U7Object* object = entry.second.get();
 			if (!object || object->m_isContained || object->GetIsDead())
 				continue;
@@ -1248,6 +1254,8 @@ namespace RoofMeshes
 			SetTextureWrap(texture, TEXTURE_WRAP_CLAMP);
 			const int textureIndex = static_cast<int>(s_textures.size());
 			s_textures.push_back(texture);
+			// Each roof's texture is done: let the loading plasma move.
+			PumpBusyFrame();
 
 			const int firstPart = static_cast<int>(s_parts.size());
 			for (Mesh& mesh : meshes)

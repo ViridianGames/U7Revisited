@@ -2813,7 +2813,7 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 
 	BeginTextureMode(g_meshIdTarget);
 	ClearBackground(BLANK); // true empty (a=0)
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 
 	// ID buffer must replace, not alpha-blend — flat sentinel a=128 has to overwrite
 	// mesh a=255, and mesh IDs must not soft-blend into each other.
@@ -3020,7 +3020,7 @@ void DrawGameWorldFrame(bool drawObjects)
 
 	// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
 	ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 	// FP-only sky fill + high clouds (Weather 07); no-op in third-person.
 	if (g_WeatherSystem)
 	{
@@ -4418,10 +4418,30 @@ void AnalyzeTrinsicObjectList()
 	DebugPrint("Eggs: " + to_string(eggs.size()));
 
 }
+void BeginWorldMode3D(const Camera3D& camera)
+{
+	BeginMode3D(camera);
+	if (camera.projection != CAMERA_ORTHOGRAPHIC)
+		return;
+	// The orthographic camera sits g_cameraDistance from its target along the
+	// view diagonal, and raylib puts the near plane 0.01 in front of it. Tall
+	// things between the target and the camera (castle crenellations at 15
+	// lifts, at the closer zoom levels) were cut off by it. An orthographic
+	// picture does not change with distance, so move the near plane well
+	// behind the camera instead.
+	constexpr double kNearBehind = 500.0;
+	Matrix projection = rlGetMatrixProjection();
+	const double nearPlane = -kNearBehind;
+	const double farPlane = RL_CULL_DISTANCE_FAR;
+	projection.m10 = static_cast<float>(-2.0 / (farPlane - nearPlane));
+	projection.m14 = static_cast<float>(-(farPlane + nearPlane) / (farPlane - nearPlane));
+	rlSetMatrixProjection(projection);
+}
+
 void DrawWorld()
 {
 	// Legacy entry point — same path as MainState / overlays.
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 	DrawGameWorld(true);
 	EndMode3D();
 }

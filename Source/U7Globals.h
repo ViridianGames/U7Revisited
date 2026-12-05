@@ -845,6 +845,9 @@ void SaveShapeTable();
 
 void DrawConsole();
 
+// BeginMode3D for the game world. With the orthographic camera the near
+// plane sits far behind the camera, so tall buildings near it are not cut off.
+void BeginWorldMode3D(const Camera3D& camera);
 void DrawWorld();  // Draws 3D world and terrain (used by MainState and modal dialogs)
 
 //void AnalyzeGlobalObjectList();
