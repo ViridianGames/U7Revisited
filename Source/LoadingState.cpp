@@ -8,6 +8,7 @@
 #include "LoadingState.h"
 #include "GameSerializer.h"
 #include "PathfindingSystem.h"
+#include "RoofMeshes.h"
 #include "WeatherSystem.h"
 
 #include <cstring>
@@ -452,6 +453,9 @@ void LoadingState::UpdateLoading()
 		EndBusyFrame();
 		return;
 	}
+
+	// 3D roofs from the roof tiles (needs the view groups built above).
+	RoofMeshes::Build();
 
 	EndBusyFrame();
 	// The world as a fresh start has it: a load resets to this first, so

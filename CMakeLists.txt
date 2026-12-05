@@ -215,6 +215,7 @@ set(SOURCES
     Source/ObjectFinderState.cpp
     Source/OptionsState.cpp
     Source/PartyFormation.cpp
+    Source/RoofMeshes.cpp
     Source/PathfindingSystem.cpp
     Source/PerfTelemetry.cpp
     Source/PatreonVillageState.cpp

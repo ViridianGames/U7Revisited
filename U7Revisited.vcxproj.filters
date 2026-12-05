@@ -250,6 +250,9 @@
     <ClCompile Include="Source\PartyFormation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\RoofMeshes.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\PathfindingSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -540,6 +543,9 @@
       <Filter>Geist</Filter>
     </ClInclude>
     <ClInclude Include="Source\PartyFormation.h">
+      <Filter>Source Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\RoofMeshes.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="Source\PathfindingSystem.h">

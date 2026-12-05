@@ -9,6 +9,7 @@
 #include "Geist/ScriptingSystem.h"
 #include "ConversationState.h"
 #include "PathfindingSystem.h"
+#include "RoofMeshes.h"
 #include "CombatState.h"
 #include "PerfTelemetry.h"
 #include "SoundSystem.h"
@@ -2600,6 +2601,7 @@ void DrawGameWorld(bool drawObjects)
 	std::vector<U7Object*> meshes;
 	std::vector<U7Object*> rooftopProps;
 	std::unordered_set<U7Object*> rooftopPropSet;
+	std::vector<U7Object*> meshRoofTiles;
 	rugs.reserve(16);
 	roofFlats.reserve(64);
 	otherFlats.reserve(64);
@@ -2612,7 +2614,10 @@ void DrawGameWorld(bool drawObjects)
 			continue;
 		if (isFlatDraw(object))
 		{
-			if (isRugFlat(object))
+			if (RoofMeshes::OwnsTile(object))
+				// Drawn as part of its 3D roof (RoofMeshes), not as a flat.
+				meshRoofTiles.push_back(object);
+			else if (isRugFlat(object))
 				rugs.push_back(object);
 			else if (isRoofFlat(object) && !g_firstPersonEnabled)
 				// Third-person: roofs use a separate painter pass (depth-test off).
@@ -2712,6 +2717,9 @@ void DrawGameWorld(bool drawObjects)
 			continue;
 		object->Draw();
 	}
+
+	// 3D roofs: real geometry, so normal depth testing and writing.
+	RoofMeshes::Draw(meshRoofTiles);
 
 	// Non-roof flats (floors, tables, etc.): depth-test ON so walls/buildings
 	// correctly occlude them; depth-write OFF so coplanar flats don't fight.

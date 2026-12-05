@@ -426,6 +426,7 @@
     <ClCompile Include="Source\ObjectFinderState.cpp" />
     <ClCompile Include="Source\OptionsState.cpp" />
     <ClCompile Include="Source\PartyFormation.cpp" />
+    <ClCompile Include="Source\RoofMeshes.cpp" />
     <ClCompile Include="Source\PathfindingSystem.cpp" />
     <ClCompile Include="Source\PatreonVillageState.cpp" />
     <ClCompile Include="Source\PerfTelemetry.cpp" />
@@ -525,6 +526,7 @@
     <ClInclude Include="Source\ObjectFinderState.h" />
     <ClInclude Include="Source\OptionsState.h" />
     <ClInclude Include="Source\PartyFormation.h" />
+    <ClInclude Include="Source\RoofMeshes.h" />
     <ClInclude Include="Source\PathfindingSystem.h" />
     <ClInclude Include="Source\PatreonVillageState.h" />
     <ClInclude Include="Source\PerfTelemetry.h" />
