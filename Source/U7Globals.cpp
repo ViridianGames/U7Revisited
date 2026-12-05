@@ -366,7 +366,28 @@ bool IsChunkInInterest(int chunkX, int chunkZ)
 	return g_interestChunkStamp[chunkX][chunkZ] == g_interestGeneration;
 }
 
-void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff)
+// True when the object's footprint (SE-origin, TFA width/depth) covers any tile
+// of the given building (PathfindingSystem::GetViewGroupAt).
+static bool IsObjectOverBuilding(const U7Object* object, int buildingGroup)
+{
+	if (!g_pathfindingSystem || !object->m_objectData)
+		return false;
+	const int width = std::max(1, static_cast<int>(object->m_objectData->m_width));
+	const int depth = std::max(1, static_cast<int>(object->m_objectData->m_depth));
+	const int maxTX = static_cast<int>(std::floor(object->m_Pos.x));
+	const int maxTZ = static_cast<int>(std::floor(object->m_Pos.z));
+	for (int tz = maxTZ - depth + 1; tz <= maxTZ; ++tz)
+	{
+		for (int tx = maxTX - width + 1; tx <= maxTX; ++tx)
+		{
+			if (g_pathfindingSystem->GetViewGroupAt(tx, tz) == buildingGroup)
+				return true;
+		}
+	}
+	return false;
+}
+
+void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup, float buildingCutoff)
 {
 	if (!object)
 	{
@@ -374,6 +395,13 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff)
 	}
 
 	if (object->m_Pos.y > heightCutoff)
+	{
+		object->m_Visible = false;
+		return;
+	}
+
+	// Upper storeys and roof of the building the Avatar is in.
+	if (buildingGroup >= 0 && object->m_Pos.y > buildingCutoff && IsObjectOverBuilding(object, buildingGroup))
 	{
 		object->m_Visible = false;
 		return;

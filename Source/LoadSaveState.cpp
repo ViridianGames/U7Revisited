@@ -304,7 +304,8 @@ void LoadSaveState::Update()
 		// they start. RebuildWorldFromLoadedData keeps the wash moving.
 		PresentBusyFrame("Loading save...");
 
-		// Attempt to load game
+		// Attempt to load game. Timers do not run down while it loads.
+		SpellClockHold holdTimers;
 		if (GameSerializer::LoadGame(m_selectedSlot))
 		{
 			Log("LoadSaveState::Update - Game loaded successfully from slot " + std::to_string(m_selectedSlot));

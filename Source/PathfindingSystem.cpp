@@ -3538,6 +3538,129 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 	Log("BuildChunkBuildingData: " + std::to_string(m_roofGroupCount) + " roof groups, " +
 		std::to_string(m_roofTypeCount) + " roof types");
+
+	BuildViewGroups();
+}
+
+void PathfindingSystem::BuildViewGroups()
+{
+	constexpr int N = kWorldSize;
+	// Exult's roof band: anything from 4 lifts over a ground-floor Avatar.
+	constexpr float kOverheadLift = 4.0f;
+
+	std::vector<uint8_t> covered(static_cast<size_t>(N) * N, 0);
+	int coveredTiles = 0;
+	for (const auto& pair : g_objectList)
+	{
+		U7Object* obj = pair.second.get();
+		if (!obj || obj->GetIsDead() || obj->m_isContained || !obj->m_objectData)
+			continue;
+		if (obj->m_Pos.y < kOverheadLift)
+			continue;
+		if (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
+			obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER ||
+			obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG)
+		{
+			continue;
+		}
+		// Mountain tops are the dungeon view's business, not buildings.
+		if (IsMountainTopShape(obj->m_ObjectType))
+			continue;
+
+		// SE-origin footprint (TFA width/depth), as for roof groups.
+		const int width = std::max(1, static_cast<int>(obj->m_objectData->m_width));
+		const int depth = std::max(1, static_cast<int>(obj->m_objectData->m_depth));
+		const int maxTX = static_cast<int>(std::floor(obj->m_Pos.x));
+		const int maxTZ = static_cast<int>(std::floor(obj->m_Pos.z));
+		for (int tz = maxTZ - depth + 1; tz <= maxTZ; ++tz)
+		{
+			if (tz < 0 || tz >= N)
+				continue;
+			for (int tx = maxTX - width + 1; tx <= maxTX; ++tx)
+			{
+				if (tx < 0 || tx >= N)
+					continue;
+				uint8_t& c = covered[static_cast<size_t>(tz) * N + tx];
+				if (!c)
+				{
+					c = 1;
+					++coveredTiles;
+				}
+			}
+		}
+	}
+	PumpBusyFrame();
+
+	// Roof pieces always count, wherever they sit.
+	for (int z = 0; z < N; ++z)
+	{
+		for (int x = 0; x < N; ++x)
+		{
+			if (GetRoofGroupAt(x, z) >= 0)
+			{
+				uint8_t& c = covered[static_cast<size_t>(z) * N + x];
+				if (!c)
+				{
+					c = 1;
+					++coveredTiles;
+				}
+			}
+		}
+	}
+
+	m_viewGroup.assign(static_cast<size_t>(N) * N, 0);
+	m_viewGroupCount = 0;
+	std::vector<int> open;
+	const int dir4[4][2] = { {0, -1}, {1, 0}, {0, 1}, {-1, 0} };
+	for (int z = 0; z < N; ++z)
+	{
+		for (int x = 0; x < N; ++x)
+		{
+			const size_t start = static_cast<size_t>(z) * N + x;
+			if (!covered[start] || m_viewGroup[start] != 0)
+				continue;
+			if (m_viewGroupCount >= 65534)
+			{
+				Log("BuildViewGroups: too many buildings; the rest are left as open sky");
+				break;
+			}
+			const uint16_t id = static_cast<uint16_t>(++m_viewGroupCount);
+			m_viewGroup[start] = id;
+			open.clear();
+			open.push_back(static_cast<int>(start));
+			while (!open.empty())
+			{
+				const int cur = open.back();
+				open.pop_back();
+				const int cx = cur % N;
+				const int cz = cur / N;
+				for (const auto& d : dir4)
+				{
+					const int nx = cx + d[0];
+					const int nz = cz + d[1];
+					if (nx < 0 || nx >= N || nz < 0 || nz >= N)
+						continue;
+					const size_t ni = static_cast<size_t>(nz) * N + nx;
+					if (covered[ni] && m_viewGroup[ni] == 0)
+					{
+						m_viewGroup[ni] = id;
+						open.push_back(static_cast<int>(ni));
+					}
+				}
+			}
+		}
+		if ((z & 255) == 0)
+			PumpBusyFrame();
+	}
+	Log("BuildViewGroups: " + std::to_string(m_viewGroupCount) + " buildings over " +
+		std::to_string(coveredTiles) + " covered tiles");
+}
+
+int PathfindingSystem::GetViewGroupAt(int worldX, int worldZ) const
+{
+	if (worldX < 0 || worldX >= kWorldSize || worldZ < 0 || worldZ >= kWorldSize || m_viewGroup.empty())
+		return -1;
+	return static_cast<int>(m_viewGroup[static_cast<size_t>(worldZ) * kWorldSize + worldX]) - 1;
 }
 
 void PathfindingSystem::UpdateBuildingRoofVisibility(float avatarWorldX, float avatarWorldZ, float avatarWorldY)

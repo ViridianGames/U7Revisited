@@ -1504,13 +1504,16 @@ int GameSerializer::RunRoundTripCheck(std::string& outSummary)
 	}
 	const std::string firstText = first.str();
 
-	std::istringstream reload(firstText);
-	if (!LoadFromStream(reload))
 	{
-		outSummary = "Round-trip check: load failed - " + GetLastError() + " (world unchanged)";
-		return -1;
+		SpellClockHold holdTimers;
+		std::istringstream reload(firstText);
+		if (!LoadFromStream(reload))
+		{
+			outSummary = "Round-trip check: load failed - " + GetLastError() + " (world unchanged)";
+			return -1;
+		}
+		g_mainState->RebuildWorldFromLoadedData();
 	}
-	g_mainState->RebuildWorldFromLoadedData();
 
 	const Snapshot after = TakeWorldSnapshot();
 

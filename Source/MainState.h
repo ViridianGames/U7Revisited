@@ -331,6 +331,10 @@ public:
    unsigned int m_selectedObject = 0;
 
    float m_heightCutoff = 16.0f;
+   // Normal mode: the building the Avatar is in (roof group, -1 = none) and the
+   // height above which its upper storeys and roof are not drawn.
+   int m_buildingCutoffGroup = -1;
+   float m_buildingCutoff = 16.0f;
 
    bool m_isPopupShowing = false;  //  If true, the game is paused and a popup is showing
 

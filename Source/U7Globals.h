@@ -268,6 +268,17 @@ void StartEarthquake(int count);
 bool RealTimeCombatOrdersPaused();
 float SpellClockNow();
 
+// Holds the spell clock still while a save loads and the world rebuilds, so the
+// load's own run time does not count against sleep, dance and spell timers.
+void HoldSpellClock(bool hold);
+struct SpellClockHold
+{
+	SpellClockHold() { HoldSpellClock(true); }
+	~SpellClockHold() { HoldSpellClock(false); }
+	SpellClockHold(const SpellClockHold&) = delete;
+	SpellClockHold& operator=(const SpellClockHold&) = delete;
+};
+
 // Sixth and Seventh Circle timers that must not go through delayed usecode
 // (that path treats a tick as 0.05s). A usecode tick is 0.20s.
 void UpdateSixthCircleEffects();
@@ -719,7 +730,12 @@ void RebuildInterestChunkSet();
 bool IsChunkInInterest(int chunkX, int chunkZ);
 
 /// Height/dungeon visibility for a single object (used by interest update pass).
-void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff);
+// heightCutoff hides anything above it everywhere (Sandbox view floor, dungeon
+// ceiling). buildingGroup/buildingCutoff hide anything above buildingCutoff that
+// stands over a tile of that building (GetViewGroupAt) only: the building the
+// Avatar is in pops its upper storeys, every other building stays whole.
+void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup = -1,
+	float buildingCutoff = 16.0f);
 
 /// Stats from the last RebuildInterestChunkSet / interest update pass (telemetry).
 extern int g_interestCenterCount;

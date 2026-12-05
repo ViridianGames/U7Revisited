@@ -329,6 +329,15 @@ public:
 
 	void UpdateBuildingRoofVisibility(float avatarWorldX, float avatarWorldZ, float avatarWorldY);
 
+	// Buildings for drawing ("which building is the Avatar in"). Wider than roof
+	// groups: a tile counts as covered if anything at lift 4 or more stands over
+	// it (roof pieces, upper floors, upper walls, battlements; not mountains),
+	// so castles and other storeys without roof pieces count. Connected covered
+	// tiles form one building across chunks. -1 = open sky. Roof groups stay
+	// as they are for pathfinding.
+	int GetViewGroupAt(int worldX, int worldZ) const;
+	void BuildViewGroups();
+
 	// World-coord wrappers → ChunkInfo local queries
 	bool IsInteriorTile(int worldX, int worldZ) const;
 	int GetRoofGroupAt(int worldX, int worldZ) const;
@@ -380,6 +389,10 @@ public:
 
 	int m_roofGroupCount = 0;
 	int m_roofTypeCount = 0;
+
+	// View building per tile (see GetViewGroupAt): 0 = none, else group + 1.
+	std::vector<uint16_t> m_viewGroup;
+	int m_viewGroupCount = 0;
 
 	std::unordered_map<int, ObjectWalkability> m_objectWalkability;
 	void LoadObjectWalkability(const std::string& filename);

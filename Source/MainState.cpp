@@ -3262,12 +3262,29 @@ void MainState::Update()
 			// Skip drawing at and above the mountain ceiling (tops + surface world above).
 			// Slightly under ceiling so y == ceiling (mountain tops) fail the y > cutoff test.
 			m_heightCutoff = dungeonCeilingY - 0.001f;
+			m_buildingCutoffGroup = -1;
+			m_buildingCutoff = 16.0f;
 		}
 		else
 		{
-			// Was the Avatar's own height, which hid everything raised off the
-			// floor (windows at lift 2, items on tables) indoors and out.
-			m_heightCutoff = FindRoofCutoff(avatarForCutoff);
+			// Only the building the Avatar is in loses its upper storeys and roof
+			// (every tile of it, across chunks; see GetViewGroupAt); everything
+			// else is drawn whole. First person keeps buildings whole.
+			m_heightCutoff = 16.0f;
+			m_buildingCutoffGroup = -1;
+			m_buildingCutoff = 16.0f;
+			if (!g_firstPersonEnabled && g_pathfindingSystem)
+			{
+				const int ax = static_cast<int>(floorf(avatarForCutoff->m_Pos.x));
+				const int az = static_cast<int>(floorf(avatarForCutoff->m_Pos.z));
+				const int group = g_pathfindingSystem->GetViewGroupAt(ax, az);
+				const float cutoff = FindRoofCutoff(avatarForCutoff);
+				if (group >= 0 && cutoff < 16.0f)
+				{
+					m_buildingCutoffGroup = group;
+					m_buildingCutoff = cutoff;
+				}
+			}
 		}
 	}
 
@@ -3417,7 +3434,7 @@ void MainState::Update()
 				{
 					continue;
 				}
-				ApplyObjectDrawVisibility(object, m_heightCutoff);
+				ApplyObjectDrawVisibility(object, m_heightCutoff, m_buildingCutoffGroup, m_buildingCutoff);
 				++g_interestObjectsUpdated;
 			}
 		}
@@ -6484,11 +6501,10 @@ void MainState::WriteSessionCombat(nlohmann::ordered_json& session) const
 	combat["paused"] = m_combatPaused;
 	combat["selectedPartyMember"] = m_combatSelectedPartyMemberObjectId;
 	combat["participants"] = m_combatParticipants;
-	combat["forceEnrolled"] = nlohmann::ordered_json::array();
-	for (int id : m_combatForceEnrolledIds)
-	{
-		combat["forceEnrolled"].push_back(id);
-	}
+	// Sorted, because the set's order changes from one run to the next.
+	std::vector<int> forceEnrolled(m_combatForceEnrolledIds.begin(), m_combatForceEnrolledIds.end());
+	std::sort(forceEnrolled.begin(), forceEnrolled.end());
+	combat["forceEnrolled"] = forceEnrolled;
 	if (m_combatSpellTargetingSpellId >= 0)
 	{
 		combat["spellTargetingSpellId"] = m_combatSpellTargetingSpellId;

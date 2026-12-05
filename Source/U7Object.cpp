@@ -231,16 +231,34 @@ bool RealTimeCombatOrdersPaused()
 		&& g_mainState->m_combatPaused;
 }
 
+namespace
+{
+	float s_spellClockPausedAccum = 0.0f;
+	float s_spellClockPauseBegan = -1.0f;
+	int s_spellClockHolds = 0;
+}
+
+void HoldSpellClock(bool hold)
+{
+	// Latch the clock on both sides of the change so no time is lost or gained.
+	SpellClockNow();
+	if (hold)
+		++s_spellClockHolds;
+	else if (s_spellClockHolds > 0)
+		--s_spellClockHolds;
+	SpellClockNow();
+}
+
 float SpellClockNow()
 {
 	// Orders pause holds every spell duration at the moment the fight was paused.
 	// Unpausing continues from the time that was left. Turn-based planning
-	// leaves this clock running. The offset is not saved.
-	static float pausedAccum = 0.0f;
-	static float pauseBegan = -1.0f;
+	// leaves this clock running. The offset is not saved. A load also holds it.
+	float& pausedAccum = s_spellClockPausedAccum;
+	float& pauseBegan = s_spellClockPauseBegan;
 
 	const float real = static_cast<float>(GetTime());
-	if (RealTimeCombatOrdersPaused())
+	if (RealTimeCombatOrdersPaused() || s_spellClockHolds > 0)
 	{
 		if (pauseBegan < 0.0f)
 			pauseBegan = real;
