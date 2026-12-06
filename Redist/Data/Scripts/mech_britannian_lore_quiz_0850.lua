@@ -1,93 +1,74 @@
---- Best guess: Implements a quiz system testing Britannian lore, setting flags for correct answers and rewarding completion.
-function mech_britannian_lore_quiz_0850()
-    local var_0000, var_0001, var_0002, var_0005, var_0006, var_0015, var_0016, var_0019, var_001A
-
-    start_conversation()
-    var_0000 = {0, 0} --- Guess: Tracks asked questions
-    var_0001 = {2, 1} --- Guess: Tracks correct answers
-    var_0002 = false
-    if not get_flag(50) and not get_flag(51) and not get_flag(52) and not get_flag(53) and not get_flag(54) and not get_flag(55) then
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            var_0006 = random(1, 6) --- Guess: Selects random question
-            if not is_int_in_array(var_0006, var_0000) then
-                var_0000[#var_0000 + 1] = var_0006
-                break
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 1 then
-                set_flag(50, true) --- Guess: Marks first question answered
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 2 then
-                set_flag(51, true) --- Guess: Marks second question answered
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 3 then
-                set_flag(52, true) --- Guess: Marks third question answered
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 4 then
-                set_flag(53, true) --- Guess: Marks fourth question answered
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 5 then
-                set_flag(54, true) --- Guess: Marks fifth question answered
-            end
-        end
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if var_0000[var_0005] == 6 then
-                set_flag(55, true) --- Guess: Marks sixth question answered
-            end
-        end
-    else
-        for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-            if not get_flag(50) and not is_int_in_array(1, var_0000) then
-                var_0000[#var_0000 + 1] = 1
-            end
-            if not get_flag(51) and not is_int_in_array(2, var_0000) then
-                var_0000[#var_0000 + 1] = 2
-            end
-            if not get_flag(52) and not is_int_in_array(3, var_0000) then
-                var_0000[#var_0000 + 1] = 3
-            end
-            if not get_flag(53) and not is_int_in_array(4, var_0000) then
-                var_0000[#var_0000 + 1] = 4
-            end
-            if not get_flag(54) and not is_int_in_array(5, var_0000) then
-                var_0000[#var_0000 + 1] = 5
-            end
-            if not get_flag(55) and not is_int_in_array(6, var_0000) then
-                var_0000[#var_0000 + 1] = 6
-            end
-        end
-    end
-    var_0015 = {
-        "@According to the Book of Archaic Knowledge, fewer than how many pearls in 10,000 are black?@",
-        "@According to the Traveller's Companion, how many parts of the body should one wish to protect with armour?@",
-        "@In the Book of Fellowship, how many bandits can be seen surrounding on the old man in the illustration on page three?@",
-        "@According to the Book of Archaic Knowledge, how many places may the Mandrake Root naturally be found?@",
-        "@How many runes are in the archaic script of the outdated Britannian language?@",
-        "@According to the Book of Archaic Knowledge, how many times must ginseng be reboiled in order for it to be properly used as a magical reagent?@"
+--- Best guess: Batlin's Book of Fellowship test: two questions on Britannian lore; a wrong answer means the Avatar must study and retake it (flag 56).
+-- Usecode 0x852. The first time, two questions are picked at random and
+-- remembered in flags 50-55, so a retake asks the same two. Flag 56 is set when
+-- an answer is wrong (Batlin then asks the Avatar to study and come back) and
+-- cleared when both are right.
+-- The original asked for each answer on a number bar (0-60). Here each
+-- question offers a few numbers as answers instead; ask_multiple_choice saves
+-- the conversation's answer list, shows these, and puts the list back after.
+function mech_britannian_lore_quiz_0850(objectref)
+    local questions = {
+        "According to the Book of Archaic Knowledge, fewer than how many pearls in 10,000 are black?",
+        "According to the Traveller's Companion, how many parts of the body should one wish to protect with armour?",
+        "In the Book of Fellowship, how many bandits can be seen surrounding on the old man in the illustration on page three?",
+        "According to the Book of Archaic Knowledge, how many places may the Mandrake Root naturally be found?",
+        "How many runes are in the archaic script of the outdated Britannian language?",
+        "According to the Book of Archaic Knowledge, how many times must ginseng be reboiled in order for it to be properly used as a magical reagent?"
     }
-    var_0016 = {1, 6, 2, 31, 40} --- Guess: Correct answers
-    for i = 1, 10 do --- Guess: Sloop loop for 10 iterations
-        var_0019 = var_0015[var_0000[var_0005]]
-        add_dialogue("\"" .. var_0019 .. "\"")
-        var_001A = ask_number(0, 1, 60, 0) --- Guess: Prompts for number input
-        if var_001A ~= var_0016[var_0000[var_0005]] then
-            var_0002 = true
+    local correct = {1, 6, 6, 2, 31, 40}
+    local choices = {
+        {"1", "5", "10", "100"},
+        {"4", "5", "6", "8"},
+        {"3", "4", "5", "6"},
+        {"1", "2", "3", "4"},
+        {"26", "29", "31", "33"},
+        {"7", "12", "30", "40"}
+    }
+
+    local picked = {}
+    local anyFlagged = false
+    for q = 1, 6 do
+        if get_flag(49 + q) then
+            anyFlagged = true
         end
     end
-    if not var_0002 then
-        set_object_owner(objectref, 25) --- Guess: Sets item owner
-        set_flag(56, true) --- Guess: Marks quiz completion
+    if not anyFlagged then
+        while #picked < 2 do
+            local q = random(1, 6)
+            if not table.contains(picked, q) then
+                picked[#picked + 1] = q
+            end
+        end
+        for _, q in ipairs(picked) do
+            set_flag(49 + q, true)
+        end
     else
-        set_object_owner_attribute(objectref, 25) --- Guess: Sets attribute
-        set_flag(56, false) --- Guess: Marks quiz incomplete
+        for q = 1, 6 do
+            if get_flag(49 + q) and #picked < 2 then
+                picked[#picked + 1] = q
+            end
+        end
+    end
+
+    local wrong = false
+    for _, q in ipairs(picked) do
+        local prompt = { "\"" .. questions[q] .. "\"" }
+        -- ask_multiple_choice shows answers in reverse order; add them
+        -- backwards so they read smallest first.
+        for i = #choices[q], 1, -1 do
+            prompt[#prompt + 1] = choices[q][i]
+        end
+        local reply = ask_multiple_choice(prompt)
+        if reply ~= tostring(correct[q]) then
+            wrong = true
+        end
+    end
+
+    if wrong then
+        set_item_flag(objectref, 25)
+        set_flag(56, true)
+    else
+        clear_item_flag(objectref, 25)
+        set_flag(56, false)
     end
 end

@@ -411,14 +411,53 @@ void GumpSpellbook::UpdateBookmark()
 	}
 }
 
+U7Object* FindCarriedSpellbook(int npcId)
+{
+	constexpr int kSpellbookShape = 761;
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return nullptr;
+	NPCData* npc = it->second.get();
+
+	for (EquipmentSlot slot : { EquipmentSlot::SLOT_BELT, EquipmentSlot::SLOT_LEFT_HAND, EquipmentSlot::SLOT_RIGHT_HAND })
+	{
+		U7Object* item = GetObjectFromID(npc->GetEquippedItem(slot));
+		if (item && item->m_ObjectType == kSpellbookShape)
+			return item;
+	}
+
+	std::function<U7Object*(U7Object*, int)> search = [&](U7Object* container, int depth) -> U7Object* {
+		if (!container || depth > 8)
+			return nullptr;
+		for (int id : container->m_inventory)
+		{
+			U7Object* item = GetObjectFromID(id);
+			if (!item)
+				continue;
+			if (item->m_ObjectType == kSpellbookShape)
+				return item;
+			if (item->m_isContainer)
+			{
+				if (U7Object* found = search(item, depth + 1))
+					return found;
+			}
+		}
+		return nullptr;
+	};
+	return search(GetObjectFromID(npc->m_objectID), 0);
+}
+
+bool SpellbookHasSpell(const U7Object* book, int spellId)
+{
+	if (!book || spellId < 0 || spellId >= 72)
+		return false;
+	return (book->m_spellCircles[spellId / 8] & (1 << (spellId % 8))) != 0;
+}
+
 bool GumpSpellbook::IsSpellLearned(int spellId)
 {
-	// TODO: Check spellbook flags / scrolls for learned spells
-	// All circles unlocked for sandbox testing (Linear 0–7 … Eighth 64–71)
-	if (spellId >= 0 && spellId < 72)
-		return true;
-
-	return false;
+	// The spells are the ones written in the book this NPC carries (U7 / Exult).
+	return SpellbookHasSpell(FindCarriedSpellbook(m_npcId), spellId);
 }
 
 bool GumpSpellbook::HasReagents(int spellId, std::string* missingReagentName)
@@ -891,7 +930,7 @@ void GumpSpellbook::Update()
 			if (m_spellSpriteIds[i] == -1)
 				continue;
 			std::shared_ptr<GuiElement> element = m_gui.GetElement(m_spellSpriteIds[i]);
-			if (!element)
+			if (!element || !element->m_Visible)
 				continue;
 
 			Rectangle bounds = GetScaledElementBounds(element);
@@ -941,6 +980,10 @@ void GumpSpellbook::Draw()
 					
 					// Get the spell data for this position
 					const SpellData& spell = circleSpells[i];
+
+					// Only spells written in this book show on the page.
+					if (element)
+						element->m_Visible = IsSpellLearned(spell.id);
 
 					// Create a new sprite with the correct texture coordinates
 					auto newSprite = std::make_shared<Sprite>(

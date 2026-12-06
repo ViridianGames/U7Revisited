@@ -34,9 +34,9 @@ public:
 	/// @param npcId The NPC ID who owns this spellbook
 	void Setup(int npcId);
 
-	/// @brief Check if the player has learned a specific spell
+	/// @brief Check if the owner's spellbook holds a specific spell
 	/// @param spellId The spell ID to check (0-71; Linear 0-7, Circles 8-71)
-	/// @return true if the spell is learned
+	/// @return true if the spell is in the book
 	bool IsSpellLearned(int spellId);
 
 	/// @brief Check if the party has the required reagents for a spell
@@ -127,5 +127,12 @@ private:
 	/// @brief Remove one unit of each required reagent from party backpacks
 	bool ConsumeReagents(int spellId);
 };
+
+/// The spellbook (shape 761) an NPC carries: a readied one first, then any in
+/// their packs. Null if they have none.
+U7Object* FindCarriedSpellbook(int npcId);
+
+/// Whether a spellbook object holds a spell (0-71), per its spell bits.
+bool SpellbookHasSpell(const U7Object* book, int spellId);
 
 #endif

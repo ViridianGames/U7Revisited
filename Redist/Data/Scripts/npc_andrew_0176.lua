@@ -54,7 +54,7 @@ function npc_andrew_0176(eventid, objectref)
                                     end
                                 else
                                     add_dialogue("\"Thou hast not the room for the jug.\"")
-                                    var_0007 = add_party_items(true, 359, 644, 359, 3)
+                                    var_0007 = add_party_items(true, 359, 359, 644, 3)
                                     buy_more = false
                                 end
                             else
@@ -77,7 +77,7 @@ function npc_andrew_0176(eventid, objectref)
                         add_dialogue("\"How many dost thou want?\"")
                         var_0008 = input_numeric_value(1, 1, 20, 1)
                         var_0009 = var_0008 * 2
-                        var_000A = count_objects(359, 644, 359, 357)
+                        var_000A = count_objects(-357, 644, -359, -359)
                         if var_000A >= var_0009 then
                             var_000B = add_party_items(true, 27, 359, 377, var_0008)
                             if var_000B then

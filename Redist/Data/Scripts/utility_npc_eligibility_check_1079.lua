@@ -1,13 +1,14 @@
 --- Best guess: Checks multiple NPC properties and flags, returning true if all conditions are met (e.g., for eligibility or state validation).
-function utility_npc_eligibility_check_1079(arg1)
-    local var_0000, var_0001
-
-    if get_npc_property(2, arg1) >= 10 and --- Guess: Gets NPC property
-       not check_object_flag(arg1, 1) and --- Guess: Checks item flag
-       not check_object_flag(arg1, 7) and --- Guess: Checks item flag
-       not check_object_flag(arg1, 4) and --- Guess: Checks item flag
-       get_npc_property(3, arg1) > 0 and --- Guess: Gets NPC property
-       check_object_status(arg1) then --- Guess: Checks item status
+-- Usecode 0x937: true when the NPC is awake and well enough to speak or act:
+-- intelligence at least 10, not asleep (flag 1), paralyzed (7) or dead (4),
+-- health above 0, and really an NPC.
+function utility_npc_eligibility_check_1079(npc)
+    if get_npc_property(npc, 2) >= 10 and
+       not get_item_flag(npc, 1) and
+       not get_item_flag(npc, 7) and
+       not get_item_flag(npc, 4) and
+       get_npc_property(npc, 3) > 0 and
+       is_npc(npc) then
         return true
     end
     return false

@@ -6163,6 +6163,7 @@ void LoadWeaponData()
 		// p[9]=flags1, p[10]=flags2, p[11]=powers (Exult Weapon_info::read).
 		w.powers = p[11];
 		w.noBlocking = ((flags0 >> 2) & 1) != 0;
+		w.explodes = ((flags0 >> 1) & 1) != 0;
 		// missile_speed: nonzero flags1 field means 4; else flags2 speed maps to 3/2/1.
 		const unsigned char flags1 = p[9];
 		const unsigned char flags2 = p[10];

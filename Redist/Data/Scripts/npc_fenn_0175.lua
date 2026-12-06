@@ -107,7 +107,7 @@ function npc_fenn_0175(eventid, objectref)
                     save_answers()
                     var_0002 = ask_multiple_choice({"How much?", "5", "4", "3", "2", "1", "0"})
                     var_0002 = tonumber(var_0002) or 0
-                    var_0003 = count_objects(359, 644, 359, 357)
+                    var_0003 = count_objects(-357, 644, -359, -359)
                     if var_0003 >= var_0002 and var_0002 ~= 0 then
                         var_0004 = remove_party_items(true, 359, 644, 359, var_0002)
                         add_dialogue("\"Thank thee, " .. var_0000 .. ".\"")

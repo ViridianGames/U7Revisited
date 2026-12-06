@@ -93,7 +93,8 @@ function npc_spark_0002(eventid, objectref)
                     add_dialogue("\"I am sure thou canst find the man who killed Father!\"")
                     add_dialogue("\"Dost thou want me to repeat everything I know about the murder?\"")
                     if ask_yes_no() then
-                        ask_multple_choice("\"What dost thou want to know about?\"", {"chest", "key", "my story"})
+                        add_dialogue("\"What dost thou want to know about?\"")
+                        add_answer({"chest", "key", "my story"})
                     else
                         add_dialogue("\"All right.\"")
                     end

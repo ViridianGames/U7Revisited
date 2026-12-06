@@ -1,32 +1,35 @@
 --- Best guess: Initiates a quest to deliver a sealed package to Elynor in Minoc, checking inventory and setting quest flags.
 function quest_package_to_elynor_0849()
-    local var_0000, var_0001, var_0002, var_0003
-
-    start_conversation()
     if not get_flag(214) then
-        add_dialogue("@\"I need thee to deliver this sealed package unopened to Elynor, the leader of our Fellowship branch in Minoc. Elynor will reward thee upon receiving it, thou dost have my word. May I trust thee to do it?\"@")
+        add_dialogue("\"I need thee to deliver this sealed package unopened to Elynor, the leader of our Fellowship branch in Minoc. Elynor will reward thee upon receiving it, thou dost have my word. May I trust thee to do it?\"")
     else
-        add_dialogue("@\"Hast thou reconsidered thy task? Wilt thou deliver the package to Elynor in Minoc?\"@")
+        add_dialogue("\"Hast thou reconsidered thy task? Wilt thou deliver the package to Elynor in Minoc?\"")
     end
-    var_0000 = get_dialogue_choice() --- Guess: Gets player choice
-    if not var_0000 then
-        var_0001 = check_inventory_space(-359, -359, 798, -26) --- Guess: Checks inventory space
-        var_0002 = move_object(var_0001) --- Guess: Moves package
-        var_0003 = remove_object(-356) --- Guess: Removes temporary item
-        if not var_0003 then
-            add_dialogue("@\"Excellent! Here it is. Thou must now be on thy way!\"@")
-            set_flag(143, true) --- Guess: Marks quest accepted
-            set_quest_property(200) --- Guess: Sets quest property
-            abort() --- Guess: Aborts script
+
+    if ask_yes_no() then
+        -- Take the package (shape 798) from Batlin and hand it to the Avatar.
+        local package = find_object(-26, 798, -359, -359)
+        if package then
+            set_last_created(package)
         else
-            var_0003 = remove_object(-26) --- Guess: Removes alternative item
-            add_dialogue("@\"Zounds! Thine hands are too full to take the box. Please divest thyself of some of thy belongings.\"@")
-            set_flag(215, true) --- Guess: Marks inventory full
-            abort() --- Guess: Aborts script
+            -- Batlin should be carrying it; make one so the quest can't get stuck.
+            package = create_new_object(798)
+        end
+
+        if give_last_created(-356) then
+            add_dialogue("\"Excellent! Here it is. Thou must now be on thy way!\"")
+            set_flag(143, true) -- has the package
+            utility_set_party_quest_prop8_1041(200)
+            abort()
+        else
+            give_last_created(-26)
+            add_dialogue("\"Zounds! Thine hands are too full to take the box. Please divest thyself of some of thy belongings.\"")
+            set_flag(215, true) -- agreed, but could not take it
+            abort()
         end
     else
-        add_dialogue("@\"Avatar, I know that thou hast gone on many quests. The quest for the spiritual is often the most fearsome and elusive one of all, as we both know. Do not be afraid of thyself, Avatar, for that is what prevents us from doing that which we must do. We shall speak of this again once thou hast reconsidered. Ask me about the package again tomorrow.\"@")
-        set_flag(214, true) --- Guess: Marks quest declined
-        abort() --- Guess: Aborts script
+        add_dialogue("\"Avatar, I know that thou hast gone on many quests. The quest for the spiritual is often the most fearsome and elusive one of all, as we both know. Do not be afraid of thyself, Avatar, for that is what prevents us from doing that which we must do. We shall speak of this again once thou hast reconsidered. Ask me about the package again tomorrow.\"")
+        set_flag(214, true) -- declined for now
+        abort()
     end
 end

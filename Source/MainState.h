@@ -406,6 +406,11 @@ public:
 
 	// Debug: Allow moving static objects
 	bool m_allowMovingStaticObjects = false;  // F7: hack moving — drag anything, drop anywhere
+	// Hack moving is a Sandbox tool only; Normal games use the original's drag rules.
+	bool HackMoveEnabled() const
+	{
+		return m_allowMovingStaticObjects && m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX;
+	}
 
 	bool m_loadOnEntry = false;
 

@@ -10,7 +10,7 @@ function object_roulette_0725(eventid, objectref)
 
     local function say(text)
         pcall(function()
-            if util_apply_value_action_alt_1023 then util_apply_value_action_alt_1023(text) end
+            if util_apply_value_action_alt_1023 then utility_apply_value_action_alt_1023(text) end
         end)
         pcall(function()
             if bark then

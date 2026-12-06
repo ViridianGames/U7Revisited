@@ -75,8 +75,11 @@ public:
 	void ClearAnswers() { m_answers.clear(); }
 	void GetAnswers(const std::string& func_name);
 	void SetAnswer(const std::string& func_name, const std::string& answer);
+	// Usecode push_answers / pop_answers: a stack, so a question asked inside
+	// another (an examination inside a conversation) gets back the right list.
 	void SaveAnswers();
 	void RestoreAnswers();
+	void PopSavedAnswers();
 	void SetLuaFunction(const std::string& func_name) { m_luaFunction = func_name; }
 
 	void SelectYesNo(bool yes);
@@ -100,7 +103,7 @@ public:
 	bool m_numberBarPending = false;
 
 	std::vector<std::string> m_answers;
-	std::vector<std::string> m_savedAnswers;
+	std::vector<std::vector<std::string>> m_savedAnswers;
 	std::string m_currentDialogue;
 	std::string m_secondSpeakerDialogue;
 

@@ -6,7 +6,7 @@ function utility_check_training_okay_1058(training_points_required, npc_id, cost
     debug_print("training points required: " .. training_points_required)
     debug_print("npc_id: " .. npc_id)
     debug_print("cost to train: " .. cost_to_train)
-    debug_print("stat to train: " .. stat_to_train)
+    debug_print("stat to train: " .. tostring(stat_to_train))
     var_0004 = false
     var_0005 = get_npc_training_points(npc_id)
     debug_print("Training points: " .. var_0005)
@@ -22,10 +22,13 @@ function utility_check_training_okay_1058(training_points_required, npc_id, cost
         return 0
     end
     -- Return - stat level maxed out
-    var_000A = get_training_level(npc_id, stat_to_train)
-    if var_000A < 30 then
-        debug_print("Too high skill")
-        var_0004 = true
+    -- stat_to_train may be one property or a list (Denby trains several); any one below 30 will do.
+    local stats = type(stat_to_train) == "table" and stat_to_train or {stat_to_train}
+    for _, stat in ipairs(stats) do
+        var_000A = get_training_level(npc_id, stat)
+        if var_000A < 30 then
+            var_0004 = true
+        end
     end
     if not var_0004 then
         return 2

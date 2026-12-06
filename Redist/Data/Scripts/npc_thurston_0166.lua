@@ -48,7 +48,7 @@ function npc_thurston_0166(eventid, objectref)
                         add_dialogue("\"A sack will cost thee 12 gold. Art thou interested in purchasing some?\"")
                         var_0004 = ask_yes_no()
                         if var_0004 then
-                            var_0005 = count_objects(359, 644, 359, 357)
+                            var_0005 = count_objects(-357, 644, -359, -359)
                             if var_0005 >= 12 then
                                 var_0006 = add_party_items(true, 359, 863, 14, 1)
                                 if var_0006 then
@@ -96,7 +96,7 @@ function npc_thurston_0166(eventid, objectref)
                     var_0008 = remove_party_items(true, 359, 677, 359, 1)
                     if var_0008 then
                         add_dialogue("You give the sack over to Thurston. He opens it and reaches inside. His hand comes back out filled with wheat. He sifts through it with his fingers. \"I know Camille is oft quite busy running her farm. Thanks to thee for making the delivery.\"")
-                        var_0009 = add_party_items(true, 359, 644, 359, 10)
+                        var_0009 = add_party_items(true, 359, 359, 644, 10)
                         if var_0009 then
                             add_dialogue("\"This should compensate thee for thy trouble.\" He hands you ten gold pieces.")
                             set_flag(FLAG_THURSTON_PAID_DELIVERY, true)

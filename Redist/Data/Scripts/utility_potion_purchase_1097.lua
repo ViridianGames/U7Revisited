@@ -29,7 +29,7 @@ function utility_potion_purchase_1097()
                 var_000B = var_0005[var_000A]
                 var_000C = format_price_message(var_0001[var_000A], var_000B, var_0007, var_0008) --- Guess: Formats price message
             else
-                var_000B = adjust_potion_price(var_0004[var_000A]) --- Guess: Adjusts potion price
+                var_000B = utility_haggle_price_1099(-216, var_0004[var_000A]) --- Guess: Adjusts potion price
                 var_000C = format_price_message(var_0001[var_000A], var_000B, var_0007, var_0006[var_000A]) --- Guess: Formats price message
             end
             var_000D = 0

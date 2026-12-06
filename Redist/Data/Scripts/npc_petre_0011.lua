@@ -81,7 +81,7 @@ function npc_petre_0011(eventid, objectref)
                     var_0007 = add_party_items(false, 359, 28, 797, 1)
                     if var_0007 then
                         add_dialogue("\"Very good. Nothing like a little business transaction to take my mind off the ghastly scene in the stables.\"")
-                        var_0008 = remove_party_items(359, 359, 644, 60)
+                        var_0008 = remove_party_items(60, 644, -359, -359)
                     else
                         add_dialogue("\"Oh, my. Thine hands are too full to take the title!\"")
                     end

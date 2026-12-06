@@ -99,7 +99,7 @@ function npc_ophelia_0122(eventid, objectref)
                         var_0010 = add_party_items(true, 359, 255, 641, 1)
                         if var_0010 then
                             add_dialogue("\"Here is thy key. Be warned, 'twill only work in this establishment, and only for one use.\"")
-                            var_0011 = remove_party_items(359, 359, 644, var_000E)
+                            var_0011 = remove_party_items(var_000E, 644, -359, -359)
                         else
                             add_dialogue("\"Sorry, " .. var_0000 .. ", thou must lose some weight, er, some bundles, before I can give thee the room key.\"")
                         end

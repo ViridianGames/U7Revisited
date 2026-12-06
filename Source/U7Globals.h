@@ -80,6 +80,7 @@ struct WeaponData
 	bool autohit = false;
 	bool lucky = false; // +3 attack value on the hit roll
 	bool noBlocking = false; // flags0 bit 2. The missile flies through walls.
+	bool explodes = false; // flags0 bit 1.
 	// Exult Weapon_info missile_speed: tiles per animation tick (1–4).
 	unsigned char missileSpeed = 3;
 };
@@ -761,6 +762,12 @@ U7Object* AddObject(int shapenum, int framenum, int id, float x, float y, float 
 void AddObjectToContainer(int objectID, int containerID);
 
 unsigned int GetNextID();
+
+// Party gold is the gold coins (shape 644) the party carries, bags included,
+// as in the original game. Defined in U7LuaFuncs.cpp.
+int GetPartyGold();
+bool RemovePartyGold(int amount);   // all-or-nothing
+int AddPartyGold(int amount);       // returns how many coins fit
 
 void HideObject(int shapenum, int framenum, float x, float y, float z);
 

@@ -20,7 +20,7 @@ function utility_shop_0851()
             add_dialogue("@\"To be acceptable.\"@")
             var_0000 = false
         else
-            var_000A = format_price_with_unit(var_0006[var_0009], var_0003[var_0009], var_0005, var_0001[var_0009], var_0004[var_0009]) --- Guess: Formats price with unit
+            var_000A = utility_shop_1052(var_0006[var_0009], var_0003[var_0009], var_0005, var_0001[var_0009], var_0004[var_0009]) --- Guess: Formats price with unit
             var_000B = 0
             add_dialogue("@\"" .. var_000A .. ". To be an acceptable price?\"@")
             var_000C = get_dialogue_choice() --- Guess: Gets player choice

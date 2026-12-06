@@ -627,6 +627,23 @@ void MainState::GiveSandboxReagentBag()
 	g_Player->SetMagic(kSandboxMana);
 	AddConsoleString("Sandbox: Avatar mana " + std::to_string(kSandboxMana));
 
+	// A spellbook holding every spell, in the belt. Normal games start without one.
+	if (avatarNpc->GetEquippedItem(EquipmentSlot::SLOT_BELT) == -1)
+	{
+		constexpr int kSpellbookShape = 761;
+		const unsigned int bookId = GetNextID();
+		U7Object* book = AddObject(kSpellbookShape, 0, static_cast<int>(bookId),
+			avatar->m_Pos.x, avatar->m_Pos.y, avatar->m_Pos.z);
+		if (book)
+		{
+			for (unsigned char& circle : book->m_spellCircles)
+				circle = 0xff;
+			AddObjectToContainer(static_cast<int>(bookId), avatarNpc->m_objectID);
+			avatarNpc->SetEquippedItem(EquipmentSlot::SLOT_BELT, static_cast<int>(bookId));
+			AddConsoleString("Sandbox: spellbook with every spell");
+		}
+	}
+
 	const int backpackId = avatarNpc->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK);
 	U7Object* backpack = GetObjectFromID(backpackId);
 	if (!backpack)
@@ -663,31 +680,13 @@ void MainState::GiveSandboxReagentBag()
 	Log("GiveSandboxReagentBag: bag id=" + std::to_string(bagId) +
 		" in backpack id=" + std::to_string(backpackId));
 
-	// ~200 gold for buying weapons/armor. Vendors use party gold; coin stacks
-	// also go in the backpack (shapeType 3 qty max 127, so two stacks of 100).
-	constexpr int kGoldShape = 644;
-	constexpr int kGoldPerStack = 100;
-	constexpr int kGoldStacks = 2;
-	constexpr int kGoldTotal = kGoldPerStack * kGoldStacks;
+	// 200 gold coins for buying weapons/armor. Party gold is the coins carried.
+	constexpr int kGoldTotal = 200;
+	const int goldGiven = AddPartyGold(kGoldTotal);
 
-	g_Player->AddGold(kGoldTotal);
-
-	for (int i = 0; i < kGoldStacks; ++i)
-	{
-		const unsigned int goldId = GetNextID();
-		U7Object* coins = AddObject(kGoldShape, 0, static_cast<int>(goldId),
-			avatar->m_Pos.x, avatar->m_Pos.y, avatar->m_Pos.z);
-		if (!coins)
-			continue;
-		coins->m_Quality = kGoldPerStack & 0x7f;
-		AddObjectToContainer(static_cast<int>(goldId), backpackId);
-	}
-
-	AddConsoleString("Sandbox: +" + std::to_string(kGoldTotal) +
-		" gold (party) and " + std::to_string(kGoldStacks) + "x" +
-		std::to_string(kGoldPerStack) + " coins in backpack");
-	Log("GiveSandboxReagentBag: +" + std::to_string(kGoldTotal) +
-		" party gold (now " + std::to_string(g_Player->GetGold()) + ")");
+	AddConsoleString("Sandbox: +" + std::to_string(goldGiven) + " gold coins in backpack");
+	Log("GiveSandboxReagentBag: +" + std::to_string(goldGiven) +
+		" gold (party now has " + std::to_string(GetPartyGold()) + ")");
 }
 
 void MainState::OnExit()
@@ -1334,7 +1333,7 @@ void MainState::HandleDebugKeys()
 		}
 	}
 
-	if (IsKeyPressed(KEY_F7))
+	if (IsKeyPressed(KEY_F7) && m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX)
 	{
 		m_allowMovingStaticObjects = !m_allowMovingStaticObjects;
 		AddConsoleString(m_allowMovingStaticObjects
@@ -1623,6 +1622,27 @@ void MainState::HandleGameKeys()
 	}
 }
 
+// What can be picked up and dragged in the world without hack moving, as in
+// U7 and Exult: things with a weight (WGTVOL), and dead bodies. Not living
+// NPCs, scenery, fixtures such as doors, or eggs.
+static bool CanDragInWorld(const U7Object* obj)
+{
+	if (!obj)
+		return false;
+	switch (obj->m_UnitType)
+	{
+		case U7Object::UnitTypes::UNIT_TYPE_NPC:
+			return obj->IsDeathStatus();
+		case U7Object::UnitTypes::UNIT_TYPE_STATIC:
+		case U7Object::UnitTypes::UNIT_TYPE_EGG:
+			return false;
+		default:
+			break;
+	}
+	const int shape = obj->m_ObjectType;
+	return shape >= 0 && shape < 1024 && g_isObjectMoveable[shape] != 0;
+}
+
 void MainState::HandleObjectDrag()
 {
 	if (!g_InputSystem->IsLButtonDown())
@@ -1658,8 +1678,7 @@ void MainState::HandleObjectDrag()
 			g_selectedFrame = g_objectUnderMousePointer->m_shapeData->m_frame;
 		}
 
-		if (!m_allowMovingStaticObjects &&
-			g_objectUnderMousePointer->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_STATIC)
+		if (!HackMoveEnabled() && !CanDragInWorld(g_objectUnderMousePointer))
 		{
 			m_worldDragPressIgnored = true;
 			return;
@@ -3950,7 +3969,7 @@ void MainState::Draw()
 			// Prefer the Avatar's floor so indoor drops don't jump onto roofs /
 			// upper stories (same idea as click-to-walk surface selection).
 			// F7 hack moving: ignore floor band so you can place on any story.
-			const bool hackMove = m_allowMovingStaticObjects;
+			const bool hackMove = HackMoveEnabled();
 			U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
 			float preferY = 0.0f;
 			if (avatar)
@@ -6709,6 +6728,8 @@ void MainState::EnterCombatMode()
 			auto itNpc = g_NPCData.find(pid);
 			if (itNpc == g_NPCData.end() || !itNpc->second)
 				continue;
+			// Exult readies the best carried weapon when an NPC enters combat.
+			ReadyBestWeapon(pid);
 			EnsureCombatParticipant(itNpc->second->m_objectID);
 		}
 	}

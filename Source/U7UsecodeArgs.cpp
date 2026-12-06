@@ -92,8 +92,11 @@ PartyItemsArgs ParsePartyItemsArgs(lua_State* L)
 	const int arg4 = n >= 4 && lua_isnumber(L, 4) ? (int)lua_tointeger(L, 4) : -1;
 	const int arg5 = n >= 5 && lua_isnumber(L, 5) ? (int)lua_tointeger(L, 5) : -1;
 
+	// A boolean first argument can only be the reversed "temporary" flag, so any
+	// count is accepted then (Owen pays 1000 gold); a numeric flag keeps the cap.
+	const bool countFits = arg5 > 0 && (lua_isboolean(L, 1) || arg5 < 256);
 	if (n >= 5 && arg1BoolOrFlag && LooksLikeFrameOrAny(arg2) &&
-		arg5 > 0 && arg5 < 256 && LooksLikeShapeId(arg4))
+		countFits && LooksLikeShapeId(arg4))
 	{
 		// Reversed: (bool/flag, frame, quality, shape, count)
 		out.reversed = true;

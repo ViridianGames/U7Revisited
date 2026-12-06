@@ -129,7 +129,7 @@ function npc_morfin_0172(eventid, objectref)
                             add_dialogue("\"Here it is.\"")
                         else
                             add_dialogue("\"Thou hast not the room for this meat.\"")
-                            var_000D = add_party_items(true, 359, 644, 359, var_000A)
+                            var_000D = add_party_items(true, 359, 359, 644, var_000A)
                         end
                     else
                         add_dialogue("\"Thou hast not the gold for this, " .. var_0006 .. ". Perhaps something else.\"")
@@ -151,7 +151,7 @@ function npc_morfin_0172(eventid, objectref)
                             add_dialogue("\"Here it is.\"")
                         else
                             add_dialogue("\"Thou hast not the room for this meat.\"")
-                            var_0012 = add_party_items(true, 359, 644, 359, var_000F)
+                            var_0012 = add_party_items(true, 359, 359, 644, var_000F)
                         end
                     else
                         add_dialogue("\"Thou hast not the gold for this, " .. var_0006 .. ". Perhaps something else.\"")
@@ -173,7 +173,7 @@ function npc_morfin_0172(eventid, objectref)
                             add_dialogue("\"Here it is.\"")
                         else
                             add_dialogue("\"Thou hast not the room for this meat.\"")
-                            var_0017 = add_party_items(true, 359, 644, 359, var_0014)
+                            var_0017 = add_party_items(true, 359, 359, 644, var_0014)
                         end
                     else
                         add_dialogue("\"Thou hast not the gold for this, " .. var_0006 .. ". Perhaps something else.\"")

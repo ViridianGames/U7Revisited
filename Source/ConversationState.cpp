@@ -634,6 +634,7 @@ void ConversationState::OnEnter()
 void ConversationState::OnExit()
 {
 	m_answers.clear();
+	m_savedAnswers.clear();
 	m_steps.clear();
 	m_answerPending = false;
 	m_waitingForAnswer = false;
@@ -655,15 +656,23 @@ void ConversationState::Shutdown()
 
 void ConversationState::SaveAnswers()
 {
-	m_savedAnswers.clear();
-	m_savedAnswers = m_answers;
+	m_savedAnswers.push_back(m_answers);
 }
 
 void ConversationState::RestoreAnswers()
 {
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = true; // Just in case a previous step set it to false.
+}
+
+// Back to the most recently saved list. With nothing saved the answers stay
+// as they are (an unmatched restore used to wipe them).
+void ConversationState::PopSavedAnswers()
+{
+	if (m_savedAnswers.empty())
+		return;
+	m_answers = m_savedAnswers.back();
+	m_savedAnswers.pop_back();
 }
 
 void ConversationState::Update()
@@ -1004,8 +1013,7 @@ void ConversationState::SelectYesNo(bool yes)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	DebugPrint("SelectYesNo returned: " + (yes ? string("Yes") : string("No")));
@@ -1017,8 +1025,7 @@ void ConversationState::ReturnMultipleChoice(std::string choice)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	DebugPrint("ReturnMultipleChoice returned: " + choice);
@@ -1030,8 +1037,7 @@ void ConversationState::ReturnGetPurchaseOption(int choice)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {choice}); // Lua arrays are 1-indexed
@@ -1042,8 +1048,7 @@ void ConversationState::ReturnAmountFromNumberBar(int amount)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	m_numberBarPending = false;
 	EraseTopStep();

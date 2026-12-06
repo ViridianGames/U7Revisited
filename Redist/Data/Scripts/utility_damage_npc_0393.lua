@@ -1,11 +1,10 @@
---- Best guess: Damages an NPC based on property checks, likely a combat helper function.
+--- Best guess: Can kill an NPC outright: if it fails an intelligence roll, it loses all but one hit point and then 50 more.
+-- Usecode 0x689.
 function utility_damage_npc_0393(eventid, objectref)
-    local var_0000, var_0001
-
-    var_0000 = get_npc_property(2, objectref) --- Guess: Gets NPC property
-    var_0001 = get_npc_property(3, objectref) --- Guess: Gets NPC property
-    if check_npc_flag(16, var_0000) then --- Guess: Checks NPC flag
-        damage_npc(objectref, var_0001 - 1) --- Guess: Damages NPC
-        damage_npc(objectref, 50) --- Guess: Damages NPC
+    local intelligence = get_npc_property(objectref, 2)
+    local health = get_npc_property(objectref, 3)
+    if roll_to_win(intelligence, 16) then
+        utility_reduce_health_1078(health - 1, objectref)
+        utility_reduce_health_1078(50, objectref)
     end
 end

@@ -139,7 +139,6 @@ u7json U7Player::SaveToJson() const
 	j["isMale"] = m_isMale;
 	j["position"] = { m_AvatarObject->m_Pos.x, m_AvatarObject->m_Pos.y, m_AvatarObject->m_Pos.z };
 	j["direction"] = { m_AvatarObject->m_Direction.x, m_AvatarObject->m_Direction.y, m_AvatarObject->m_Direction.z };
-	j["gold"] = m_Gold;
 	j["str"] = m_str;
 	j["dex"] = m_dex;
 	j["int"] = m_int;
@@ -159,7 +158,7 @@ void U7Player::LoadFromJson(const json& j)
 	m_PlayerName = j.value("name", "Avatar");
 	m_isMale = j.value("isMale", true);
 
-	m_Gold = j.value("gold", 100);
+	// Gold is the coins in the party's packs; an old save's "gold" counter is ignored.
 	m_str = j.value("str", 18);
 	m_dex = j.value("dex", 18);
 	m_int = j.value("int", 18);

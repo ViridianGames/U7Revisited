@@ -68,7 +68,7 @@ function npc_gordon_0058(eventid, objectref)
                 add_dialogue("\"I have the best fish and chips thou shalt taste in all of Britannia. My price is only 8 gold coins per serving. Wouldst thou like to have some?\"")
                 var_0005 = ask_yes_no()
                 if var_0005 then
-                    var_0006 = remove_party_items(359, 359, 644, 8)
+                    var_0006 = remove_party_items(8, 644, -359, -359)
                     if var_0006 then
                         var_0007 = add_party_items(true, 30, 359, 377, 1)
                         if var_0007 then

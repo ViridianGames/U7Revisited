@@ -91,7 +91,7 @@ function npc_raymundo_0027(eventid, objectref)
             add_dialogue("\"The construction of the actual theatre building was paid for by the Royal Mint, but the theatre company relies solely on the support of individuals such as thyself. Wouldst thou like to make a modest contribution of, say, ten gold pieces to our theatre company?\"")
             var_0005 = ask_yes_no()
             if var_0005 then
-                var_0006 = remove_party_items(359, 359, 644, 10)
+                var_0006 = remove_party_items(10, 644, -359, -359)
                 if var_0006 then
                     add_dialogue("\"I thank thee. Thou hast shown thyself to be a true patron of the arts and a person of culture and refinement.\"")
                 else

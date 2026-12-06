@@ -101,7 +101,7 @@ function npc_owen_0090(eventid, objectref)
                     add_dialogue("Owen looks at you and suddenly seems flustered. \"Uh, I have no ships for sale presently. I have been working on a few improvements. But if thou wouldst, thou couldst commission me to build one for thee. A deed to one of the ships I build costs 1000 gold coins. Dost thou wish to buy one?\"")
                     var_0006 = ask_yes_no()
                     if var_0006 then
-                        var_0007 = remove_party_items(359, 359, 644, 1000)
+                        var_0007 = remove_party_items(1000, 644, -359, -359)
                         if var_0007 then
                             set_flag(251, true)
                             add_dialogue("\"'Tis money well spent, thou shalt see! I shall begin work immediately. I will be building based upon some of my more recent designs. I shall give thee thy ship's deed in advance\"")
@@ -126,7 +126,7 @@ function npc_owen_0090(eventid, objectref)
                     add_dialogue("\"Wouldst thou perhaps be interested in purchasing a fine sextant? I have one which I would be willing to part with for a fine bargain. The price is 150 gold. Art thou interested?\"")
                     if ask_yes_no() then
                         add_dialogue("\"Excellent! I knew that thou wouldst appreciate owning the sextant of Owen the shipwright. Thou art a fine person, able to discern those quality items which are worth a bit of extra coin.\"")
-                        var_000A = remove_party_items(359, 359, 644, 150)
+                        var_000A = remove_party_items(150, 644, -359, -359)
                         if not var_000A then
                             add_dialogue("\"Thou knave! To get mine hopes up so, only to cruelly dash them. Thou dost not possess enough gold to buy my treasure. If thou dost return with more coinage, PERHAPS I will allow thee to bid on it again.\"")
                         else
@@ -151,7 +151,7 @@ function npc_owen_0090(eventid, objectref)
             var_000D = ask_yes_no()
             if var_000D then
                 add_dialogue("\"Yes, of course thou wouldst.\"")
-                var_000E = remove_party_items(359, 359, 644, 30)
+                var_000E = remove_party_items(30, 644, -359, -359)
                 if var_000E then
                     var_000F = add_party_items(false, 359, 59, 642, 1)
                     if var_000F then

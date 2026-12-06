@@ -1,6 +1,6 @@
---- Best guess: Calls an external function (ID 617) for a specific NPC (ID 617), possibly for a quest or event trigger.
+--- Best guess: Calls up the Time Lord (usecode 0x269) for this object.
+-- Usecode 0x3FD.
 function object_unknown_1021(eventid, objectref)
-    -- calle 0269H, 617 (unmapped)
-    object_unknown_0617(get_npc_name(617))
-    return
+    -- calle passes the current event on.
+    object_unknown_0617(eventid, objectref)
 end

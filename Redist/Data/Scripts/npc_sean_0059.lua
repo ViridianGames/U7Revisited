@@ -94,7 +94,7 @@ function npc_sean_0059(eventid, objectref)
                         end
                         var_000B = count_objects(359, 359, 760, 357)
                         var_000C = var_000B * 30
-                        var_000D = remove_party_items(359, 359, 760, var_000B)
+                        var_000D = remove_party_items(var_000B, 760, -359, -359)
                         if var_000B == 0 then
                             add_dialogue("\"Thou dost have no gems! Thou art a liar! I will do no business with thee!\"")
                             return

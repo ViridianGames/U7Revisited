@@ -39,6 +39,6 @@ function utility_shop_0972()
             var_0001 = ask_yes_no()
         end
     end
-    restoreAnswers()
+    restore_answers()
     return
 end

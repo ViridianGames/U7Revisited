@@ -8,7 +8,7 @@ function utility_event_0436(eventid, objectref)
         var_0001 = utility_counter_to_13_1067(var_0000)
         var_0002 = die_roll(var_0001, 1)
         var_0003 = die_roll(get_object_quality(objectref), 1)
-        utility_reduce_health_1078(get_npc_name(var_0000[var_0002]), var_0003)
+        utility_reduce_health_1078(var_0003, get_npc_name(var_0000[var_0002]))
     end
     return
 end

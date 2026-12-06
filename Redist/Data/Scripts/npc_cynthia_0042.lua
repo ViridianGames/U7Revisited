@@ -98,8 +98,8 @@ function npc_cynthia_0042(eventid, objectref)
                         if not var_000D then
                             add_dialogue("\"Oh, my. Thou canst not possibly carry that many gold coins. Thou must return when thou dost have more space in thy pack.\"")
                         else
-                            var_000E = remove_party_items(359, 359, 645, var_0008)
-                            var_000F = remove_party_items(359, 359, 646, var_0009)
+                            var_000E = remove_party_items(var_0008, 645, -359, -359)
+                            var_000F = remove_party_items(var_0009, 646, -359, -359)
                             add_dialogue("\"And here are " .. var_000C .. " gold coins for thee in return, " .. var_0000 .. ". I thank thee for thy business.\"")
                         end
                     end

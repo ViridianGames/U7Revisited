@@ -1,37 +1,35 @@
 --- Best guess: Offers combat training, focusing on sleight of hand and strike feints.
-function utility_combat_training_feints_0888(arg1, arg2)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009
-
-    var_0002 = get_training_target() --- Guess: Gets training target
-    if var_0002 == 0 then
+-- Usecode 0x878 (De Snel). cost is the price; stat is passed through to the training check.
+function utility_combat_training_feints_0888(cost, stat)
+    local name = utility_select_party_member_for_training_1056()
+    if not name then
         return
     end
-    var_0003 = 2
-    var_0004 = evaluate_training_ability(var_0003, var_0002, arg1, arg2) --- Guess: Evaluates training ability
-    if var_0004 == 0 then
-        add_dialogue("@Thou dost not have enough practical experience to study fighting with me...@")
+    local npc = get_npc_id_from_name(name)
+
+    local result = utility_check_training_okay_1058(2, npc, cost, stat)
+    if result == 0 then
+        add_dialogue("\"Thou dost not have enough practical experience to study fighting with me at this time!\" he scoffs.")
         return
-    elseif var_0004 == 1 then
-        var_0005 = check_object_ownership(359, 644, 359, 357) --- Guess: Checks item ownership
-        add_dialogue("@You gather your gold and count it, finding that you have " .. var_0005 .. " gold altogether.@")
-        if var_0005 < var_0000 then
-            add_dialogue("@Hmmm... it appears thou art without the necessary amount of gold...@")
+    elseif result == 1 then
+        local gold = count_objects(-357, 644, -359, -359)
+        add_dialogue("You gather your gold and count it, finding that you have " .. gold .. " gold altogether.")
+        if gold < cost then
+            add_dialogue("\"Hmmm... it appears thou art without the necessary amount of gold. When thy coffers are more full, I might be able to help thee.\" He smirks.")
             return
         end
-    elseif var_0004 == 2 then
-        add_dialogue("@Thou art already close in skill to me!...@")
+    elseif result == 2 then
+        add_dialogue("\"Thou art already close in skill to me! Thou hast peaked in thine own potential. There is nothing further I can do for thee.\"")
         return
     end
-    var_0006 = remove_object_from_inventory(359, 644, 359, var_0000) --- Guess: Removes item from inventory
-    add_dialogue("@You pay " .. var_0000 .. " gold, and the training session begins.@")
-    var_0007 = get_player_name(var_0002) --- Guess: Gets player name
-    var_0008 = start_ceremony() --- Guess: Starts ceremony
-    if var_0007 == var_0008 then
-        var_0007 = "you"
+
+    remove_party_items(cost, 644, -359, -359, true)
+    add_dialogue("You pay " .. cost .. " gold, and the training session begins.")
+    if npc == 0 then
+        name = "you"
     end
-    add_dialogue("@The session, which consists of various techniques involving sleight of hand and strike feints... " .. var_0007 .. " up and down insolently. 'Thou seemest to be an apt pupil...@")
-    var_0009 = get_training_level(4, var_0002) --- Guess: Gets training level
-    if var_0009 < 30 then
-        improve_combat_skill(var_0002, 2) --- Guess: Improves combat skill
+    add_dialogue("The session, which consists of various techniques involving sleight of hand and strike feints, takes a fairly short amount of time. De Snel straightens suddenly and sheathes his blade. \"That is all for now. If thou dost wish more training, thou couldst most assuredly benefit from mine experience.\" He looks " .. name .. " up and down insolently. \"Thou seemest to be an apt pupil. Thou mayest return at a later time and advance thy training.\"")
+    if utility_get_training_level_1040(4, npc) < 30 then
+        utility_train_combat_skill_1047(2, npc)
     end
 end

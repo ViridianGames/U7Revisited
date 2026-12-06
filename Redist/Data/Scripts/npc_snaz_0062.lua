@@ -52,7 +52,7 @@ function npc_snaz_0062(eventid, objectref)
             add_dialogue("\"Dost thou wish to hear one?\"")
             var_0001 = ask_yes_no()
             if var_0001 then
-                var_0002 = remove_party_items(359, 359, 644, 1)
+                var_0002 = remove_party_items(1, 644, -359, -359)
                 if var_0002 then
                     add_dialogue("\"All right, here is one...\"")
                     add_answer("Fellowship joke")
@@ -77,7 +77,7 @@ function npc_snaz_0062(eventid, objectref)
                 add_dialogue("\"I see I have reached the limits of thy sense of humor.\"")
                 remove_answer("Lord British joke")
             else
-                var_0004 = remove_party_items(359, 359, 644, 1)
+                var_0004 = remove_party_items(1, 644, -359, -359)
                 if var_0004 then
                     add_verses("\"I was at the castle of Lord British the other day and I noticed he has three large pools. So I asked why he doth have three of them.~~\"He pointed to the first one and said the first was to swim in cool water.~~\"The second was for friends to swim in warm water.~~\"I noticed that the third pool was empty and I asked him why.~~\"He said that it was for people who could not swim!\"")
                     remove_answer("Lord British joke")
@@ -97,7 +97,7 @@ function npc_snaz_0062(eventid, objectref)
                 add_dialogue("\"Very well. If thou didst not get the first two there is no good reason for me to continue now.\"")
                 remove_answer("Weston joke")
             else
-                var_0006 = remove_party_items(359, 359, 644, 1)
+                var_0006 = remove_party_items(1, 644, -359, -359)
                 if var_0006 then
                     add_verses("\"A man named Weston came to me deep in perplexity.~~\"He told me he wanted to steal some apples from the Royal Orchards but if he did he would feel bad about it in the morning.~~\"So I gave him this advice -- sleep until noon!\"")
                     remove_answer("Weston joke")
@@ -117,7 +117,7 @@ function npc_snaz_0062(eventid, objectref)
                 add_dialogue("\"Thou art wise. Thou shouldst save thy gold to pay a healer to cure that ache in thy side.\"")
                 remove_answer("mage joke")
             else
-                var_0008 = remove_party_items(359, 359, 644, 1)
+                var_0008 = remove_party_items(1, 644, -359, -359)
                 if var_0008 then
                     add_verses("\"Whilst travelling on the road I came across a mage.~~\"He looked as if he had not eaten for days and complained of a terrible pain in his stomach.~~\"So I told him his stomach was empty. If he put something in it he would feel better.~~\"Later he complained to me of a headache. I said his headache was caused by a similar problem as his stomach.~~\"No doubt it did hurt him so because, being a mage, there was nothing left in it!\"")
                     remove_answer("mage joke")
@@ -137,7 +137,7 @@ function npc_snaz_0062(eventid, objectref)
                 add_dialogue("\"Aha! Not as brave as I thought!\"")
                 remove_answer("joke five")
             else
-                var_000A = remove_party_items(359, 359, 644, 1)
+                var_000A = remove_party_items(1, 644, -359, -359)
                 if var_000A then
                     add_verses("\"Didst thou knowest that the notorious Sullivan the Trickster recently became a father?~~\"It is true! They say the baby has his father's eyes and his mother's nose, but they made the baby give them back.\"")
                     remove_answer("Sullivan joke")
@@ -153,7 +153,7 @@ function npc_snaz_0062(eventid, objectref)
             add_dialogue("\"I have amused thee so far! Wouldst thou like to hear another? It is a joke about gold!\"")
             var_000B = ask_yes_no()
             if var_000B then
-                var_000C = remove_party_items(359, 359, 644, 1)
+                var_000C = remove_party_items(1, 644, -359, -359)
                 if var_000C then
                     play_sound_effect(23)
                     add_dialogue("\"Thank thee very much! Now, goodbye!\"")
@@ -162,7 +162,7 @@ function npc_snaz_0062(eventid, objectref)
                     var_000D = ask_yes_no()
                     if var_000D then
                         add_dialogue("\"Now listen carefully...\"")
-                        var_000E = remove_party_items(359, 359, 644, 1)
+                        var_000E = remove_party_items(1, 644, -359, -359)
                         if var_000E then
                             goto gold_joke_repeat
                         else
@@ -192,7 +192,7 @@ function npc_snaz_0062(eventid, objectref)
     var_000D = ask_yes_no()
     if var_000D then
         add_dialogue("\"Now listen carefully...\"")
-        var_000E = remove_party_items(359, 359, 644, 1)
+        var_000E = remove_party_items(1, 644, -359, -359)
         if var_000E then
             goto gold_joke_repeat
         else

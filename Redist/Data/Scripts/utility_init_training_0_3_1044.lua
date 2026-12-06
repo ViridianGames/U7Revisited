@@ -1,12 +1,11 @@
---- Best guess: Initializes training levels for an NPC (properties 0 and 3).
-function utility_init_training_0_3_1044(arg1, arg2)
-    local var_0000, var_0001, var_0002
-
-    var_0002 = 0
-    while var_0002 < arg1 do
-        set_training_level(0, arg2, 1) --- Guess: Sets training level
-        set_training_level(3, arg2, 1) --- Guess: Sets training level
-        set_training_level(7, arg2, -1) --- Guess: Sets training level
-        var_0002 = var_0002 + 1
+--- Best guess: Trains strength: each step gives +1 strength and +1 health for one training point.
+-- Usecode 0x914.
+---@param steps integer How many points to train
+---@param npc integer|string The NPC to train
+function utility_init_training_0_3_1044(steps, npc)
+    for _ = 1, steps do
+        utility_set_training_level_1042(1, 0, npc)
+        utility_set_training_level_1042(1, 3, npc)
+        utility_set_training_level_1042(-1, 7, npc)
     end
 end

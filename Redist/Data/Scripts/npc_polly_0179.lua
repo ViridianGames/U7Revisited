@@ -64,7 +64,7 @@ function npc_polly_0179(eventid, objectref)
                         var_0004 = 1
                     end
                     var_0008 = var_0004 * 5
-                    var_0009 = count_objects(359, 644, 359, 357)
+                    var_0009 = count_objects(-357, 644, -359, -359)
                     if var_0009 >= var_0008 then
                         var_000A = add_party_items(true, 359, 255, 641, 1)
                         if var_000A then

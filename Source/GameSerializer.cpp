@@ -171,6 +171,39 @@ namespace
 	}
 
 	bool s_hasPristine = false;
+	// Fingerprint of which map object holds which id (see MapLayoutSignature).
+	std::string s_mapLayoutSignature;
+
+	// Saves find map objects by id. If a code change numbers the map's objects
+	// differently, an old save would overwrite and remove the wrong ones. This
+	// hashes every scenery id with its shape so a load can tell. Shape only:
+	// it does not change with play, and frames or positions might.
+	std::string MapLayoutSignature(const std::unordered_map<int, SceneryRecord>& scenery)
+	{
+		std::vector<std::pair<int, int>> idShapes;
+		idShapes.reserve(scenery.size());
+		for (const auto& [id, rec] : scenery)
+			idShapes.emplace_back(id, rec.shape);
+		std::sort(idShapes.begin(), idShapes.end());
+
+		uint64_t hash = 1469598103934665603ull;   // FNV-1a
+		auto mix = [&hash](uint32_t v)
+		{
+			for (int i = 0; i < 4; ++i)
+			{
+				hash ^= (v >> (8 * i)) & 0xffu;
+				hash *= 1099511628211ull;
+			}
+		};
+		for (const auto& [id, shape] : idShapes)
+		{
+			mix(static_cast<uint32_t>(id));
+			mix(static_cast<uint32_t>(shape));
+		}
+		std::ostringstream out;
+		out << std::hex << std::setw(16) << std::setfill('0') << hash << "-" << std::dec << idShapes.size();
+		return out.str();
+	}
 	std::unordered_map<int, NpcRecord> s_pristineNpcRecords;
 	std::unordered_map<int, SceneryRecord> s_pristineScenery;
 
@@ -235,6 +268,8 @@ void GameSerializer::CapturePristineWorld()
 			s_pristineScenery[id] = ReadScenery(*obj);
 	}
 	s_hasPristine = true;
+	s_mapLayoutSignature = MapLayoutSignature(s_pristineScenery);
+	Log("GameSerializer::CapturePristineWorld - map layout " + s_mapLayoutSignature);
 	Log("GameSerializer::CapturePristineWorld - " + std::to_string(s_pristineNpcRecords.size()) +
 		" NPC records, " + std::to_string(s_pristineScenery.size()) + " scenery objects");
 }
@@ -716,6 +751,8 @@ bool GameSerializer::SaveToStream(std::ostream& stream, const std::string& saveN
 
 		// Global state
 		saveData["nextObjectID"] = g_CurrentUnitID;
+		if (s_hasPristine)
+			saveData["mapLayout"] = s_mapLayoutSignature;
 
 		// Save global flags
 		json flagsArray = json::array();
@@ -779,6 +816,18 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 		if (!saveData.contains("objects") || !saveData["objects"].is_array())
 		{
 			SetError("Save file is missing objects data");
+			return false;
+		}
+		// The save's objects only line up with the map if both number the map's
+		// objects the same way. Refuse rather than overwrite the wrong ones.
+		// (Saves made before this check have no fingerprint and load as before.)
+		if (s_hasPristine && saveData.contains("mapLayout") && saveData["mapLayout"].is_string() &&
+		    saveData["mapLayout"].get<std::string>() != s_mapLayoutSignature)
+		{
+			SetError("This save was made by a build that numbers the map's objects differently, "
+				"so loading it would damage the world.");
+			Log("GameSerializer::LoadFromStream - map layout mismatch: save " +
+				saveData["mapLayout"].get<std::string>() + ", world " + s_mapLayoutSignature);
 			return false;
 		}
 		if (!saveData.contains("player"))
@@ -1295,7 +1344,7 @@ namespace
 		{
 			put("player.name", g_Player->GetPlayerName());
 			put("player.male", g_Player->GetIsMale() ? "1" : "0");
-			put("player.gold", std::to_string(g_Player->GetGold()));
+			put("player.gold", std::to_string(GetPartyGold()));
 			put("player.str", std::to_string(g_Player->GetStr()));
 			put("player.dex", std::to_string(g_Player->GetDex()));
 			put("player.int", std::to_string(g_Player->GetInt()));

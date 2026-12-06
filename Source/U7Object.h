@@ -893,6 +893,9 @@ public:
 	bool m_isLit = true;
 
 	Vector2 m_InventoryPos;
+	// Spellbook (shape 761): the spells it holds, one bit per spell, one byte per
+	// circle (Linear, then First..Eighth), as in U7's IREG and Exult.
+	unsigned char m_spellCircles[9] = {};
 	bool m_isSorted = false;
 	bool m_shouldBeSorted = true;
 

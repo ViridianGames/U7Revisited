@@ -920,6 +920,182 @@ namespace
 	}
 }
 
+namespace
+{
+	// Everything an NPC carries, bags included (not inside locked containers).
+	void CollectCarriedItems(U7Object* container, std::vector<U7Object*>& out, int depth)
+	{
+		if (!container || depth > 8)
+			return;
+		for (int id : container->m_inventory)
+		{
+			U7Object* item = GetObjectFromID(id);
+			if (!item || item->GetIsDead())
+				continue;
+			out.push_back(item);
+			if (item->m_isContainer && !item->m_inventory.empty() && !item->IsLocked())
+				CollectCarriedItems(item, out, depth + 1);
+		}
+	}
+
+	bool IsReadiedBy(const NPCData* npc, int objectId)
+	{
+		for (int slot = 0; slot < static_cast<int>(EquipmentSlot::SLOT_COUNT); ++slot)
+		{
+			if (npc->GetEquippedItem(static_cast<EquipmentSlot>(slot)) == objectId)
+				return true;
+		}
+		return false;
+	}
+
+	// Moves an item out of whatever bag holds it onto the NPC's body.
+	void MoveOntoBody(U7Object* body, U7Object* item)
+	{
+		if (item->m_containingObjectId == body->m_ID)
+			return;
+		if (U7Object* parent = GetObjectFromID(item->m_containingObjectId))
+			parent->RemoveObjectFromInventory(item->m_ID);
+		AddObjectToContainer(item->m_ID, body->m_ID);
+	}
+
+	U7Object* FindCarriedAmmo(U7Object* body, int weaponShape)
+	{
+		std::vector<U7Object*> items;
+		CollectCarriedItems(body, items, 0);
+		for (U7Object* item : items)
+		{
+			if (item->m_shapeData && IsCompatibleAmmoShape(weaponShape, item->m_shapeData->m_shape))
+				return item;
+		}
+		return nullptr;
+	}
+
+	// Bows and crossbows: put matching ammo in the ammo slot if it is empty.
+	// Returns false only when the weapon needs ammo and none is carried.
+	bool ReadyAmmoFor(NPCData* npc, U7Object* body, int weaponShape)
+	{
+		if (!WeaponUsesBolts(weaponShape) && !WeaponUsesArrows(weaponShape))
+			return true;
+		const int current = npc->GetEquippedItem(EquipmentSlot::SLOT_AMMO);
+		if (current >= 0)
+		{
+			U7Object* ammo = GetObjectFromID(current);
+			if (ammo && ammo->m_shapeData && IsCompatibleAmmoShape(weaponShape, ammo->m_shapeData->m_shape))
+				return true;
+			return false;   // something else is in the ammo slot; leave it
+		}
+		U7Object* ammo = FindCarriedAmmo(body, weaponShape);
+		if (!ammo)
+			return false;
+		MoveOntoBody(body, ammo);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_AMMO, ammo->m_ID);
+		return true;
+	}
+
+	bool IsHandSlot(EquipmentSlot slot)
+	{
+		return slot == EquipmentSlot::SLOT_RIGHT_HAND || slot == EquipmentSlot::SLOT_LEFT_HAND;
+	}
+}
+
+// Like Exult's Actor::ready_best_weapon. If the NPC has no weapon in hand,
+// readies the best one it carries (bags included), plus ammo for a bow or
+// crossbow. An NPC already holding a weapon only gets its ammo readied.
+// Torches are left alone; lighting one is the player's choice.
+bool ReadyBestWeapon(int npcId)
+{
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return false;
+	NPCData* npc = it->second.get();
+	U7Object* body = GetObjectFromID(npc->m_objectID);
+	if (!body)
+		return false;
+
+	if (U7Object* held = GetEquippedWeapon(body))
+	{
+		if (held->m_shapeData)
+			ReadyAmmoFor(npc, body, held->m_shapeData->m_shape);
+		return true;
+	}
+
+	constexpr int kShapeTorch = 595;
+	constexpr int kShapeLitTorch = 701;
+
+	std::vector<U7Object*> items;
+	CollectCarriedItems(body, items, 0);
+
+	U7Object* best = nullptr;
+	std::vector<EquipmentSlot> bestSlots;
+	int bestScore = -1000;
+	for (U7Object* item : items)
+	{
+		if (!item->m_shapeData)
+			continue;
+		const int shape = item->m_shapeData->m_shape;
+		if (shape == kShapeTorch || shape == kShapeLitTorch)
+			continue;
+		const WeaponData* w = GetWeaponData(shape);
+		if (!w || IsReadiedBy(npc, item->m_ID))
+			continue;
+
+		// Must go in a hand, and every slot it fills must be free.
+		std::vector<EquipmentSlot> slots = GetEquipmentSlotsFilled(shape);
+		if (slots.empty())
+		{
+			for (EquipmentSlot slot : GetEquipmentSlotsForShape(shape))
+			{
+				if (IsHandSlot(slot) && npc->GetEquippedItem(slot) == -1)
+				{
+					slots.push_back(slot);
+					break;
+				}
+			}
+		}
+		if (slots.empty())
+			continue;
+		bool free = true;
+		for (EquipmentSlot slot : slots)
+		{
+			if (!IsHandSlot(slot) || npc->GetEquippedItem(slot) != -1)
+			{
+				free = false;
+				break;
+			}
+		}
+		if (!free)
+			continue;
+
+		// A bow or crossbow is only worth readying with ammo to shoot.
+		if ((WeaponUsesBolts(shape) || WeaponUsesArrows(shape)) && !FindCarriedAmmo(body, shape))
+			continue;
+		// Weapons that run on charges need some left (Exult uses_charges).
+		if (w->ammoFamily == -2 && (item->m_Quality & 0x7f) == 0)
+			continue;
+
+		// Exult ranks by weapon strength plus reach.
+		const int score = static_cast<int>(w->damage) + static_cast<int>(w->range);
+		if (score > bestScore)
+		{
+			best = item;
+			bestSlots = slots;
+			bestScore = score;
+		}
+	}
+
+	if (!best)
+		return false;
+
+	MoveOntoBody(body, best);
+	for (EquipmentSlot slot : bestSlots)
+		npc->SetEquippedItem(slot, best->m_ID);
+	ReadyAmmoFor(npc, body, best->m_shapeData->m_shape);
+
+	Log("ReadyBestWeapon: NPC " + std::to_string(npcId) + " readied shape " +
+		std::to_string(best->m_shapeData->m_shape) + " (id=" + std::to_string(best->m_ID) + ")");
+	return true;
+}
+
 void U7Object::NotifyAttackedBy(U7Object* attacker)
 {
 	if (!attacker || attacker->m_ID == m_ID || attacker->m_hp <= 0.0f || attacker->IsDeathStatus())
@@ -11972,6 +12148,29 @@ bool U7Object::AddObjectToInventory(int objectid)
 			return false;
 		}
 
+		// An item is in one place at a time. Already here: nothing to add.
+		if (IsInInventoryById(objectid))
+		{
+			child->m_containingObjectId = m_ID;
+			child->m_isContained = true;
+			return true;
+		}
+		// Still listed in another container (or on an NPC's body): take it out
+		// first, or it shows in both (equipped boots still drawn in the pack).
+		// Leaving an NPC's body also clears any slot it was readied in.
+		if (child->m_containingObjectId != -1 && child->m_containingObjectId != m_ID)
+		{
+			if (U7Object* previous = GetObjectFromID(child->m_containingObjectId))
+			{
+				if (previous->IsInInventoryById(objectid))
+				{
+					Log("AddObjectToInventory: object " + std::to_string(objectid) + " was still in container " +
+						std::to_string(previous->m_ID) + "; moved to " + std::to_string(m_ID));
+					previous->RemoveObjectFromInventory(objectid);
+				}
+			}
+		}
+
 		m_inventory.push_back(objectid);
 
 		// Set the child's containing object ID to point back to this container
@@ -12555,6 +12754,14 @@ json U7Object::SaveToJson() const
 	if (!m_inventory.empty())
 		j["inventoryIds"] = m_inventory;
 
+	// Spellbook contents
+	if (m_ObjectType == 761)
+	{
+		j["spells"] = json::array();
+		for (unsigned char circle : m_spellCircles)
+			j["spells"].push_back(static_cast<int>(circle));
+	}
+
 	// Save container state
 	if (m_isContainer)
 	{
@@ -12806,6 +13013,14 @@ U7Object* U7Object::LoadFromJson(const json& j)
 	{
 		obj->m_InventoryPos.x = j["containerPos"][0];
 		obj->m_InventoryPos.y = j["containerPos"][1];
+	}
+
+	// Spellbook contents
+	if (j.contains("spells") && j["spells"].is_array())
+	{
+		const size_t n = std::min<size_t>(j["spells"].size(), 9);
+		for (size_t i = 0; i < n; ++i)
+			obj->m_spellCircles[i] = static_cast<unsigned char>(j["spells"][i].get<int>() & 0xff);
 	}
 
 	// Inventory IDs will be restored in second pass by GameSerializer

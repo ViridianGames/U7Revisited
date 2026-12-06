@@ -75,7 +75,8 @@ function object_unknown_0617(eventid, objectref)
         remove_answer("fix magic")
     end
     while true do
-        var_0000 = _AskAnswer()
+        coroutine.yield()
+        var_0000 = get_answer()
         if var_0000 == "name" then
             add_dialogue("\"I am known as the Time Lord.\"")
             remove_answer("name")

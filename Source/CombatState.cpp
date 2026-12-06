@@ -23,6 +23,7 @@
 #include "Geist/RNG.h"
 
 #include <string>
+#include <cstring>
 #include <cctype>
 #include <vector>
 #include <algorithm>
@@ -1010,12 +1011,215 @@ int FigureCombatHitPoints(U7Object* attacker, U7Object* target, int weaponShape,
 	return damage;
 }
 
+
+namespace
+{
+	int ExperienceLevel(int xp)
+	{
+		int level = 1;
+		int n = xp / 50;
+		while (n > 1)
+		{
+			n >>= 1;
+			++level;
+		}
+		return level;
+	}
+
+	int CountBits(unsigned int v)
+	{
+		int n = 0;
+		while (v)
+		{
+			n += static_cast<int>(v & 1u);
+			v >>= 1;
+		}
+		return n;
+	}
+
+	const MonsterData* FindMonsterData(int shape)
+	{
+		for (const MonsterData& md : g_monsterData)
+		{
+			if (static_cast<int>(md.m_shape) == shape)
+				return &md;
+		}
+		return nullptr;
+	}
+
+	// Worth of a MONSTERS.DAT entry apart from stats, immunities and
+	// vulnerabilities. Raw bytes are numbered as in the file (0-1 = shape).
+	int MonsterBaseExperience(const MonsterData& md)
+	{
+		const unsigned char* r = md.m_raw;
+		int xp = (r[6] >> 4) + (r[8] >> 4);  // natural armor + weapon
+		xp += (r[2] & 1) ? 1 : 0;            // sleep safe
+		xp += (r[2] & 2) ? 1 : 0;            // charm safe
+		xp += (r[3] & 1) ? 1 : 0;            // curse safe
+		xp += (r[3] & 2) ? 1 : 0;            // paralysis safe
+		xp += (r[4] & 1) ? 1 : 0;            // poison safe
+		xp += (r[4] & 2) ? 1 : 0;            // unknown bit, still counts
+		xp += (r[6] & 8) ? 1 : 0;            // death safe
+		xp += (r[6] & 4) ? 8 : 0;            // power safe
+		const unsigned char flags = r[9];
+		xp += (flags & (1 << 0)) ? 1 : 0;    // flies
+		xp += (flags & (1 << 1)) ? 1 : 0;    // swims
+		xp += (flags & (1 << 3)) ? 2 : 0;    // ethereal
+		xp += (flags & (1 << 5)) ? 2 : 0;    // unknown bit, still counts
+		xp += (flags & (1 << 7)) ? 2 : 0;    // sees invisible
+		xp += (flags & (1 << 6)) ? 8 : 0;    // starts invisible
+		xp += (r[6] & 1) ? 2 : 0;            // splits
+		const int reach = r[8] & 15;
+		xp += reach > 5 ? 2 : (reach > 3 ? 1 : 0);
+		return xp;
+	}
+
+	int WeaponBaseExperience(const WeaponData& w)
+	{
+		int xp = static_cast<int>(w.damage);
+		xp += 2 * CountBits(w.powers);
+		xp += w.explodes ? 1 : 0;
+		xp += w.autohit ? 10 : 0;
+		xp += w.noBlocking ? 1 : 0;
+		return xp;
+	}
+}
+
+void SetNPCExperience(int npcId, int xp)
+{
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return;
+	NPCData* npc = it->second.get();
+
+	if (xp < 0)
+		xp = 0;
+	if (xp > 999999)
+		xp = 999999;
+
+	const int oldLevel = ExperienceLevel(static_cast<int>(npc->xp));
+	npc->xp = static_cast<unsigned int>(xp);
+	const int levels = ExperienceLevel(xp) - oldLevel;
+	if (levels <= 0)
+		return;
+
+	const int gained = 3 * levels;
+	npc->training = static_cast<unsigned char>(std::min(255, static_cast<int>(npc->training) + gained));
+	// The Avatar's training points are read from the player record.
+	if (npcId == 0 && g_Player)
+		g_Player->SetTrainingPoints(std::min(255, g_Player->GetTrainingPoints() + gained));
+
+	// The original was silent about level-ups; tell the player.
+	std::string who = (npcId == 0 && g_Player) ? g_Player->GetPlayerName()
+		: std::string(npc->name, strnlen(npc->name, sizeof(npc->name)));
+	const int training = (npcId == 0 && g_Player) ? g_Player->GetTrainingPoints()
+		: static_cast<int>(npc->training);
+	AddConsoleString(who + " has reached level " + std::to_string(ExperienceLevel(xp))
+		+ ", and has " + std::to_string(training) + " training points!");
+}
+
+void AddNPCExperienceFromUsecode(int npcId, int delta)
+{
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return;
+	if (delta < 0)
+	{
+		// A 16-bit value that wrapped negative is really a large bonus.
+		if (delta < -32768)
+			return;
+		delta = delta & 0xFFFF;
+	}
+	SetNPCExperience(npcId, static_cast<int>(it->second->xp) + delta / 2);
+}
+
+int GetDefeatExperience(const U7Object* victim)
+{
+	if (!victim)
+		return 0;
+
+	// Base stats, not the cursed/incapacitated values combat uses.
+	int str = 0;
+	int dex = 0;
+	int iq = 0;
+	int combat = 0;
+	const int shape = victim->m_shapeData ? static_cast<int>(victim->m_shapeData->m_shape)
+		: victim->m_ObjectType;
+	const MonsterData* md = FindMonsterData(shape);
+	if (victim->m_NPCData)
+	{
+		str = victim->m_NPCData->str;
+		dex = victim->m_NPCData->dex;
+		iq = victim->m_NPCData->iq;
+		combat = victim->m_NPCData->combat;
+	}
+	else if (md)
+	{
+		str = md->m_strength;
+		dex = md->m_dexterity;
+		iq = md->m_intelligence;
+		combat = md->m_combat;
+	}
+
+	int xp = str + combat + (dex + 1) / 3 + iq / 5;
+	unsigned int immune = 0;
+	unsigned int vulnerable = 0;
+	if (md)
+	{
+		xp += MonsterBaseExperience(*md);
+		vulnerable = md->m_raw[10];
+		immune = md->m_raw[11];
+	}
+
+	// Gear carried directly (worn, wielded, or loose on the body; not in bags).
+	for (int itemId : victim->m_inventory)
+	{
+		const U7Object* item = GetObjectFromID(itemId);
+		if (!item)
+			continue;
+		const int itemShape = item->m_shapeData ? static_cast<int>(item->m_shapeData->m_shape)
+			: item->m_ObjectType;
+		if (const ArmorData* armor = GetArmorData(itemShape))
+		{
+			xp += static_cast<int>(armor->prot);
+			immune |= armor->immune;
+		}
+		const WeaponData* w = GetWeaponData(itemShape);
+		if (!w)
+			continue;
+		xp += WeaponBaseExperience(*w);
+		switch (w->uses)
+		{
+		case WeaponUses::Melee:
+			xp += w->range > 5 ? 2 : (w->range > 3 ? 1 : 0);
+			break;
+		case WeaponUses::PoorThrown:
+			xp += combat / 5;
+			break;
+		case WeaponUses::Thrown:
+			xp += combat / 3;
+			break;
+		case WeaponUses::Ranged:
+			xp += w->range / 2;
+			break;
+		}
+	}
+
+	vulnerable &= ~immune;
+	xp += CountBits(immune);
+	xp -= CountBits(vulnerable);
+	return xp / 2;
+}
+
 bool ApplyCombatDamage(U7Object* target, float amount, U7Object* attacker)
 {
 	if (!target || amount <= 0.0f)
 		return false;
 	if (target->IsDeathStatus() || target->GetIsDead())
 		return false;
+
+	const float oldHp = target->m_hp;
+	const bool wasAsleep = (target->m_flags & kObjFlagAsleep) != 0;
 
 	target->m_hp -= amount;
 	// Exult: floor health around -50 for safety.
@@ -1041,6 +1245,17 @@ bool ApplyCombatDamage(U7Object* target, float amount, U7Object* attacker)
 		const int delta = static_cast<int>(std::ceil(amount));
 		if (delta > 0 && (rand() % 10) < delta)
 			target->Bleed();
+	}
+
+	// Whoever lands the defeating blow (a kill or a knockout) earns experience,
+	// figured before death moves the victim's gear to a body. None for a sleeper.
+	const bool defeated = target->IsDying() || (target->m_hp <= 0.0f && oldHp > 0.0f);
+	if (defeated && !wasAsleep && attacker && attacker != target && attacker->m_NPCData
+		&& g_NPCData.find(attacker->m_NPCID) != g_NPCData.end())
+	{
+		const int xp = GetDefeatExperience(target);
+		if (xp > 0)
+			SetNPCExperience(attacker->m_NPCID, static_cast<int>(attacker->m_NPCData->xp) + xp);
 	}
 
 	// Exult reduce_health: die below -str/3; else KO (asleep) when crossing to HP <= 0.

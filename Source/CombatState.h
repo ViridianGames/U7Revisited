@@ -61,6 +61,13 @@ float GetCombatMaxHP(const U7Object* unit);
 int GetCombatDexterity(const U7Object* unit);
 // Intelligence for contact-field checks (NPC iq, Avatar player int, monster MONSTERS.DAT).
 int GetCombatIntelligence(const U7Object* unit);
+// Experience. Level = 1 + log2(xp / 50); each new level gives 3 training points.
+// SetNPCExperience sets the total (capped at 999999) and applies any level-ups.
+void SetNPCExperience(int npcId, int xp);
+// Usecode set_npc_prop(npc, 8, delta): adds delta / 2 (the original stores half).
+void AddNPCExperienceFromUsecode(int npcId, int delta);
+// Experience a unit is worth when defeated (0 when it was asleep).
+int GetDefeatExperience(const U7Object* victim);
 // Turn budget: max(4, DEX/2).
 float GetCombatTurnApBudget(const U7Object* unit);
 // Path step cost: cardinal 1.0, diagonal 1.5.
@@ -132,6 +139,9 @@ void ApplyStandingFireFieldDamage(U7Object* unit);
 // Ready-hand weapon for combat (RIGHT_HAND first, then LEFT_HAND).
 // Prefers shapes present in WEAPONS.DAT so a shield in the off-hand is ignored.
 U7Object* GetEquippedWeapon(U7Object* unit);
+// Exult ready_best_weapon: with no weapon in hand, readies the best one the NPC
+// carries (bags included) and ammo for a bow or crossbow. Defined in U7Object.cpp.
+bool ReadyBestWeapon(int npcId);
 // Object-data name for a weapon shape, or "fists".
 std::string CombatWeaponDisplayName(int weaponShape);
 std::string CombatWeaponDisplayNameForUnit(U7Object* unit);

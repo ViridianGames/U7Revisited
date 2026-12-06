@@ -70,10 +70,10 @@ void LoadSaveState::OnEnter()
 		}
 	}
 
-	if (!m_allowSaving)
-	{
-		m_gui.GetElement(m_saveButtonId)->m_Active = false;
-	}
+	// The load-only dialog (after loading from the title screen) turns SAVE off.
+	// Turn it back on every other time, or it stays dead for the rest of the session.
+	if (auto saveButton = m_gui.GetElement(m_saveButtonId))
+		saveButton->m_Active = m_allowSaving;
 
 	// Highlight the initially selected slot
 	UpdateSlotHighlighting();

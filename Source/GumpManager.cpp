@@ -297,6 +297,9 @@ void GumpManager::Update()
 		//  underneath and would otherwise wear rings, arrows, and the like.
 		bool droppedOnPaperdoll = false;
 		bool attemptedPaperdollDrop = false;
+		// A drop onto a party member that went into their pack is finished; do not
+		// also equip it or put it in an open container.
+		const bool droppedOnPartyMember = attemptedPartyDrop && !g_gumpManager->m_draggingObject;
 
 		const bool droppingIntoContainer =
 			m_gumpUnderMouse != nullptr && m_gumpUnderMouse->m_containerObject != nullptr;
@@ -320,7 +323,7 @@ void GumpManager::Update()
 			}
 		}
 
-		if (paperdoll)
+		if (paperdoll && !droppedOnPartyMember)
 		{
 			attemptedPaperdollDrop = true;
 			droppedOnPaperdoll = paperdoll->HandleDrop(object, mousePos);
@@ -338,7 +341,7 @@ void GumpManager::Update()
 		const bool overEmbeddedPaperdoll = (embeddedPaperdoll != nullptr);
 
 		//  If not dropped on paperdoll, check dragging to regular containers
-		if (!droppedOnPaperdoll)
+		if (!droppedOnPaperdoll && !droppedOnPartyMember)
 		{
 			// Only allow dropping on the gump that's actually under the mouse (proper z-order and pixel-perfect)
 			Gump* targetGump = m_gumpUnderMouse;

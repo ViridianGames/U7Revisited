@@ -115,7 +115,7 @@ function npc_figg_0045(eventid, objectref)
             add_dialogue("\"I can do thee a favor as well. Wouldst thou like to buy one of these beautiful apples for the merest pittance of five gold coins?\"")
             var_0006 = ask_yes_no()
             if var_0006 then
-                var_0007 = remove_party_items(359, 359, 644, 5)
+                var_0007 = remove_party_items(5, 644, -359, -359)
                 if var_0007 then
                     var_0008 = add_party_items(true, 16, 359, 377, 1)
                     if var_0008 then

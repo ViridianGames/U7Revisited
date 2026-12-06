@@ -88,6 +88,22 @@ static void TestPartyItemsReversed()
 	lua_close(L);
 }
 
+// Owen pays 1000 gold: add_party_items(true, 359, 359, 644, 1000).
+static void TestPartyItemsReversedLargeCount()
+{
+	lua_State* L = NewState();
+	lua_pushboolean(L, 1);
+	lua_pushinteger(L, 359);
+	lua_pushinteger(L, 359);
+	lua_pushinteger(L, 644);
+	lua_pushinteger(L, 1000);
+	PartyItemsArgs a = ParsePartyItemsArgs(L);
+	Expect(a.reversed, "party reversed large count detected");
+	Expect(a.shape == 644, "party reversed large count shape 644");
+	Expect(a.count == 1000, "party reversed large count 1000");
+	lua_close(L);
+}
+
 static void TestPartyItemsExult()
 {
 	lua_State* L = NewState();
@@ -225,6 +241,7 @@ int main()
 	TestClamp();
 	TestMatch();
 	TestPartyItemsReversed();
+	TestPartyItemsReversedLargeCount();
 	TestPartyItemsExult();
 	TestContItemsReversed();
 	TestContItemsExult();

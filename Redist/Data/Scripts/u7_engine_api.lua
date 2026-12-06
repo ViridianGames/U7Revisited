@@ -594,11 +594,21 @@ function get_npc_id_from_name(name) end
 ---@return integer npc_id The selected party member's ID
 function select_party_member_by_name() end
 
----Gets the party's total gold
+---Writes a spell into a spellbook (shape 761). Spells are numbered 0-71:
+---Linear 0-7, then eight per circle up to the Eighth circle (64-71).
+---@param spell integer The spell number
+---@param unused integer Always 0 in the original usecode
+---@param spellbook integer The spellbook object
+---@return boolean added False if the book already had the spell
+function add_spell(spell, unused, spellbook) end
+
+---Gets the party's total gold: every gold coin (shape 644) the party carries, bags included.
+---There is no separate gold counter; this always matches count_objects(-357, 644, -359, -359).
 ---@return integer gold The amount of gold
 function get_party_gold() end
 
----Removes gold from the party
+---Removes gold coins from the party, Avatar first. All-or-nothing: if the party
+---has less than `amount`, nothing is taken.
 ---@param amount integer The amount of gold to remove
 ---@return boolean success True if gold was removed (party had enough)
 function remove_party_gold(amount) end
@@ -911,21 +921,24 @@ function get_item_quantity(object_id) end
 function set_item_quantity(object_id, quantity) end
 
 ---[Exult 0x002B] Removes items from party members' inventories
----@param shape integer The item's shape ID (type of item)
+---Exult order: quantity first, then shape. Counts units (a stack of 30 coins is 30)
+---and searches every party member's bags. Takes nothing if the party has too few.
 ---@param quantity integer Number of items to remove
+---@param shape integer The item's shape ID (type of item)
 ---@param quality integer Quality filter (-359 for any)
 ---@param frame integer Frame filter (-359 for any)
 ---@return boolean success True if items were successfully removed
-function remove_party_items(shape, quantity, quality, frame) end
+function remove_party_items(quantity, shape, quality, frame) end
 
 ---[Exult 0x002C] Adds items to party members' inventories
----@param shape integer The item's shape ID (type of item)
+---Exult order: quantity first, then shape.
 ---@param quantity integer Number of items to add
+---@param shape integer The item's shape ID (type of item)
 ---@param quality integer Quality value for items
 ---@param frame integer Frame number for items
 ---@param temporary boolean|integer Whether items should be marked as temporary
 ---@return boolean success True if items were successfully added to inventory
-function add_party_items(shape, quantity, quality, frame, temporary) end
+function add_party_items(quantity, shape, quality, frame, temporary) end
 
 ---[Exult 0x0025] Sets the "last created" object reference
 ---@param object_id integer Object to mark as last created

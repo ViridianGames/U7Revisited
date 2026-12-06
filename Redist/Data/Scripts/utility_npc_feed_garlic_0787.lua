@@ -1,65 +1,74 @@
---- Best guess: Handles NPC feeding (e.g., garlic, type 842), adjusting NPC properties with dialogue responses.
-function utility_npc_feed_garlic_0787(objectref, arg1, arg2)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009
+--- Best guess: Feeds food or drink to the party member the player clicks on, raising their food level, with a remark.
+-- Usecode 0x813. Called by the food, drink and garlic scripts.
+---@param sound integer Sound effect to play while eating
+---@param food_value integer How much the food fills (added to the food level, property 9)
+---@param food integer The food object being eaten
+function utility_npc_feed_garlic_0787(sound, food_value, food)
+    local eater = click_on_item()
+    if not eater then
+        return
+    end
 
-    var_0000 = objectref
-    var_0001 = arg1
-    var_0002 = arg2
-    var_0003 = object_select_modal() --- Guess: Selects item
-    var_0004 = get_party_members()
-    if table.contains(var_0004, var_0003) and not _CheckNPCStatus(1, var_0003) and not _CheckNPCStatus(7, var_0003) and not _CheckNPCStatus(4, var_0003) then
-        var_0005 = get_npc_property(9, var_0003) --- Guess: Gets NPC property
-        var_0006 = var_0005 + var_0001
-        if var_0005 > 24 then
-            var_0007 = "@No, thank thee.@"
-        else
-            consume_object(var_0002) --- Guess: Consumes item
-            set_object_behavior(var_0000, var_0000) --- Guess: Sets item behavior
-            apply_object_effect(var_0002) --- Guess: Applies item effect
-            var_0008 = random(1, 10)
-            if var_0005 <= 4 then
-                if var_0006 <= 4 then
-                    var_0007 = "@More!@"
-                    if var_0008 >= 6 then
-                        var_0007 = "@I must have more!@"
-                    end
-                elseif var_0006 < 10 then
-                    var_0007 = "@I am still hungry.@"
-                    if var_0008 >= 6 and var_0003 ~= 356 then
-                        var_0007 = "@May I have some more?@"
-                    end
-                elseif var_0006 < 20 then
-                    if get_object_shape(var_0002) == 842 then
-                        var_0007 = "@Yum, garlic!@"
-                    else
-                        var_0007 = "@Ah yes, much better.@"
-                    end
-                else
-                    var_0007 = "@That hit the spot!@"
-                    if var_0008 >= 6 then
-                        var_0007 = "@Burp@"
-                    end
+    local in_party = false
+    for _, npc in ipairs(get_party_list2()) do
+        if get_npc_name(npc) == eater then
+            in_party = true
+            break
+        end
+    end
+    -- Asleep (1), paralyzed (7) or dead (4) party members cannot eat.
+    if not in_party or get_item_flag(eater, 1) or get_item_flag(eater, 7) or get_item_flag(eater, 4) then
+        return
+    end
+
+    local hunger = get_npc_property(eater, 9)
+    local after = hunger + food_value
+    local remark
+    if hunger > 24 then
+        remark = "@No, thank thee.@"
+    else
+        utility_item_props_11_23_action_1018(food) -- someone else's food: theft check
+        play_sound_effect(sound)
+        utility_item_quantity_adjust_1061(food) -- one fewer in the stack
+        local roll = random(1, 10)
+        if hunger <= 4 then
+            if after <= 4 then
+                remark = "@More!@"
+                if roll < 6 then
+                    remark = "@I must have more!@"
                 end
-            elseif var_0005 < 20 then
-                if get_object_shape(var_0002) == 842 then
-                    var_0007 = "@Yum, garlic!@"
-                else
-                    var_0007 = "@Ahh, very tasty.@"
+            elseif after < 10 then
+                remark = "@I am still hungry.@"
+                if roll < 6 and eater ~= get_npc_name(-356) then
+                    remark = "@May I have some more?@"
                 end
-                if var_0006 > 24 and var_0008 >= 3 then
-                    var_0007 = "@Belch@"
+            elseif after < 20 then
+                if get_object_shape(food) == 842 then
+                    remark = "@Yum, garlic!@"
+                else
+                    remark = "@Ah yes, much better.@"
                 end
             else
-                if get_flag(155) and var_0008 >= 2 then
-                    var_0007 = "@I'll soon be plump.@"
-                elseif var_0008 >= 5 then
-                    var_0007 = "@I'll soon be plump.@"
+                remark = "@That hit the spot!@"
+                if roll < 6 then
+                    remark = "@Burp@"
                 end
             end
+        elseif hunger < 20 then
+            -- As in the original, the garlic line is immediately replaced.
+            remark = "@Ahh, very tasty.@"
+            if after > 24 and roll < 3 then
+                remark = "@Belch@"
+            end
+        elseif get_flag(155) and roll < 2 then
+            remark = "@I'll soon be plump.@"
+        elseif roll < 5 then
+            remark = "@I'll soon be plump.@"
         end
-        if var_0007 ~= "" and is_object_valid_for_use(var_0003) then
-            bark(var_0003, var_0007) --- Guess: Item says dialogue
-        end
-        var_0009 = set_npc_property(9, var_0001, var_0003) --- Guess: Sets NPC property
     end
+
+    if remark and remark ~= "" and utility_npc_eligibility_check_1079(eater) then
+        item_say(remark, eater)
+    end
+    utility_set_training_level_1042(food_value, 9, eater)
 end

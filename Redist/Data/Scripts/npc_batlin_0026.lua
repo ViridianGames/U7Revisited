@@ -6,12 +6,13 @@ function npc_batlin_0026(eventid, objectref)
         if eventid == 0 then
             utility_npc_random_bark_1070(26)
         end
-        add_dialogue("\"Until we meet again, Avatar.\"")
         return
     end
 
     start_conversation()
     switch_talk_to(26)
+    -- Schedule 28 is preaching: he is leading a Fellowship ceremony.
+    var_0001 = get_schedule(26)
     var_0000 = utility_party_has_items_1073(1, 981, 1, 357, 359)
     if var_0000 then
         add_dialogue("Batlin's eyes narrow to red slits as he peers practically through you.")
@@ -29,9 +30,9 @@ function npc_batlin_0026(eventid, objectref)
     if get_flag(56) then
         add_dialogue("\"Art thou ready to answer questions from the Book of Fellowship?\"")
         if ask_yes_no() then
-            mech_britannian_lore_quiz_0850()
+            mech_britannian_lore_quiz_0850(objectref)
             if not get_flag(56) then
-                if var_0000 == 28 then
+                if var_0001 == 28 then
                     add_dialogue("\"Excellent, Avatar!\"")
                     add_dialogue("Fighting a tremble of hesitation you take a long deep drink from the goblet. Batlin steps up to you. \"May the news spread far and wide that our newest member is none other than the Avatar!\"")
                     add_dialogue("The other Fellowship members cheer with pleasure.")
@@ -53,7 +54,7 @@ function npc_batlin_0026(eventid, objectref)
             else
                 add_dialogue("\"My dear Avatar. Thou must realize that thou must know everything there is to know about The Fellowship before I can induct thee. Please study thy Book of Fellowship and return to me.")
                 add_dialogue("Your mind seems unclear. I would not be surprised if thou dost not understand another soul with whom thou dost speak.")
-                set_item_flag(25, objectref)
+                set_item_flag(objectref, 25)
                 return
             end
         else
@@ -65,16 +66,21 @@ function npc_batlin_0026(eventid, objectref)
     var_0005 = is_player_wearing_fellowship_medallion()
     var_0006 = get_schedule(26)
     var_0007 = get_player_name()
+    if var_0006 == 28 then
+        if get_flag(141) and not get_flag(145) then
+            utility_ship_0847()
+        else
+            utility_ship_0848()
+        end
+    end
     add_answer({"bye", "job", "name"})
     if get_flag(65) then
         add_answer("Elizabeth and Abraham")
     end
-    if not get_flag(150) then
-        if not get_flag(6) then
-            add_answer("join")
-        end
+    if get_flag(150) and not get_flag(6) then
+        add_answer("join")
     end
-    if get_flag(215) or get_flag(214) or not get_flag(265) then
+    if get_flag(215) or (get_flag(214) and not get_flag(265)) then
         add_answer("package")
     end
     if get_flag(265) then
@@ -87,16 +93,14 @@ function npc_batlin_0026(eventid, objectref)
     if get_flag(286) then
         add_answer("package delivered")
     end
-    if not get_flag(142) then
-        if not get_flag(151) then
+    if get_flag(142) then
+        remove_answer({"package delivered", "delivered package"})
+        if get_flag(151) then
             add_answer("chest")
         end
     end
     if get_flag(141) then
-        remove_answer({"package delivered", "delivered package"})
-        if not get_flag(151) then
-            add_answer("chest")
-        end
+        remove_answer("chest")
     end
     if get_flag(145) then
         if not get_flag(144) then
@@ -173,17 +177,22 @@ function npc_batlin_0026(eventid, objectref)
             remove_answer("Worthiness")
             add_answer("join")
         elseif answer == "Elizabeth and Abraham" then
+            -- Separate checks, as in the original (more than one can apply).
             if not get_flag(261) then
                 add_dialogue("\"Ah, my good colleagues Elizabeth and Abraham were just here. They left this morning for Minoc on Fellowship business. They deal with the distribution and collection of funds.\"")
                 set_flag(135, true)
-            elseif get_flag(261) and not get_flag(363) then
+            end
+            if get_flag(261) and not get_flag(363) then
                 add_dialogue("\"I have not seen my colleagues since they were last here. They are busy folk.\"")
-            elseif get_flag(363) and not get_flag(644) then
+            end
+            if get_flag(535) and not get_flag(363) then
+                add_dialogue("\"I have not seen my colleagues since they were last here. They are busy folk.\"")
+            end
+            if get_flag(363) and not get_flag(644) then
                 add_dialogue("Batlin smiles and shakes his head. \"Thou art not having much luck tracking them down, art thou? They were here, having done some work in Jhelom, but now they have gone to Vesper to see about starting a branch there.\"")
                 set_flag(136, true)
-            elseif get_flag(644) then
-                add_dialogue("\"I have not seen my colleagues since they were last here. They are busy folk.\"")
-            else
+            end
+            if get_flag(644) then
                 add_dialogue("\"I have not seen my colleagues since they were last here. They are busy folk.\"")
             end
             remove_answer("Elizabeth and Abraham")
@@ -199,15 +208,19 @@ function npc_batlin_0026(eventid, objectref)
         elseif answer == "package" then
             if get_flag(215) and not get_flag(143) then
                 add_dialogue("\"Ah! I do hope thine hands are not too full to take the package.\"")
-                var_0008 = find_object(359, 359, 798, 26)
-                var_0009 = set_last_created(var_0008)
-                var_000A = give_last_created(356)
+                var_0008 = find_object(-26, 798, -359, -359)
+                if var_0008 then
+                    var_0009 = set_last_created(var_0008)
+                else
+                    var_0009 = create_new_object(798)
+                end
+                var_000A = give_last_created(-356)
                 if var_000A then
                     add_dialogue("\"Excellent! Here it is. Thou must now be on thy way!\"")
                     set_flag(143, true)
                     return
                 else
-                    var_000A = give_last_created(26)
+                    var_000A = give_last_created(-26)
                     add_dialogue("\"Avatar! I am tired of this! Please make room in thine inventory for the package!\"")
                     return
                 end
@@ -282,6 +295,7 @@ function npc_batlin_0026(eventid, objectref)
                 remove_answer("medallion")
             else
                 add_dialogue("\"Thou cannot receive thy Fellowship medallion. Thou art too encumbered!\"")
+                break   -- the original ends the conversation here
             end
         elseif answer == "apples" then
             add_dialogue("\"While thou art here, please feel free to enjoy an apple. The finest in all of Britannia, I am certain thou wilt find. They are provided to The Fellowship by the Royal Orchards.\"")
@@ -311,5 +325,5 @@ function npc_batlin_0026(eventid, objectref)
             break
         end
     end
-    return
+    add_dialogue("\"Until we meet again, Avatar.\"")
 end

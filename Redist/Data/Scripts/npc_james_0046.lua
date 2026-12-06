@@ -104,7 +104,7 @@ function npc_james_0046(eventid, objectref)
                             add_dialogue("\"Thou art carrying too much to take the room key!\"")
                         else
                             add_dialogue("\"Here is thy room key. It is only good until thou leavest the inn.\"")
-                            var_000B = remove_party_items(359, 359, 644, var_0008)
+                            var_000B = remove_party_items(var_0008, 644, -359, -359)
                         end
                     else
                         add_dialogue("\"Thou dost not have enough gold to get a room here. Now I suppose thou shalt be telling me all about how such a sorry state befell thee. Well, I shall not listen to thee!\"")

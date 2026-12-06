@@ -10,6 +10,7 @@
 #include "PathfindingSystem.h"
 #include "RoofMeshes.h"
 #include "WeatherSystem.h"
+#include "CombatState.h"
 
 #include <cstring>
 #include <list>
@@ -1291,7 +1292,14 @@ void LoadingState::ParseIREGFile(stringstream& ireg, int superchunkx, int superc
 			const float lift1 = readLift(entryBuffer[9]);
 			const int objectId = GetNextID();
 			U7Object* newObject = AddObject(shape, frame, objectId, actualx, lift1, actualy);
-			// Full circle/bookmark parse can come later; object must exist in-world.
+			// Spells: circles 0-4 in bytes 4-8, circles 5-8 in bytes 10-13 (Exult read_ireg_objects).
+			if (newObject)
+			{
+				for (int i = 0; i < 5; ++i)
+					newObject->m_spellCircles[i] = entryBuffer[4 + i];
+				for (int i = 0; i < 4; ++i)
+					newObject->m_spellCircles[5 + i] = entryBuffer[10 + i];
+			}
 			if (bargeParent)
 			{
 				attachBargeMember(bargeParent, newObject, objectId);
@@ -3018,104 +3026,20 @@ void LoadingState::LoadInitialGameState()
 				}
 			}
 
-			// Give Avatar (NPC ID 0) a spellbook in their belt slot
-			auto avatarIt = g_NPCData.find(0);
-			if (avatarIt != g_NPCData.end() && avatarIt->second)
+			// The Avatar starts without a spellbook, as in the original (INITGAME has
+			// none and no usecode creates one). Sandbox mode adds a full one.
+			// Earlier builds created that spellbook here. The map's objects are
+			// numbered after this point and saves find them by id, so the id it
+			// took stays used, or every save would land on the wrong objects.
+			GetNextID();
+
+			// INITGAME keeps some companions' weapons in their packs (the Avatar's
+			// dagger, Iolo's crossbow, Tseramed's arrows), but the original starts
+			// them readied. Ready the best carried weapon and its ammo, as Exult does.
 			{
-				NPCData* avatarNPC = avatarIt->second.get();
-				U7Object* avatarObject = g_objectList[avatarNPC->m_objectID].get();
-
-				if (avatarObject)
-				{
-					// Create spellbook (shape 761)
-					unsigned int spellbookID = GetNextID();
-					AddObject(761, 0, spellbookID, avatarObject->m_Pos.x, avatarObject->m_Pos.y, avatarObject->m_Pos.z);
-
-					// Add to Avatar's inventory
-					AddObjectToContainer(spellbookID, avatarNPC->m_objectID);
-
-					// Equip in belt slot
-					avatarNPC->SetEquippedItem(EquipmentSlot::SLOT_BELT, spellbookID);
-
-					Log("Gave Avatar spellbook (shape 761, id=" + std::to_string(spellbookID) + ") equipped in SLOT_BELT");
-				}
-			}
-
-			// Iolo (NPC 1): INITGAME keeps his crossbow + bolts inside the backpack, but the
-			// original game starts him with them readied. Root-level auto-equip only covers
-			// clothes, so pull those shapes out of nested containers and equip them.
-			{
-				constexpr int kIoloNpcId = 1;
-				constexpr int kShapeCrossbow = 598;
-				constexpr int kShapeBolts = 723;
-
-				auto findShapeRecursive = [&](auto&& self, U7Object* container, int shape) -> U7Object* {
-					if (!container)
-						return nullptr;
-					for (int childId : container->m_inventory)
-					{
-						U7Object* child = GetObjectFromID(childId);
-						if (!child)
-							continue;
-						if (child->m_ObjectType == shape)
-							return child;
-						if (child->m_isContainer)
-						{
-							if (U7Object* found = self(self, child, shape))
-								return found;
-						}
-					}
-					return nullptr;
-				};
-
-				auto equipFromInventory = [&](NPCData* npc, int shape, EquipmentSlot primarySlot) {
-					if (!npc || npc->GetEquippedItem(primarySlot) != -1)
-						return;
-
-					U7Object* npcObj = GetObjectFromID(npc->m_objectID);
-					U7Object* item = findShapeRecursive(findShapeRecursive, npcObj, shape);
-					if (!item)
-						return;
-
-					std::vector<EquipmentSlot> fillSlots = GetEquipmentSlotsFilled(shape);
-					if (!fillSlots.empty())
-					{
-						for (EquipmentSlot fillSlot : fillSlots)
-						{
-							if (npc->GetEquippedItem(fillSlot) != -1)
-								return; // required fill occupied; leave item in backpack
-						}
-					}
-
-					// Leave the backpack (or other nest) before assigning equipment slots.
-					if (item->m_containingObjectId >= 0)
-					{
-						if (U7Object* parent = GetObjectFromID(item->m_containingObjectId))
-							parent->RemoveObjectFromInventory(item->m_ID);
-					}
-
-					if (!fillSlots.empty())
-					{
-						for (EquipmentSlot fillSlot : fillSlots)
-							npc->SetEquippedItem(fillSlot, item->m_ID);
-					}
-					else
-					{
-						npc->SetEquippedItem(primarySlot, item->m_ID);
-					}
-
-					Log("Iolo: equipped shape " + std::to_string(shape) +
-						" (id=" + std::to_string(item->m_ID) + ") to slot " +
-						std::to_string(static_cast<int>(primarySlot)));
-				};
-
-				auto ioloIt = g_NPCData.find(kIoloNpcId);
-				if (ioloIt != g_NPCData.end() && ioloIt->second)
-				{
-					NPCData* iolo = ioloIt->second.get();
-					equipFromInventory(iolo, kShapeCrossbow, EquipmentSlot::SLOT_RIGHT_HAND);
-					equipFromInventory(iolo, kShapeBolts, EquipmentSlot::SLOT_AMMO);
-				}
+				const int kCompanionNpcIds[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 10 };
+				for (int npcId : kCompanionNpcIds)
+					ReadyBestWeapon(npcId);
 			}
 
 			stringstream npcData;
