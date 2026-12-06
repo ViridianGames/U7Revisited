@@ -5802,7 +5802,9 @@ std::string ParseU7TextFormat(const std::string& rawText, int quantity)
 	size_t firstSlash = rawText.find('/');
 	if (firstSlash == std::string::npos)
 	{
-		// No slashes means no U7 text format, just return the name as-is without quantity
+		// No slashes: a plain name ("spider silk"). A stack still shows its count.
+		if (quantity > 1)
+			return std::to_string(quantity) + " " + rawText;
 		return rawText;
 	}
 

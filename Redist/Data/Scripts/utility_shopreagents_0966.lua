@@ -5,10 +5,10 @@ function utility_shopreagents_0966()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"Black Pearl", "Mandrake Root", "Sulfurous Ash", "Blood Moss", "Ginseng", "nothing"}
-    var_0002 = {842, 842, 842, 842, 842, 0}
-    var_0003 = {0, 3, 7, 1, 5, 359}
-    var_0004 = {10, 10, 8, 6, 4, 0}
+    var_0001 = {"nothing", "Ginseng", "Blood Moss", "Sulfurous Ash", "Mandrake Root", "Black Pearl"}
+    var_0002 = {0, 842, 842, 842, 842, 842}
+    var_0003 = {359, 5, 1, 7, 3, 0}
+    var_0004 = {0, 4, 6, 8, 10, 10}
     var_0005 = ""
     var_0006 = 0
     var_0007 = ""
@@ -20,11 +20,11 @@ function utility_shopreagents_0966()
             add_dialogue("\"Fine.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1051(var_0007, var_0001[var_0009], var_0006, var_0004[var_0009], var_0005)
+            var_0010 = utility_shop_1051(var_0007, var_0004[var_0009], var_0006, var_0001[var_0009], var_0005)
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. " Art thou willing to pay that much?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 add_dialogue("\"How many wouldst thou like?\"")
                 var_0011 = utility_shop_1016(false, 1, 20, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002[var_0009])
             end

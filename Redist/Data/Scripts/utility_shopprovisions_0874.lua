@@ -4,16 +4,19 @@ function utility_shopprovisions_0874()
     local shopping = true
     local options = {
         "\"What wouldst thou like to buy?\"",
-        "bedroll - 15 gold",
-        "swamp boots - 40 gold",
-        "bucket - 2 gold",
-        "lockpicks - 8 gold",
-        "backpack - 12 gold",
-        "torch - 4 gold",
+        "bedroll - 15 G",
+        "swamp boots - 40 G",
+        "bucket - 2 G",
+        "lockpicks - 8 G",
+        "backpack - 12 G",
+        "torch - 4 G",
         "nothing"
     }
     local shapes = {583, 588, 810, 627, 801, 595, 0}
     local prices = {15, 40, 2, 8, 12, 4, 0}
+    -- For the confirmation line (articles as in the original, func_0874).
+    local one = {"A bedroll", "A pair of swamp boots", "A bucket", "Some lockpicks", "A backpack", "A torch"}
+    local many = {"bedrolls", "pairs of swamp boots", "buckets", "lockpicks", "backpacks", "torches"}
 
     while shopping do
         local choice = get_purchase_option(options)
@@ -38,6 +41,10 @@ function utility_shopprovisions_0874()
                     end
                 end
                 if doPurchase then
+                    local what = (amount == 1) and one[choice] or (amount .. " " .. many[choice])
+                    if not ask_yes_no("\"" .. what .. " for " .. (prices[choice] * amount) .. " gold. Is that acceptable?\"") then
+                        amount = 0
+                    end
                     local result = purchase_object(shapes[choice], 0, prices[choice], amount)
                     if result == 0 then
                         add_dialogue("\"Fine.\"")

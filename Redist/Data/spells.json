@@ -390,7 +390,7 @@
           "desc": "This spell creates a swarm of insects to attack enemies."
         },
         {
-          "id": 27,
+          "id": 28,
           "name": "Paralyze",
           "x": 798,
           "y": 332,
@@ -403,7 +403,7 @@
           "desc": "This spell paralyzes an enemy in his tracks for a short period of time."
         },
         {
-          "id": 28,
+          "id": 27,
           "name": "Protect All",
           "x": 798,
           "y": 348,
@@ -433,7 +433,7 @@
           "desc": "This spell gives the mage a look at the entire world."
         },
         {
-          "id": 31,
+          "id": 30,
           "name": "Poison",
           "x": 798,
           "y": 380,
@@ -447,7 +447,7 @@
           "desc": "This spell enables a mage to poison one enemy."
         },
         {
-          "id": 30,
+          "id": 31,
           "name": "Sleep",
           "x": 798,
           "y": 396,

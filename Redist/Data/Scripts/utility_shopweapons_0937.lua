@@ -5,13 +5,13 @@ function utility_shopweapons_0937()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"halberd", "sword", "morning star", "mace", "dagger", "main gauche", "club", "nothing"}
-    var_0002 = {603, 599, 596, 659, 594, 591, 590, 0}
-    var_0003 = {150, 60, 15, 15, 10, 20, 5, 0}
-    var_0004 = {"a ", "a ", "a ", "a ", "a ", "a ", "a ", ""}
+    var_0001 = {"nothing", "club", "main gauche", "dagger", "mace", "morning star", "sword", "halberd"}
+    var_0002 = {0, 590, 591, 594, 659, 596, 599, 603}
+    var_0003 = {0, 5, 20, 10, 15, 15, 60, 150}
+    var_0004 = {"", "a ", "a ", "a ", "a ", "a ", "a ", "a "}
     var_0005 = {0, 0, 0, 0, 0, 0, 0, 0}
     var_0006 = {"", "", "", "", "", "", "", ""}
-    var_0007 = {1, 1, 1, 1, 1, 1, 1, 0}
+    var_0007 = {0, 1, 1, 1, 1, 1, 1, 1}
     var_0008 = 359
     add_dialogue("\"What wouldst thou like to buy?\"")
     while var_0000 do
@@ -20,11 +20,11 @@ function utility_shopweapons_0937()
             add_dialogue("\"Fine.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1051(var_0004[var_0009], var_0001[var_0009], var_0005[var_0009], var_0003[var_0009], var_0006[var_0009])
+            var_0010 = utility_shop_1051(var_0006[var_0009], var_0003[var_0009], var_0005[var_0009], var_0001[var_0009], var_0004[var_0009])
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. " Is that acceptable?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 if var_0002[var_0009] == 723 then
                     add_dialogue("\"How many dozen dost thou want?\"")
                     var_0011 = utility_shop_1016(true, 1, 20, var_0003[var_0009], var_0007[var_0009], var_0008, var_0002[var_0009])

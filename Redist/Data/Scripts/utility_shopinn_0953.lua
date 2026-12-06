@@ -6,13 +6,13 @@ function utility_shopinn_0953()
     var_0000 = get_lord_or_lady()
     save_answers()
     var_0001 = true
-    var_0002 = {"ale", "wine", "Silverleaf", "flounder", "bread", "mutton", "nothing"}
-    var_0003 = {616, 616, 377, 377, 377, 377, 0}
-    var_0004 = {3, 5, 31, 13, 1, 8, 359}
-    var_0005 = {5, 5, 50, 5, 5, 6, 0}
+    var_0002 = {"nothing", "mutton", "bread", "flounder", "Silverleaf", "wine", "ale"}
+    var_0003 = {0, 377, 377, 377, 377, 616, 616}
+    var_0004 = {359, 8, 1, 13, 31, 5, 3}
+    var_0005 = {0, 6, 5, 5, 50, 5, 5}
     var_0006 = ""
     var_0007 = 0
-    var_0008 = {" per bottle", " per bottle", " for one portion", " for one portion", " for one loaf", " for one portion", ""}
+    var_0008 = {"", " for one portion", " for one loaf", " for one portion", " for one portion", " per bottle", " per bottle"}
     var_0009 = 1
     add_dialogue("\"What suits thy fancy?\"")
     while var_0001 do
@@ -25,7 +25,7 @@ function utility_shopinn_0953()
                 add_dialogue("\"I have no more left, " .. var_0000 .. ". Silverleaf trees are no longer being cut down and my supply has diminished.\"")
             end
         else
-            var_0011 = utility_shop_1051(var_0006, var_0002[var_0010], var_0007, var_0005[var_0010], var_0008[var_0010])
+            var_0011 = utility_shop_1051(var_0008[var_0010], var_0005[var_0010], var_0007, var_0002[var_0010], var_0006)
             var_0012 = 0
             add_dialogue("^" .. var_0011 .. " Too rich for thy blood?")
             var_0013 = ask_yes_no()

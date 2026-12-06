@@ -1,6 +1,7 @@
 #include "U7LuaFuncs.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <unordered_set>
@@ -176,13 +177,42 @@ static int LuaNPCWait(lua_State *L)
     return lua_yield(L, 1);
 }
 
+// Usecode text marks: '^' capitalizes the next letter ("^a dagger sells..." ->
+// "A dagger sells..."), and '@' stands for a quote mark.
+static string ApplyCapitalizeMarks(const char* text)
+{
+    string out;
+    bool upperNext = false;
+    for (const char* p = text; *p; ++p)
+    {
+        if (*p == '^')
+        {
+            upperNext = true;
+            continue;
+        }
+        if (*p == '@')
+        {
+            out += '"';
+            continue;
+        }
+        if (upperNext && std::isalpha(static_cast<unsigned char>(*p)))
+        {
+            out += static_cast<char>(std::toupper(static_cast<unsigned char>(*p)));
+            upperNext = false;
+            continue;
+        }
+        out += *p;
+    }
+    return out;
+}
+
 static int LuaAddDialogue(lua_State *L)
 {
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
-    const char *text = luaL_checkstring(L, 1);
-    NPCDebugPrint("LUA: add_dialogue called with " + string(text));
+    const string text = ApplyCapitalizeMarks(luaL_checkstring(L, 1));
+    NPCDebugPrint("LUA: add_dialogue called with " + text);
 
     const std::vector<std::string> pages = ConversationState::SplitDialogueToFit(text);
     for (const std::string& page : pages)
@@ -1204,6 +1234,7 @@ static int LuaGetPlayerName(lua_State *L)
 static U7Object* ResolvePartyMemberObject(int partyNpcId);
 static U7Object* GetPartyMemberBackpack(int partyNpcId);
 static int AddUnitsToContainer(U7Object* container, int shape, int frame, int quality, int count);
+static int GivePartyItems(int shape, int frame, int quality, int count, std::vector<int>& recipients);
 static void SetStackQuantity(U7Object* item, int quantity);
 
 // Resolve a container ref from usecode: world object id, or NPC id → backpack/NPC.
@@ -2696,6 +2727,9 @@ static int LuaIncreaseNPCCombatLevel(lua_State *L)
 
 //  Parameters: shape, frame, cost per, amount
 //  Return flags: 1 - success, 2 - too heavy, 3 - can't afford
+// purchase_object(shape, frame, price, amount [, per_unit]): buys `amount`
+// purchases at `price` each; each purchase is `per_unit` items (default 1,
+// 12 for a dozen arrows). Returns 0 none, 1 bought, 2 too heavy, 3 not enough gold.
 static int LuaPurchaseObject(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: purchase_object called");
@@ -2703,6 +2737,7 @@ static int LuaPurchaseObject(lua_State *L)
     int frame = luaL_checkinteger(L, 2);
     int cost_per = luaL_checkinteger(L, 3);
     int amount = luaL_checkinteger(L, 4);
+    const int per_unit = std::max(1, (int)luaL_optinteger(L, 5, 1));
 
     //  Player aborted by choosing 0 units
     if (amount == 0)
@@ -2718,26 +2753,31 @@ static int LuaPurchaseObject(lua_State *L)
         return 1;
     }
 
-    U7Object* avatarObject = g_objectList[g_NPCData[0]->m_objectID].get();
-    if (avatarObject->GetWeight() + (amount * g_objectDataTable[shape].m_weight) > g_Player->GetMaxWeight())
-    {
-        lua_pushinteger(L, 2);
-        return 1;
-    }
-
-    //  Yay, we can actually purchase it! Quantity items (arrows, reagents) arrive as stacks.
-    U7Object* backpack = GetPartyMemberBackpack(0);
-    const int given = AddUnitsToContainer(backpack, shape, ClampShapeFrame(frame), 0, amount);
+    //  Whoever in the party can carry it takes it, Avatar first, as in the
+    //  original's shop purchase (0x8F8). Quantity items arrive as stacks.
+    const int items = amount * per_unit;
+    std::vector<int> recipients;
+    const int given = GivePartyItems(shape, ClampShapeFrame(frame), 0, items, recipients);
     if (given <= 0)
     {
         lua_pushinteger(L, 2);
         return 1;
     }
 
-    //  Pay only for what fit in the pack.
-    RemovePartyGold(cost_per * given);
+    //  Pay only for the purchases that were carried off (a partly-filled dozen counts).
+    const int bought = (given + per_unit - 1) / per_unit;
+    RemovePartyGold(cost_per * bought);
+
+    //  Second result: the party members (objects) who took some, as add_party_items.
     lua_pushinteger(L, 1);
-    return 1;
+    lua_newtable(L);
+    for (size_t k = 0; k < recipients.size(); ++k)
+    {
+        lua_pushinteger(L, static_cast<lua_Integer>(k + 1));
+        lua_pushinteger(L, recipients[k]);
+        lua_settable(L, -3);
+    }
+    return 2;
 }
 
 static int LuaSwitchTalkTo(lua_State *L)
@@ -3819,10 +3859,65 @@ static int LuaRemovePartyItems(lua_State *L)
     return 1;
 }
 
+// Like Exult (Black Gate): go through the party, Avatar first, and give each
+// member as much as they can carry. Fills `recipients` with the members
+// (their objects) who took any and returns how many items were given.
+// Whatever does not fit is not given.
+static int GivePartyItems(int shape, int frame, int quality, int count, std::vector<int>& recipients)
+{
+    recipients.clear();
+    if (!g_Player || count <= 0 || shape <= 0 || shape >= 1024)
+        return 0;
+
+    std::vector<int> tryOrder = {0};
+    for (int id : g_Player->GetPartyMemberIds())
+    {
+        if (id != 0)
+            tryOrder.push_back(id);
+    }
+
+    const bool stackable = g_objectDataTable[shape].m_shapeType == 3;
+    const float unitWeight = g_objectDataTable[shape].m_weight;
+
+    int remaining = count;
+    for (int npcId : tryOrder)
+    {
+        if (remaining <= 0)
+            break;
+        U7Object* member = ResolvePartyMemberObject(npcId);
+        U7Object* backpack = GetPartyMemberBackpack(npcId);
+        if (!member || !backpack)
+            continue;
+
+        // A stack weighs the same whatever its count, so room for one is room for all.
+        int canTake = remaining;
+        if (unitWeight > 0.0f)
+        {
+            const float room = member->GetRemainingCarryCapacity();
+            if (room < unitWeight)
+                canTake = 0;
+            else if (!stackable)
+                canTake = std::min(remaining, static_cast<int>(room / unitWeight));
+        }
+        if (canTake <= 0)
+            continue;
+
+        const int given = AddUnitsToContainer(backpack, shape, frame, quality, canTake);
+        if (given > 0)
+        {
+            remaining -= given;
+            recipients.push_back(member->m_ID);
+            NPCDebugPrint("GivePartyItems: gave " + std::to_string(given) + "x shape " +
+                std::to_string(shape) + " to NPC " + std::to_string(npcId));
+        }
+    }
+    return count - remaining;
+}
+
 // 0x002C | add_party_items(count, shape, quality, frame [, temporary])
 // Also accepts reversed Lua decompiler order (temporary, frame, quality, shape, count).
-// Items go into the party member's equipped SLOT_BACKPACK container (not the NPC itself).
-// Returns a non-empty table of recipients on success (truthy); false if no backpack / full.
+// Items go into party members' equipped SLOT_BACKPACK containers (GivePartyItems).
+// Returns a table of the members (objects) who took some; false if nobody could.
 static int LuaAddPartyItems(lua_State *L)
 {
     PartyItemsArgs args = ParsePartyItemsArgs(L);
@@ -3840,55 +3935,22 @@ static int LuaAddPartyItems(lua_State *L)
     const int count = args.count;
     const int shape = args.shape;
 
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
-    // Prefer Avatar (NPC 0), then other party members
-    std::vector<int> tryOrder;
-    tryOrder.push_back(0);
-    for (int id : party_ids)
-    {
-        if (id != 0)
-            tryOrder.push_back(id);
-    }
+    std::vector<int> recipients;
+    GivePartyItems(shape, frameToUse, qualityToUse, count, recipients);
 
-    int recipientNpcId = -1;
-    U7Object* backpack = nullptr;
-
-    for (int npcId : tryOrder)
-    {
-        backpack = GetPartyMemberBackpack(npcId);
-        if (!backpack)
-            continue;
-        recipientNpcId = npcId;
-        break;
-    }
-
-    if (!backpack)
-    {
-        NPCDebugPrint("add_party_items: no party member has a backpack equipped");
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-
-    // Quantity items (gold, arrows, reagents) arrive as stacks, not one object per unit.
-    const int given = AddUnitsToContainer(backpack, shape, frameToUse, qualityToUse, count);
-
-    if (given <= 0)
+    if (recipients.empty())
     {
         lua_pushboolean(L, 0);
         return 1;
     }
 
-    // Exult returns array of NPCs who received items — table is truthy for Lua `if`.
     lua_newtable(L);
-    lua_pushinteger(L, 1);
-    lua_pushinteger(L, recipientNpcId);
-    lua_settable(L, -3);
-
-    NPCDebugPrint("add_party_items: gave " + std::to_string(given) + "x shape " +
-        std::to_string(shape) + " q=" + std::to_string(qualityToUse) +
-        " fr=" + std::to_string(frameToUse) + " to NPC " + std::to_string(recipientNpcId) +
-        " backpack id=" + std::to_string(backpack->m_ID));
-
+    for (size_t k = 0; k < recipients.size(); ++k)
+    {
+        lua_pushinteger(L, static_cast<lua_Integer>(k + 1));
+        lua_pushinteger(L, recipients[k]);
+        lua_settable(L, -3);
+    }
     return 1;
 }
 
@@ -6032,10 +6094,12 @@ static int LuaSetCameraTarget(lua_State *L)
 }
 
 // 0x0091 | reset_conv_face
+// reset_conv_face: show the face of the NPC the conversation is with again,
+// after a companion has spoken (shops: "I will carry some.").
 static int LuaResetConvFace(lua_State *L)
 {
-    // Conversation UI not yet implemented
-    // Would reset portrait display to default
+    if (g_ConversationState)
+        g_ConversationState->ResetToMainSpeaker();
     return 0;
 }
 
@@ -6368,18 +6432,32 @@ static int LuaCastRestoration(lua_State *L)
 }
 
 // 0x000C | input_numeric_value
+// input_numeric_value(min, max, step, default): the number slider, as in the
+// original (shops: "How many?"). Same conversation step as ask_number, no prompt.
 static int LuaInputNumericValue(lua_State *L)
 {
-    // int min = (int)lua_tointeger(L, 1);
-    // int max = (int)lua_tointeger(L, 2);
-    // int step = (int)lua_tointeger(L, 3);
-    int default_value = (int)lua_tointeger(L, 4);
+    const int minValue = (int)luaL_optinteger(L, 1, 0);
+    const int maxValue = (int)luaL_optinteger(L, 2, minValue);
+    const int defaultValue = (int)luaL_optinteger(L, 4, minValue);
 
-    // Input dialog not yet implemented
-    // Would show slider or numeric input
-    // For now, return default value
-    lua_pushinteger(L, default_value);
-    return 1;
+    if (!g_ConversationState || maxValue <= minValue)
+    {
+        lua_pushinteger(L, std::max(minValue, std::min(defaultValue, maxValue)));
+        return 1;
+    }
+
+    ConversationState::ConversationStep step;
+    step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
+    step.dialog = "";
+    step.data.clear();
+    step.data.push_back(minValue);
+    step.data.push_back(maxValue);
+    step.data.push_back(std::max(minValue, std::min(defaultValue, maxValue)));
+    step.npcId = 0;
+    step.frame = 0;
+    g_ConversationState->AddStep(step);
+
+    return lua_yield(L, 0);
 }
 
 // 0x0009 | clear_answers

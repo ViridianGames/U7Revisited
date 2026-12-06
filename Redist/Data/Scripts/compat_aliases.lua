@@ -37,7 +37,10 @@ utility_ship_1050 = utility_fellowship_philosophy_1050
 -- SAFE renames (exact or near-exact engine bindings)
 ------------------------------------------------------------------------
 
-get_dialogue_choice = get_answer
+-- The original's yes/no helper (0x90A); every caller asks a yes/no question.
+function get_dialogue_choice()
+    return ask_yes_no()
+end
 unknown_XXXXH = get_answer
 
 
@@ -509,16 +512,14 @@ function buy_object(...)
     return purchase_object(...)
 end
 
+-- The original's shop purchase (0x8F8): (temporary, min, max, price, per_unit, frame, shape).
 function process_purchase(...)
-    return purchase_object(...)
+    return utility_shop_1016(...)
 end
 
-function show_purchase_options(list, _)
-    if type(list) == "table" then
-        add_answer(list)
-        return list
-    end
-    return nil
+-- The original's shop menu (0x90C): returns the index of the choice.
+function show_purchase_options(list)
+    return utility_select_option_index_1036(list)
 end
 
 --- format_price_message / format_price / _FormatPrice — string builders for shops
@@ -648,32 +649,9 @@ function check_flag_location(mask, shape, dist, objectref)
     return #found > 0 or next(found) ~= nil
 end
 
---- _SelectIndex(list) — pick from a list of strings / names
+--- _SelectIndex(list): the original's menu choice (0x90C), utility_select_option_index_1036.
 function _SelectIndex(list)
-    if type(list) ~= "table" then
-        return 0
-    end
-    -- Prefer multiple-choice UI when available
-    if ask_multiple_choice then
-        local choice = ask_multiple_choice(list)
-        if choice == nil then
-            return 0
-        end
-        for i, v in ipairs(list) do
-            if v == choice then
-                return i
-            end
-        end
-        return 0
-    end
-    add_answer(list)
-    local ans = get_answer()
-    for i, v in ipairs(list) do
-        if tostring(v):lower() == tostring(ans):lower() then
-            return i
-        end
-    end
-    return 0
+    return utility_select_option_index_1036(list)
 end
 
 function apply_protection_effect(a, b, c, d, e, f, g, objectref)

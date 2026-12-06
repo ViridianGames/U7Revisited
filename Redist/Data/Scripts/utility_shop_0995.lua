@@ -5,10 +5,10 @@ function utility_shop_0995()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"ankh", "wedding ring", "gold ring", "gem", "nothing"}
-    var_0002 = {955, 640, 640, 760, 0}
-    var_0003 = {0, 1, 0, 359, 359}
-    var_0004 = {200, 150, 100, 75, 0}
+    var_0001 = {"nothing", "gem", "gold ring", "wedding ring", "ankh"}
+    var_0002 = {0, 760, 640, 640, 955}
+    var_0003 = {359, 359, 0, 1, 0}
+    var_0004 = {0, 75, 100, 150, 200}
     var_0005 = "a "
     var_0006 = 0
     var_0007 = ""
@@ -20,11 +20,11 @@ function utility_shop_0995()
             add_dialogue("\"Fine.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1051(var_0007, var_0001[var_0009], var_0006, var_0004[var_0009], var_0005)
+            var_0010 = utility_shop_1051(var_0007, var_0004[var_0009], var_0006, var_0001[var_0009], var_0005)
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. " Art thou willing to pay my price?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 var_0011 = utility_shop_1016(false, 1, 0, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002[var_0009])
             end
             if var_0011 == 1 then

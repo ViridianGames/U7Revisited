@@ -89,13 +89,16 @@ function clear_answers() end
 function get_purchase_option(options) end
 
 ---Handles purchasing an object
----Checks if the player has enough gold and carrying capacity, then adds the objects to player inventory.
+---Checks the party's gold, then gives the items to whoever in the party can carry
+---them (Avatar first, as the original's shops do) and takes the gold for what was carried.
 ---@param shape integer The object shape ID to purchase
 ---@param frame integer The object frame number
----@param cost_per integer The cost per unit in gold
----@param amount integer The number of units to purchase
+---@param cost_per integer The price of one purchase in gold
+---@param amount integer The number of purchases
+---@param per_unit? integer Items in one purchase (default 1; 12 for a dozen arrows)
 ---@return integer result 0=aborted (amount was 0), 1=success, 2=too heavy, 3=can't afford
-function purchase_object(shape, frame, cost_per, amount) end
+---@return table? takers On success, the party members (objects) who took some
+function purchase_object(shape, frame, cost_per, amount, per_unit) end
 
 ---Checks if a conversation is currently running
 ---@return boolean running True if conversation is active

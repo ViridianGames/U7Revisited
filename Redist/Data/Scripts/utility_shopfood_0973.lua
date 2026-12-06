@@ -5,14 +5,14 @@ function utility_shopfood_0973()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"wine", "ale", "bread", "cheese", "grapes", "mead", "jerky", "nothing"}
-    var_0002 = {616, 616, 377, 377, 377, 616, 377, 0}
-    var_0003 = {5, 3, 0, 27, 19, 0, 15, 359}
-    var_0004 = {2, 1, 2, 4, 1, 4, 12, 0}
+    var_0001 = {"nothing", "jerky", "mead", "grapes", "cheese", "bread", "ale", "wine"}
+    var_0002 = {0, 377, 616, 377, 377, 377, 616, 616}
+    var_0003 = {359, 15, 0, 19, 27, 0, 3, 5}
+    var_0004 = {0, 12, 4, 1, 4, 2, 1, 2}
     var_0005 = ""
     var_0006 = {0, 0, 0, 1, 0, 0, 0}
-    var_0007 = {" for a bottle", " for a bottle", " for a loaf", " per wedge", " for one bunch", " for a bottle", " for 10 pieces", ""}
-    var_0008 = {1, 1, 1, 1, 1, 1, 10, 0}
+    var_0007 = {"", " for 10 pieces", " for a bottle", " for one bunch", " per wedge", " for a loaf", " for a bottle", " for a bottle"}
+    var_0008 = {0, 10, 1, 1, 1, 1, 1, 1}
     add_dialogue("\"What wouldst thou like to buy?\"")
     while var_0000 do
         var_0009 = utility_select_option_index_1036(var_0001)
@@ -20,11 +20,11 @@ function utility_shopfood_0973()
             add_dialogue("\"All right.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1051(var_0005, var_0001[var_0009], var_0006[var_0009], var_0004[var_0009], var_0007[var_0009])
+            var_0010 = utility_shop_1051(var_0007[var_0009], var_0004[var_0009], var_0006[var_0009], var_0001[var_0009], var_0005)
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. " Canst thou afford my price?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 if var_0002[var_0009] == 616 then
                     var_0011 = utility_shop_1016(true, 1, 0, var_0004[var_0009], var_0008[var_0009], var_0003[var_0009], var_0002[var_0009])
                 else
