@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Plane.004",
+			"name":"Plane.049",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,15 +56,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"546broken_dish",
-			"uri":"546broken_dish.png"
+			"name":"broken_dish_546",
+			"uri":"broken_dish_546.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":698,
+			"count":711,
 			"max":[
 				0.3547273278236389,
 				0.09902878850698471,
@@ -80,13 +80,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":698,
+			"count":711,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":698,
+			"count":711,
 			"type":"VEC2"
 		},
 		{
@@ -99,26 +99,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":8376,
+			"byteLength":8532,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":8376,
-			"byteOffset":8376,
+			"byteLength":8532,
+			"byteOffset":8532,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":5584,
-			"byteOffset":16752,
+			"byteLength":5688,
+			"byteOffset":17064,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":2640,
-			"byteOffset":22336,
+			"byteOffset":22752,
 			"target":34963
 		}
 	],
@@ -130,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":24976,
+			"byteLength":25392,
 			"uri":"broken_dish_546x03.bin"
 		}
 	]

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v5.1.18",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"sign_360x06"
+			"name":"sign_360x06.001"
 		}
 	],
 	"materials":[
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"SewerSign.001",
+			"name":"SewerSign.006",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,15 +56,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"360_swordSign",
-			"uri":"360_swordSign.png"
+			"name":"sign_360x06",
+			"uri":"sign_360x06.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":1457,
+			"count":1547,
 			"max":[
 				3.5623042583465576,
 				0.0006438521086238325,
@@ -80,13 +80,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":1457,
+			"count":1547,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":1457,
+			"count":1547,
 			"type":"VEC2"
 		},
 		{
@@ -99,26 +99,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":17484,
+			"byteLength":18564,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":17484,
-			"byteOffset":17484,
+			"byteLength":18564,
+			"byteOffset":18564,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":11656,
-			"byteOffset":34968,
+			"byteLength":12376,
+			"byteOffset":37128,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":5700,
-			"byteOffset":46624,
+			"byteOffset":49504,
 			"target":34963
 		}
 	],
@@ -130,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":52324,
+			"byteLength":55204,
 			"uri":"sign_360x06.bin"
 		}
 	]

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v5.1.18",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,12 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"basket_803",
-			"translation":[
-				-4,
-				0,
-				0
-			]
+			"name":"basket_803.001"
 		}
 	],
 	"materials":[
@@ -38,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Cube.001",
+			"name":"Cube.003",
 			"primitives":[
 				{
 					"attributes":{
@@ -61,8 +56,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"803basket",
-			"uri":"803basket.png"
+			"name":"basket_803",
+			"uri":"basket_803.png"
 		}
 	],
 	"accessors":[

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"bed_696x01"
+			"name":"bed_696x01.001"
 		}
 	],
 	"materials":[
@@ -34,16 +34,15 @@
 	],
 	"meshes":[
 		{
-			"name":"Cube.002",
+			"name":"Cube.014",
 			"primitives":[
 				{
 					"attributes":{
 						"POSITION":0,
 						"NORMAL":1,
-						"TEXCOORD_0":2,
-						"TANGENT":3
+						"TEXCOORD_0":2
 					},
-					"indices":4,
+					"indices":3,
 					"material":0
 				}
 			]
@@ -58,8 +57,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"696bed_",
-			"uri":"696bed_.png"
+			"name":"bed_696",
+			"uri":"bed_696.png"
 		}
 	],
 	"accessors":[
@@ -93,12 +92,6 @@
 		},
 		{
 			"bufferView":3,
-			"componentType":5126,
-			"count":24,
-			"type":"VEC4"
-		},
-		{
-			"bufferView":4,
 			"componentType":5123,
 			"count":36,
 			"type":"SCALAR"
@@ -125,14 +118,8 @@
 		},
 		{
 			"buffer":0,
-			"byteLength":384,
-			"byteOffset":768,
-			"target":34962
-		},
-		{
-			"buffer":0,
 			"byteLength":72,
-			"byteOffset":1152,
+			"byteOffset":768,
 			"target":34963
 		}
 	],
@@ -144,7 +131,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":1224,
+			"byteLength":840,
 			"uri":"bed_696x01.bin"
 		}
 	]

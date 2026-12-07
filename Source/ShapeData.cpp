@@ -3,6 +3,7 @@
 #include <string>
 #include <utility>
 #include <algorithm>
+#include <cmath>
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -561,6 +562,10 @@ void ShapeData::Serialize(ofstream& outStream)
 		std::replace(m_cuboidTexturePath.begin(), m_cuboidTexturePath.end(), '\\', '/');
 		outStream << m_cuboidTexturePath << " ";
 	}
+	// Optional mesh spin, only when an axis is on or a speed has been changed.
+	const std::string spin = SpinToken();
+	if (!spin.empty())
+		outStream << spin << " ";
 	outStream << endl;
 
 	outStream.flush();
@@ -630,38 +635,119 @@ void ShapeData::Deserialize(ifstream& inStream)
 
 	inStream >> m_luaScript;
 
-	// Optional: model palette cycle (default true), then an optional cuboid texture path.
+	// Optional trailing tokens: model palette cycle (default true), an optional
+	// cuboid texture path, and an optional "spin:" token.
 	m_modelPaletteCycle = true;
 	m_cuboidTexturePath.clear();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		m_spinEnabled[axis] = false;
+		m_spinSpeed[axis] = kDefaultSpinSpeed;
+	}
 	{
 		std::string trailing;
 		std::getline(inStream, trailing);
 		std::istringstream rest(trailing);
-		int flag = 1;
-		if (rest >> flag)
+		std::string token;
+		bool first = true;
+		while (rest >> token)
 		{
-			m_modelPaletteCycle = (flag != 0);
-			std::string path;
-			if (rest >> path)
+			if (token.rfind("spin:", 0) == 0)
+				ParseSpinToken(token);
+			else if (first && token.find_first_not_of("-0123456789") == std::string::npos)
+				m_modelPaletteCycle = (std::atoi(token.c_str()) != 0);
+			else if (m_cuboidTexturePath.empty())
 			{
-				std::replace(path.begin(), path.end(), '\\', '/');
-				m_cuboidTexturePath = path;
+				std::replace(token.begin(), token.end(), '\\', '/');
+				m_cuboidTexturePath = token;
 			}
-		}
-		else
-		{
-			rest.clear();
-			rest.seekg(0);
-			std::string path;
-			if (rest >> path)
-			{
-				std::replace(path.begin(), path.end(), '\\', '/');
-				m_cuboidTexturePath = path;
-			}
+			first = false;
 		}
 	}
 
 	Init(m_shape, m_frame, false);
+}
+
+bool ShapeData::HasSpin() const
+{
+	return m_spinEnabled[0] || m_spinEnabled[1] || m_spinEnabled[2];
+}
+
+Matrix ShapeData::GetSpinMatrix(const Model& model)
+{
+	// Pivot on the center of the mesh's own vertices, so a tilted spin turns in
+	// place instead of swinging around the model's origin.
+	if (m_spinCenterModel != &model)
+	{
+		BoundingBox box = { { 0, 0, 0 }, { 0, 0, 0 } };
+		for (int i = 0; i < model.meshCount; ++i)
+		{
+			const BoundingBox meshBox = GetMeshBoundingBox(model.meshes[i]);
+			if (i == 0)
+				box = meshBox;
+			else
+			{
+				box.min = Vector3Min(box.min, meshBox.min);
+				box.max = Vector3Max(box.max, meshBox.max);
+			}
+		}
+		m_spinCenter = Vector3Scale(Vector3Add(box.min, box.max), 0.5f);
+		m_spinCenterModel = &model;
+	}
+
+	// Every object of this shape turns in step, from the same clock.
+	const double seconds = GetTime();
+	const Vector3 axes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+	Matrix spin = MatrixIdentity();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (!m_spinEnabled[axis])
+			continue;
+		const float degrees = static_cast<float>(std::fmod(m_spinSpeed[axis] * seconds, 360.0));
+		spin = MatrixMultiply(spin, MatrixRotate(axes[axis], degrees * DEG2RAD));
+	}
+
+	const Matrix toCenter = MatrixTranslate(-m_spinCenter.x, -m_spinCenter.y, -m_spinCenter.z);
+	const Matrix fromCenter = MatrixTranslate(m_spinCenter.x, m_spinCenter.y, m_spinCenter.z);
+	return MatrixMultiply(MatrixMultiply(toCenter, spin), fromCenter);
+}
+
+std::string ShapeData::SpinToken() const
+{
+	bool changed = HasSpin();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (m_spinSpeed[axis] != kDefaultSpinSpeed)
+			changed = true;
+	}
+	if (!changed)
+		return "";
+
+	std::ostringstream out;
+	out << "spin:";
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (axis > 0)
+			out << ",";
+		out << (m_spinEnabled[axis] ? 1 : 0) << "," << m_spinSpeed[axis];
+	}
+	return out.str();
+}
+
+void ShapeData::ParseSpinToken(const std::string& token)
+{
+	std::string values = token.substr(5);
+	std::replace(values.begin(), values.end(), ',', ' ');
+	std::istringstream in(values);
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		int enabled = 0;
+		float speed = kDefaultSpinSpeed;
+		if (!(in >> enabled >> speed))
+			break;
+		m_spinEnabled[axis] = (enabled != 0);
+		m_spinSpeed[axis] = speed;
+	}
 }
 
 void ShapeData::ResetTopTextureRect()
@@ -1374,7 +1460,12 @@ void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vecto
 	if (g_meshIdAlphaCutoffLoc >= 0)
 		SetShaderValue(g_meshIdShader, g_meshIdAlphaCutoffLoc, &cutoff, SHADER_UNIFORM_FLOAT);
 
+	// Same spin as the color pass, so clicks land on the turning model.
+	const Matrix unspunTransform = model.transform;
+	if (HasSpin())
+		model.transform = MatrixMultiply(GetSpinMatrix(model), model.transform);
 	DrawModelEx(model, finalPos, { 0, 1, 0 }, yaw, finalScale, idColor);
+	model.transform = unspunTransform;
 
 	cutoff = 0.5f;
 	if (g_meshIdAlphaCutoffLoc >= 0)
@@ -1663,6 +1754,12 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		}
 		Model& model = m_customMesh->GetModel();
 
+		// Mesh spin turns the model in its own space for this draw only; every
+		// pass below (fill, glass, outline) picks it up from model.transform.
+		const Matrix unspunTransform = model.transform;
+		if (HasSpin())
+			model.transform = MatrixMultiply(GetSpinMatrix(model), model.transform);
+
 		// Remap authored model PNG → palette index map so water/fire glisten via
 		// the same runtime LUT as 2D flats (shape 719 trough, etc.).
 		// Shape editor can disable m_modelPaletteCycle when remap looks wrong.
@@ -1917,6 +2014,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			// Screen-space mode: fill only; borders come from the ID post-pass.
 			drawMeshFill();
 		}
+		model.transform = unspunTransform;
 		break;
 	}
 

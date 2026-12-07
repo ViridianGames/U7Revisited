@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"bridge_214x00"
+			"name":"bridge_214x00.001"
 		}
 	],
 	"materials":[
@@ -34,7 +34,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Cube.005",
+			"name":"Cube.001",
 			"primitives":[
 				{
 					"attributes":{
@@ -57,15 +57,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"bridge212_214",
-			"uri":"bridge212_214.png"
+			"name":"bridge_212_214",
+			"uri":"bridge_212_214.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":93,
+			"count":107,
 			"max":[
 				2,
 				5.005815029144287,
@@ -81,13 +81,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":93,
+			"count":107,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":93,
+			"count":107,
 			"type":"VEC2"
 		},
 		{
@@ -100,26 +100,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":1116,
+			"byteLength":1284,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1116,
-			"byteOffset":1116,
+			"byteLength":1284,
+			"byteOffset":1284,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":744,
-			"byteOffset":2232,
+			"byteLength":856,
+			"byteOffset":2568,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":384,
-			"byteOffset":2976,
+			"byteOffset":3424,
 			"target":34963
 		}
 	],
@@ -131,7 +131,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":3360,
+			"byteLength":3808,
 			"uri":"bridge_214x00.bin"
 		}
 	]

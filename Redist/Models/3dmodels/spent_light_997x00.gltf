@@ -1,8 +1,11 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
+	"extensionsUsed":[
+		"KHR_materials_sheen"
+	],
 	"scene":0,
 	"scenes":[
 		{
@@ -15,13 +18,23 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"spent_light_997x00"
+			"name":"spent_light_997x00.001"
 		}
 	],
 	"materials":[
 		{
 			"alphaMode":"BLEND",
 			"doubleSided":true,
+			"extensions":{
+				"KHR_materials_sheen":{
+					"sheenColorFactor":[
+						1.0,
+						1.0,
+						1.0
+					],
+					"sheenRoughnessFactor":0.19620254635810852
+				}
+			},
 			"name":"336Light",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
@@ -34,7 +47,7 @@
 	],
 	"meshes":[
 		{
-			"name":"spent_light_997x00",
+			"name":"Cylinder.037",
 			"primitives":[
 				{
 					"attributes":{
@@ -57,8 +70,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"336light_source",
-			"uri":"336light_source.png"
+			"name":"candle_336",
+			"uri":"candle_336.png"
 		}
 	],
 	"accessors":[
@@ -67,14 +80,14 @@
 			"componentType":5126,
 			"count":66,
 			"max":[
-				0.10855600237846375,
-				0.2226320058107376,
-				0.11122100055217743
+				0.10855616629123688,
+				0.22263211011886597,
+				0.11122147738933563
 			],
 			"min":[
-				-0.13214999437332153,
-				0.0062219914980232716,
-				-0.11159001290798187
+				-0.13215035200119019,
+				0.0062223076820373535,
+				-0.11159045994281769
 			],
 			"type":"VEC3"
 		},

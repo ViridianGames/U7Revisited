@@ -1,8 +1,11 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
+	"extensionsUsed":[
+		"KHR_materials_sheen"
+	],
 	"scene":0,
 	"scenes":[
 		{
@@ -15,12 +18,23 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"candle_336x02"
+			"name":"candle_336x02.001"
 		}
 	],
 	"materials":[
 		{
+			"alphaMode":"BLEND",
 			"doubleSided":true,
+			"extensions":{
+				"KHR_materials_sheen":{
+					"sheenColorFactor":[
+						1.0,
+						1.0,
+						1.0
+					],
+					"sheenRoughnessFactor":0.19620254635810852
+				}
+			},
 			"name":"336Light",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
@@ -29,29 +43,11 @@
 				"metallicFactor":0,
 				"roughnessFactor":0.5
 			}
-		},
-		{
-			"alphaMode":"BLEND",
-			"doubleSided":true,
-			"name":"glass",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					1,
-					1,
-					1,
-					0.2772729992866516
-				],
-				"baseColorTexture":{
-					"index":1
-				},
-				"metallicFactor":0,
-				"roughnessFactor":0.5
-			}
 		}
 	],
 	"meshes":[
 		{
-			"name":"candle_336x02",
+			"name":"Cylinder.037",
 			"primitives":[
 				{
 					"attributes":{
@@ -61,15 +57,6 @@
 					},
 					"indices":3,
 					"material":0
-				},
-				{
-					"attributes":{
-						"POSITION":4,
-						"NORMAL":5,
-						"TEXCOORD_0":6
-					},
-					"indices":7,
-					"material":1
 				}
 			]
 		}
@@ -78,146 +65,78 @@
 		{
 			"sampler":0,
 			"source":0
-		},
-		{
-			"sampler":1,
-			"source":0
 		}
 	],
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"336light_source",
-			"uri":"336light_source.png"
+			"name":"candle_336",
+			"uri":"candle_336.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":160,
+			"count":296,
 			"max":[
-				0.16295747458934784,
-				0.5088849067687988,
-				0.1719784140586853
+				0.1899067461490631,
+				0.9878754615783691,
+				0.2004062831401825
 			],
 			"min":[
-				-0.16330759227275848,
-				0.018204988911747932,
-				-0.17218142747879028
+				-0.19025729596614838,
+				0.018205462023615837,
+				-0.2006092220544815
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":160,
+			"count":296,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":160,
+			"count":296,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5123,
-			"count":258,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":4,
-			"componentType":5126,
-			"count":170,
-			"max":[
-				0.18905861675739288,
-				0.9117721319198608,
-				0.20040607452392578
-			],
-			"min":[
-				-0.1911054104566574,
-				0.2287154644727707,
-				-0.20060893893241882
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":5,
-			"componentType":5126,
-			"count":170,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":6,
-			"componentType":5126,
-			"count":170,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":7,
-			"componentType":5123,
-			"count":258,
+			"count":468,
 			"type":"SCALAR"
 		}
 	],
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":1920,
+			"byteLength":3552,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1920,
-			"byteOffset":1920,
+			"byteLength":3552,
+			"byteOffset":3552,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1280,
-			"byteOffset":3840,
+			"byteLength":2368,
+			"byteOffset":7104,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":516,
-			"byteOffset":5120,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":2040,
-			"byteOffset":5636,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":2040,
-			"byteOffset":7676,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":1360,
-			"byteOffset":9716,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":516,
-			"byteOffset":11076,
+			"byteLength":936,
+			"byteOffset":9472,
 			"target":34963
 		}
 	],
 	"samplers":[
-		{
-			"magFilter":9728,
-			"minFilter":9984,
-			"wrapS":33071,
-			"wrapT":33071
-		},
 		{
 			"magFilter":9728,
 			"minFilter":9984
@@ -225,7 +144,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":11592,
+			"byteLength":10408,
 			"uri":"candle_336x02.bin"
 		}
 	]

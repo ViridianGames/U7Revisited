@@ -245,6 +245,23 @@ public:
 
 	bool m_meshOutline = true;
 
+	// Mesh spin: each axis (X, Y, Z) can turn on its own, in degrees per second
+	// (negative turns the other way). It turns around the center of the mesh,
+	// in the game and in the shape editor. Saved as an optional "spin:" token.
+	static constexpr float kDefaultSpinSpeed = 90.0f;
+	bool m_spinEnabled[3] = { false, false, false };
+	float m_spinSpeed[3] = { kDefaultSpinSpeed, kDefaultSpinSpeed, kDefaultSpinSpeed };
+
+	bool HasSpin() const;
+	// The spin for this moment, in the mesh's own space (applied before model.transform).
+	Matrix GetSpinMatrix(const Model& model);
+	// "spin:<on>,<speed>,<on>,<speed>,<on>,<speed>" for X, Y, Z.
+	std::string SpinToken() const;
+	void ParseSpinToken(const std::string& token);
+
+	Vector3 m_spinCenter = { 0, 0, 0 };
+	const Model* m_spinCenterModel = nullptr; // the model m_spinCenter was measured from
+
 	std::string m_luaScript;
 
 	// Optional cuboid face source. Empty means the shape/frame sprite.

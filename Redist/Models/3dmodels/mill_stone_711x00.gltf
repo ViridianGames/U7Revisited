@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.3.47",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -14,26 +14,36 @@
 	],
 	"nodes":[
 		{
-			"name":"rotor",
+			"name":"inert",
 			"rotation":[
-				-1.609662518831101e-07,
-				-5.633792987680408e-09,
-				0.7071067690849304,
-				0.7071067690849304
+				-1.4901161193847656e-08,
+				2.4203236748121526e-08,
+				-7.21312664393232e-16,
+				1
 			],
 			"translation":[
+				-0.011944248341023922,
 				0,
-				0.6000000238418579,
-				-0.20000000298023224
+				-0.2732445001602173
 			]
 		},
 		{
-			"name":"inert",
+			"name":"rotor",
 			"rotation":[
-				-8.557136332854043e-09,
-				1.7114272665708086e-08,
-				-2.928983286277023e-16,
+				-6.68520385715965e-08,
+				-1.3306801349699526e-07,
+				0.70710688829422,
+				0.7071066498756409
+			],
+			"scale":[
+				1,
+				0.9999999403953552,
 				1
+			],
+			"translation":[
+				-0.021011989563703537,
+				-0.14651048183441162,
+				-0.2796679735183716
 			]
 		},
 		{
@@ -100,32 +110,32 @@
 			"samplers":[
 				{
 					"input":7,
-					"interpolation":"LINEAR",
+					"interpolation":"STEP",
 					"output":8
 				},
 				{
-					"input":9,
-					"interpolation":"LINEAR",
+					"input":7,
+					"interpolation":"STEP",
+					"output":9
+				},
+				{
+					"input":7,
+					"interpolation":"STEP",
 					"output":10
 				},
 				{
 					"input":7,
-					"interpolation":"LINEAR",
+					"interpolation":"STEP",
 					"output":11
 				},
 				{
-					"input":7,
-					"interpolation":"LINEAR",
-					"output":12
-				},
-				{
-					"input":7,
+					"input":12,
 					"interpolation":"LINEAR",
 					"output":13
 				},
 				{
 					"input":7,
-					"interpolation":"LINEAR",
+					"interpolation":"STEP",
 					"output":14
 				}
 			]
@@ -134,7 +144,7 @@
 	"materials":[
 		{
 			"doubleSided":true,
-			"name":"Material.001",
+			"name":"Material.003",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
 					"index":0
@@ -171,8 +181,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"mill-stone",
-			"uri":"mill_stone_711.png"
+			"name":"711mill_stone",
+			"uri":"711mill_stone.png"
 		}
 	],
 	"skins":[
@@ -189,41 +199,41 @@
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":433,
+			"count":486,
 			"max":[
-				0.699999988079071,
-				0.8799999356269836,
-				1
+				1.7413374185562134,
+				2.458508253097534,
+				2.7048466205596924
 			],
 			"min":[
-				-0.699999988079071,
-				0,
-				-1
+				-1.7621933221817017,
+				-0.0023386781103909016,
+				-2.3001973628997803
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":433,
+			"count":486,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":433,
+			"count":486,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5121,
-			"count":433,
+			"count":486,
 			"type":"VEC4"
 		},
 		{
 			"bufferView":4,
 			"componentType":5126,
-			"count":433,
+			"count":486,
 			"type":"VEC4"
 		},
 		{
@@ -259,20 +269,14 @@
 		{
 			"bufferView":9,
 			"componentType":5126,
-			"count":217,
-			"max":[
-				9
-			],
-			"min":[
-				0
-			],
-			"type":"SCALAR"
+			"count":2,
+			"type":"VEC4"
 		},
 		{
 			"bufferView":10,
 			"componentType":5126,
-			"count":217,
-			"type":"VEC4"
+			"count":2,
+			"type":"VEC3"
 		},
 		{
 			"bufferView":11,
@@ -283,13 +287,19 @@
 		{
 			"bufferView":12,
 			"componentType":5126,
-			"count":2,
-			"type":"VEC3"
+			"count":217,
+			"max":[
+				9
+			],
+			"min":[
+				0
+			],
+			"type":"SCALAR"
 		},
 		{
 			"bufferView":13,
 			"componentType":5126,
-			"count":2,
+			"count":217,
 			"type":"VEC4"
 		},
 		{
@@ -302,95 +312,95 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":5196,
+			"byteLength":5832,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":5196,
-			"byteOffset":5196,
+			"byteLength":5832,
+			"byteOffset":5832,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":3464,
-			"byteOffset":10392,
+			"byteLength":3888,
+			"byteOffset":11664,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1732,
-			"byteOffset":13856,
+			"byteLength":1944,
+			"byteOffset":15552,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":6928,
-			"byteOffset":15588,
+			"byteLength":7776,
+			"byteOffset":17496,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":1980,
-			"byteOffset":22516,
+			"byteOffset":25272,
 			"target":34963
 		},
 		{
 			"buffer":0,
 			"byteLength":128,
-			"byteOffset":24496
+			"byteOffset":27252
 		},
 		{
 			"buffer":0,
 			"byteLength":8,
-			"byteOffset":24624
+			"byteOffset":27380
 		},
 		{
 			"buffer":0,
 			"byteLength":24,
-			"byteOffset":24632
-		},
-		{
-			"buffer":0,
-			"byteLength":868,
-			"byteOffset":24656
-		},
-		{
-			"buffer":0,
-			"byteLength":3472,
-			"byteOffset":25524
-		},
-		{
-			"buffer":0,
-			"byteLength":24,
-			"byteOffset":28996
-		},
-		{
-			"buffer":0,
-			"byteLength":24,
-			"byteOffset":29020
+			"byteOffset":27388
 		},
 		{
 			"buffer":0,
 			"byteLength":32,
-			"byteOffset":29044
+			"byteOffset":27412
 		},
 		{
 			"buffer":0,
 			"byteLength":24,
-			"byteOffset":29076
+			"byteOffset":27444
+		},
+		{
+			"buffer":0,
+			"byteLength":24,
+			"byteOffset":27468
+		},
+		{
+			"buffer":0,
+			"byteLength":868,
+			"byteOffset":27492
+		},
+		{
+			"buffer":0,
+			"byteLength":3472,
+			"byteOffset":28360
+		},
+		{
+			"buffer":0,
+			"byteLength":24,
+			"byteOffset":31832
 		}
 	],
 	"samplers":[
 		{
-			"magFilter":9729,
-			"minFilter":9987
+			"magFilter":9728,
+			"minFilter":9984
 		}
 	],
 	"buffers":[
 		{
-			"byteLength":29100,
+			"byteLength":31856,
 			"uri":"mill_stone_711x00.bin"
 		}
 	]

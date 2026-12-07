@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"bed_696x11"
+			"name":"bed_696x11.001"
 		}
 	],
 	"materials":[
@@ -34,16 +34,15 @@
 	],
 	"meshes":[
 		{
-			"name":"Cube.024",
+			"name":"Cube.014",
 			"primitives":[
 				{
 					"attributes":{
 						"POSITION":0,
 						"NORMAL":1,
-						"TEXCOORD_0":2,
-						"TANGENT":3
+						"TEXCOORD_0":2
 					},
-					"indices":4,
+					"indices":3,
 					"material":0
 				}
 			]
@@ -58,15 +57,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"696bed_",
-			"uri":"696bed_.png"
+			"name":"bed_696",
+			"uri":"bed_696.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":669,
+			"count":651,
 			"max":[
 				2.5999999046325684,
 				1.71999990940094,
@@ -82,23 +81,17 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":669,
+			"count":651,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":669,
+			"count":651,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
-			"componentType":5126,
-			"count":669,
-			"type":"VEC4"
-		},
-		{
-			"bufferView":4,
 			"componentType":5123,
 			"count":1710,
 			"type":"SCALAR"
@@ -107,32 +100,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":8028,
+			"byteLength":7812,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":8028,
-			"byteOffset":8028,
+			"byteLength":7812,
+			"byteOffset":7812,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":5352,
-			"byteOffset":16056,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":10704,
-			"byteOffset":21408,
+			"byteLength":5208,
+			"byteOffset":15624,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":3420,
-			"byteOffset":32112,
+			"byteOffset":20832,
 			"target":34963
 		}
 	],
@@ -144,7 +131,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":35532,
+			"byteLength":24252,
 			"uri":"bed_696x11.bin"
 		}
 	]

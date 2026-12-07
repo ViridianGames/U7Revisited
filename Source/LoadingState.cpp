@@ -2544,6 +2544,18 @@ void LoadingState::CreateObjectTable()
 		}
 	}
 
+	// After the 1024 entries, TFA.DAT holds a 4-bit animation type per shape:
+	// low nibble for the even shape, high nibble for the odd one.
+	{
+		unsigned char animTypes[512] = {};
+		tfafile.read((char*)animTypes, sizeof(animTypes));
+		for (int i = 0; i < 1024; ++i)
+		{
+			const unsigned char b = animTypes[i / 2];
+			g_objectDataTable[i].m_tfaAnimType = (i % 2) ? (b >> 4) : (b & 0x0F);
+		}
+	}
+
 	// Door flags are parsed from TFA data (bit 5 of byte 1); 828/845 forced above.
 
 	wgtvolfile.close();

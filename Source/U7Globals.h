@@ -355,6 +355,10 @@ struct ObjectData
 	bool m_hasSoundEffect;
 	bool m_rotatable;
 	bool m_isAnimated;
+	// Animation type from the table after the 1024 TFA entries (0-15; 0 = plain
+	// loop). Exult's Animation_info::create_from_tfa turns these into rules.
+	// Only type 11 is used so far: frame 0 rests, frames 1..n-1 loop.
+	int m_tfaAnimType = 0;
 	bool m_isNotWalkable;
 	bool m_isWater;
 	float m_height;

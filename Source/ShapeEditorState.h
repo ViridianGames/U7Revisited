@@ -24,7 +24,8 @@ public:
    virtual void OnEnter();
    virtual void OnExit();
 
-   int SetupCommonGui(Gui* gui);
+   // meshSpin adds the Mesh panel's spin rows under "Rot:".
+   int SetupCommonGui(Gui* gui, bool meshSpin = false);
    void SetupBboardGui();
    void SetupFlatGui();
    void SetupCuboidGui();
@@ -86,6 +87,9 @@ public:
    std::string m_lastCuboidTextureSearch;
 
    // DEEP BREATH
+
+   // Elements per mesh spin row (see GE_SPINXCHECKBOX).
+   static constexpr int kSpinRowElements = 5;
 
    enum GuiElements
    {
@@ -233,6 +237,24 @@ public:
 
       GE_MODELPALETTECYCLECHECKBOX,
       GE_MODELPALETTECYCLETEXTAREA,
+
+      // Mesh spin: one row per axis (X, Y, Z), kSpinRowElements elements each,
+      // in this order: checkbox, label, slower, speed, faster.
+      GE_SPINXCHECKBOX,
+      GE_SPINXTEXTAREA,
+      GE_SPINXSLOWERBUTTON,
+      GE_SPINXSPEEDTEXTAREA,
+      GE_SPINXFASTERBUTTON,
+      GE_SPINYCHECKBOX,
+      GE_SPINYTEXTAREA,
+      GE_SPINYSLOWERBUTTON,
+      GE_SPINYSPEEDTEXTAREA,
+      GE_SPINYFASTERBUTTON,
+      GE_SPINZCHECKBOX,
+      GE_SPINZTEXTAREA,
+      GE_SPINZSLOWERBUTTON,
+      GE_SPINZSPEEDTEXTAREA,
+      GE_SPINZFASTERBUTTON,
 
       GE_JUMPTOINSTANCE,
 

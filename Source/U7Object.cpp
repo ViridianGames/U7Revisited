@@ -5523,6 +5523,20 @@ void U7Object::InteractiveDraw()
 				m_fireFieldPlayStartup, m_fireFieldAnimStart, frames, frames / 2);
 		}
 		else if (m_animMode == ObjectAnimMode::Auto
+			&& m_objectData->m_isAnimated && animFrames > 2
+			&& m_objectData->m_tfaAnimType == 11)
+		{
+			// TFA animation type 11 (shafts 862/880, mill saw 933): frame 0 is the
+			// resting frame and never advances; frames 1..n-1 loop among
+			// themselves and never return to 0 (Exult: freeze_first 0, recycle n-1).
+			if (m_Frame != 0)
+			{
+				const float timePerFrame = 1.0f / 8.0f;
+				currentFrame = 1 + static_cast<int>((static_cast<unsigned int>(float(GetTime()) / timePerFrame)
+					+ (unsigned)m_animFrameOffset) % (unsigned)(animFrames - 1));
+			}
+		}
+		else if (m_animMode == ObjectAnimMode::Auto
 			&& m_objectData->m_isAnimated && animFrames > 1
 			// Flag cloth: flutter is the shared glTF idle, scaled by wind — do not
 			// cycle TFA frames (all frames share one mesh; cycling looked like the

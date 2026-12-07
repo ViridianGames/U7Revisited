@@ -1030,6 +1030,11 @@ void ShapeEditorState::Update()
 				shapeData.m_meshOutline = frame0Data.m_meshOutline;
 				shapeData.m_modelPaletteCycle = frame0Data.m_modelPaletteCycle;
 				shapeData.ResetModelPaletteIndexCache();
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					shapeData.m_spinEnabled[axis] = frame0Data.m_spinEnabled[axis];
+					shapeData.m_spinSpeed[axis] = frame0Data.m_spinSpeed[axis];
+				}
 
 				shapeData.m_useShapePointer = frame0Data.m_useShapePointer;
 				shapeData.m_pointerShape = frame0Data.m_pointerShape;
@@ -1659,6 +1664,45 @@ void ShapeEditorState::Update()
 			if (m_currentGui->GetActiveElementID() == GE_TWEAKROTATIONMINUSBUTTON)
 			{
 				applyRot(+1.0f);
+			}
+		}
+	}
+
+	// Mesh spin rows: checkbox turns an axis on or off; arrows change its speed
+	// by 5 degrees/second per click, or 1 per frame while Shift is held.
+	if (m_currentGui == m_meshGui.get())
+	{
+		const bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const int id = GE_SPINXCHECKBOX + axis * kSpinRowElements;
+			if (m_currentGui->GetActiveElementID() == id)
+			{
+				somethingChanged = true;
+				shapeData.m_spinEnabled[axis] = m_currentGui->GetActiveElement()->m_Selected;
+			}
+
+			float delta = 0;
+			if (shiftHeld)
+			{
+				auto slower = m_currentGui->GetElement(id + 2);
+				auto faster = m_currentGui->GetElement(id + 4);
+				if (slower && slower->m_Down)
+					delta -= 1.0f;
+				if (faster && faster->m_Down)
+					delta += 1.0f;
+			}
+			else
+			{
+				if (m_currentGui->GetActiveElementID() == id + 2)
+					delta -= 5.0f;
+				if (m_currentGui->GetActiveElementID() == id + 4)
+					delta += 5.0f;
+			}
+			if (delta != 0)
+			{
+				somethingChanged = true;
+				shapeData.m_spinSpeed[axis] = Clamp(shapeData.m_spinSpeed[axis] + delta, -720.0f, 720.0f);
 			}
 		}
 	}
@@ -2380,6 +2424,15 @@ void ShapeEditorState::Update()
 	{
 		m_currentGui->GetElement(GE_MESHOUTLINECHECKBOX)->m_Selected = shapeData.m_meshOutline;
 		m_currentGui->GetElement(GE_MODELPALETTECYCLECHECKBOX)->m_Selected = shapeData.m_modelPaletteCycle;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const int id = GE_SPINXCHECKBOX + axis * kSpinRowElements;
+			m_currentGui->GetElement(id)->m_Selected = shapeData.m_spinEnabled[axis];
+			out.str("");
+			out.precision(0);
+			out << std::fixed << shapeData.m_spinSpeed[axis];
+			m_currentGui->GetElement(id + 3)->m_String = out.str() + "/s";
+		}
 		std::string newStr = g_shapeTable[m_currentShape][m_currentFrame].m_customMeshName.substr(16);
 		m_currentGui->GetElement(GE_MODELNAMETEXTAREA)->m_String = newStr;
 	}
@@ -2998,7 +3051,10 @@ void ShapeEditorState::SetupMeshGui()
 
 	m_meshGui->AddOctagonBox(GE_PANELBORDER, 0, 0, 120, 360, g_Borders);
 
-	int y = SetupCommonGui(m_meshGui.get());
+	int y = SetupCommonGui(m_meshGui.get(), true);
+
+	for (int axis = 0; axis < 3; ++axis)
+		m_meshGui->GetElement(GE_SPINXCHECKBOX + axis * kSpinRowElements)->m_Selected = shapeData.m_spinEnabled[axis];
 
 	//  Mesh specific setup
 
@@ -3088,7 +3144,7 @@ void ShapeEditorState::SetupDontDrawGui()
 	m_dontDrawGui->GetElement(GE_CURRENTDRAWTYPETEXTAREA)->m_String = "Don't Draw";
 }
 
-int ShapeEditorState::SetupCommonGui(Gui* gui)
+int ShapeEditorState::SetupCommonGui(Gui* gui, bool meshSpin)
 {
 	int yoffset = 13;
 	int y = 4;
@@ -3169,6 +3225,22 @@ int ShapeEditorState::SetupCommonGui(Gui* gui)
 	gui->AddIconButton(GE_TWEAKROTATIONPLUSBUTTON, 62, y, g_LeftArrow);
 	gui->AddTextArea(GE_TWEAKROTATIONTEXTAREA, g_guiFont.get(), " ", 71, y);
 	gui->AddIconButton(GE_TWEAKROTATIONMINUSBUTTON, 110, y, g_RightArrow);
+
+	if (meshSpin)
+	{
+		// One row per axis: the checkbox turns the spin on, the arrows set its speed.
+		static const char* kSpinLabels[3] = { "Spin X", "Spin Y", "Spin Z" };
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			y += yoffset;
+			const int id = GE_SPINXCHECKBOX + axis * kSpinRowElements;
+			gui->AddCheckBox(id, 4, y, g_guiFont->baseSize, g_guiFont->baseSize);
+			gui->AddTextArea(id + 1, g_guiFont.get(), kSpinLabels[axis], 22, y);
+			gui->AddIconButton(id + 2, 62, y, g_LeftArrow);
+			gui->AddTextArea(id + 3, g_guiFont.get(), " ", 71, y);
+			gui->AddIconButton(id + 4, 110, y, g_RightArrow);
+		}
+	}
 
 	y += yoffset;
 	AddAutoStretchButton(gui, GE_JUMPTOINSTANCE, 8, y - 2, "Jump To Instance", g_guiFont.get());

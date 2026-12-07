@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,12 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"Alchemist_device_177x00",
-			"translation":[
-				-1.7964868545532227,
-				0,
-				-1.4582085609436035
-			]
+			"name":"alchemist_device_177x00.001"
 		}
 	],
 	"materials":[
@@ -54,7 +49,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Alchemist_device_177x00.001",
+			"name":"Alchemist_device_177x00.002",
 			"primitives":[
 				{
 					"attributes":{
@@ -86,15 +81,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"177alchemist_device",
-			"uri":"177alchemist_device.png"
+			"name":"alchemist_device_177",
+			"uri":"alchemist_device_177.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":368,
+			"count":396,
 			"max":[
 				0.9824605584144592,
 				0.8591569066047668,
@@ -110,13 +105,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":368,
+			"count":396,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":368,
+			"count":396,
 			"type":"VEC2"
 		},
 		{
@@ -128,7 +123,7 @@
 		{
 			"bufferView":4,
 			"componentType":5126,
-			"count":657,
+			"count":932,
 			"max":[
 				1.3103530406951904,
 				1.7565295696258545,
@@ -144,13 +139,13 @@
 		{
 			"bufferView":5,
 			"componentType":5126,
-			"count":657,
+			"count":932,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":6,
 			"componentType":5126,
-			"count":657,
+			"count":932,
 			"type":"VEC2"
 		},
 		{
@@ -163,50 +158,50 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":4416,
+			"byteLength":4752,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":4416,
-			"byteOffset":4416,
+			"byteLength":4752,
+			"byteOffset":4752,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":2944,
-			"byteOffset":8832,
+			"byteLength":3168,
+			"byteOffset":9504,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":1836,
-			"byteOffset":11776,
+			"byteOffset":12672,
 			"target":34963
 		},
 		{
 			"buffer":0,
-			"byteLength":7884,
-			"byteOffset":13612,
+			"byteLength":11184,
+			"byteOffset":14508,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":7884,
-			"byteOffset":21496,
+			"byteLength":11184,
+			"byteOffset":25692,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":5256,
-			"byteOffset":29380,
+			"byteLength":7456,
+			"byteOffset":36876,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":4488,
-			"byteOffset":34636,
+			"byteOffset":44332,
 			"target":34963
 		}
 	],
@@ -218,7 +213,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":39124,
+			"byteLength":48820,
 			"uri":"alchemist_device_177x00.bin"
 		}
 	]
