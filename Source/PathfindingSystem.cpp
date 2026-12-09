@@ -4258,8 +4258,31 @@ bool PathfindingSystem::IsDoorClosed(const U7Object* door)
 	}
 
 	// Walls are tall ground solids, stamped impassable in the ground-cost map.
-	return !g_pathfindingSystem->IsGroundTerrainWalkable(beforeX, beforeZ)
-		&& !g_pathfindingSystem->IsGroundTerrainWalkable(afterX, afterZ);
+	// In a double door one side of each leaf is the other leaf, not a wall, so
+	// a closed leaf lying in line with this one counts as blocking that side.
+	const bool horizontal = w > d;
+	auto sideBlocked = [&](int x, int z)
+	{
+		if (!g_pathfindingSystem->IsGroundTerrainWalkable(x, z))
+			return true;
+		for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(x, z))
+		{
+			const U7Object* other = ov.obj;
+			if (!other || other == door || !other->m_objectData || !other->m_objectData->m_isDoor)
+				continue;
+			const int ow = std::max(1, (int)other->m_objectData->m_width);
+			const int od = std::max(1, (int)other->m_objectData->m_depth);
+			if ((ow > od) != horizontal)
+				continue;
+			// Same wall line: a horizontal leaf shares the row, a vertical one the column.
+			const int otx = (int)floorf(other->m_Pos.x);
+			const int otz = (int)floorf(other->m_Pos.z);
+			if (horizontal ? otz == tz : otx == tx)
+				return true;
+		}
+		return false;
+	};
+	return sideBlocked(beforeX, beforeZ) && sideBlocked(afterX, afterZ);
 }
 
 bool PathfindingSystem::CanAgentOpenDoors(const U7Object* agent)

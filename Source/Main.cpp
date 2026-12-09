@@ -220,6 +220,11 @@ int main(int argv, char** argc)
          g_paletteSamplerLoc = GetShaderLocation(g_paletteShader, "texture1");
       }
 
+      g_flatLitShader = LoadShader("Data/Shaders/flatLit.vs", "Data/Shaders/flatLit.fs");
+      g_flatLitPaletteShader = LoadShader("Data/Shaders/flatLit.vs", "Data/Shaders/flatLitPalette.fs");
+      if (g_flatLitShader.id == 0 || g_flatLitPaletteShader.id == 0)
+         Log("ERROR: Failed to load flatLit shaders; ground flats fall back to one light level");
+
       g_meshIdShader = LoadShader(NULL, "Data/Shaders/meshId.fs");
       g_meshIdAlphaCutoffLoc = GetShaderLocation(g_meshIdShader, "alphaCutoff");
       {

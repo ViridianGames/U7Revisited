@@ -22,7 +22,7 @@ function object_lever_0246(eventid, objectref)
     elseif var_0000 == 0 then
         -- call [0001] (081DH, unmapped)
         play_sound_effect(28, objectref)
-        if utility_position_0797(7, 0, 3, 1, 250, objectref) then
+        if utility_position_0797(7, 0, -3, 1, 250, objectref) then
             -- call [0002] (081EH, unmapped)
             door_paired_stub_0798(7, 0, 0, 1, 392, 2, 0, 225, objectref)
             set_object_quality(objectref, 30)

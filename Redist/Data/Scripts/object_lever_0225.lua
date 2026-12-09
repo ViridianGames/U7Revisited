@@ -24,7 +24,7 @@ function object_lever_0225(eventid, objectref)
         play_sound_effect(28, objectref)
         if utility_position_0797(7, 0, 0, 1, 392, objectref) then
             -- call [0002] (081EH, unmapped)
-            door_paired_stub_0798(7, 0, 3, 1, 250, 2, 0, 246, objectref)
+            door_paired_stub_0798(7, 0, -3, 1, 250, 2, 0, 246, objectref)
             set_object_quality(objectref, 30)
         else
             -- call [0003] (0818H, unmapped)

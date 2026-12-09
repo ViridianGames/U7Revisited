@@ -2537,13 +2537,10 @@ void LoadingState::CreateObjectTable()
 		// shapeType — that field is only 0–15, so a "< 150" clear wiped walls
 		// and made pathfinding treat them as air while movement still collided.
 
-		// Secret doors (828 closed / 845 open) look like walls in TFA and often
-		// lack the door bit — force it so double-click + pathfinding treat them
-		// like normal doors when opened/closed via set_object_shape.
-		if (i == 828 || i == 845)
-		{
-			g_objectDataTable[i].m_isDoor = true;
-		}
+		// Secret walls 845/828 have no door bit in TFA and are solid, as in the
+		// original: one footprint fills the doorway and the other lies beside it,
+		// so the lever's shape swap is what opens the way. Flagging them as doors
+		// made every frame walk-through, since unlocked doors are pathable.
 	}
 
 	// After the 1024 entries, TFA.DAT holds a 4-bit animation type per shape:
@@ -2558,7 +2555,7 @@ void LoadingState::CreateObjectTable()
 		}
 	}
 
-	// Door flags are parsed from TFA data (bit 5 of byte 1); 828/845 forced above.
+	// Door flags are parsed from TFA data (bit 5 of byte 1).
 
 	wgtvolfile.close();
 	tfafile.close();

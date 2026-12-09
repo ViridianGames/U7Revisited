@@ -418,12 +418,19 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	// Lift flats above coplanar wall-tops/floors. The old y*1.01 lift was only
 	// ~0.04 at roof height and still lost depth tests along alpha-tested edges
 	// in locked isometric view (see-through cracks that shift while orbiting).
+	// Ground-level flats (surf, delta, paths) sit almost on the terrain. The
+	// flats pass draws with polygon offset and no depth write, so a hair of lift
+	// is enough, and the old 0.14 lift showed as parallax against the ground
+	// tiles when the camera turned.
 	float y = objectPos.y;
 	if (y <= 0.0f)
 	{
-		y = 0.02f; // avoid z-fighting with terrain
+		y = 0.01f;
 	}
-	y += 0.12f;
+	else
+	{
+		y += 0.12f;
+	}
 	y += m_TweakPos.y;
 
 	if (!m_hasHotspot)
@@ -437,14 +444,16 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	}
 
 	// Hotspot-stable upper-left: same xleft/yabove => same texture top-left in world XZ.
-	// Anchor matches the legacy flat offset of +1 tile (no extra 1-pixel world nudge).
-	// Frame canvas size is still W1+W2+1 / H1+H2+1 from SHAPES.VGA (standard U7); that +1
-	// is the hotspot pixel itself, not an extra drawn column we should shift in world space.
+	// The hotspot pixel is the last pixel of the object's tile, so it spans
+	// [tile + 7/8, tile + 1) and the canvas's left edge lies xleft + 1 pixels
+	// before tile + 1. Using xleft alone drew every flat one pixel east and
+	// south of the ground tiles (an 8x8 tile came out at [x + 1/8, x + 9/8)).
+	// This matches the legacy size-based anchor for full-canvas frames.
 	constexpr float kPx = 1.0f / 8.0f;
 	const float hotWorldX = objectPos.x + m_TweakPos.x + 1.0f;
 	const float hotWorldZ = objectPos.z + m_TweakPos.z + 1.0f;
-	const float topLeftX = hotWorldX - static_cast<float>(m_xleft) * kPx;
-	const float topLeftZ = hotWorldZ - static_cast<float>(m_yabove) * kPx;
+	const float topLeftX = hotWorldX - static_cast<float>(m_xleft + 1) * kPx;
+	const float topLeftZ = hotWorldZ - static_cast<float>(m_yabove + 1) * kPx;
 
 	return Vector3{
 		topLeftX,
@@ -1391,6 +1400,19 @@ void ShapeData::DrawFlatModel(const Vector3& finalPos, float rotation, const Vec
 	}
 }
 
+bool ShapeData::CanDrawCellLitFlat() const
+{
+	if (m_drawType != ShapeDrawType::OBJECT_DRAW_FLAT && m_drawType != ShapeDrawType::OBJECT_DRAW_ANIMFLAT)
+		return false;
+	if (m_hasPaletteAnim && g_paletteSystemReady)
+		return true;
+	// RGB art: plain flats only (the animflat UV strip and the caltrop ghost
+	// keep their own paths), and only once the texture is loaded.
+	return m_drawType == ShapeDrawType::OBJECT_DRAW_FLAT
+		&& m_texture != nullptr
+		&& !(m_shape == kCaltropShape && m_frame == kCaltropFrame);
+}
+
 bool ShapeData::GetMeshWorldBounds(const Vector3& pos, BoundingBox& out)
 {
 	if (!m_isValid || m_customMesh == nullptr ||
@@ -1680,6 +1702,43 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		Vector3 flatScaling{};
 		float flatRotation = 0.f;
 		GetFlatDrawTransform(pos, angle, scaling, finalPos, flatScaling, flatRotation);
+
+		// Ground flats lit per tile: the shader looks up the terrain light cell
+		// under each pixel, so a rug or delta gets the same falloff as the ground.
+		// The caller passes color without lighting while g_flatCellLighting is set.
+		const bool paletteArt = m_hasPaletteAnim && g_paletteSystemReady;
+		const Shader litShader = paletteArt ? g_flatLitPaletteShader : g_flatLitShader;
+		if (g_flatCellLighting && g_Terrain && g_Terrain->m_lightTexture.id > 0
+			&& litShader.id > 0 && CanDrawCellLitFlat())
+		{
+			Material& mat = m_flatModel->GetModel().materials[0];
+			const Shader prevShader = mat.shader;
+			const Texture2D prevDiffuse = mat.maps[MATERIAL_MAP_DIFFUSE].texture;
+			const Texture2D prevSpecular = mat.maps[MATERIAL_MAP_SPECULAR].texture;
+			const Texture2D prevNormal = mat.maps[MATERIAL_MAP_NORMAL].texture;
+
+			mat.shader = litShader;
+			if (paletteArt)
+			{
+				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_indexTexture;
+				mat.maps[MATERIAL_MAP_SPECULAR].texture = g_paletteTexture;
+			}
+			else
+			{
+				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_texture->m_Texture;
+			}
+			mat.maps[MATERIAL_MAP_NORMAL].texture = g_Terrain->m_lightTexture;
+			g_Terrain->SetFlatLightUniforms(litShader);
+
+			m_flatModel->UpdateFlatUV(0.0f, 1.0f, 0.0f, 1.0f);
+			DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, color);
+
+			mat.shader = prevShader;
+			mat.maps[MATERIAL_MAP_DIFFUSE].texture = prevDiffuse;
+			mat.maps[MATERIAL_MAP_SPECULAR].texture = prevSpecular;
+			mat.maps[MATERIAL_MAP_NORMAL].texture = prevNormal;
+			break;
+		}
 
 		if (m_drawType == ShapeDrawType::OBJECT_DRAW_ANIMFLAT
 			&& m_hasPaletteAnim && g_paletteSystemReady)

@@ -1030,6 +1030,11 @@ extern std::array<Color, 256> g_basePalette;
 extern std::array<Color, 256> g_runtimePalette;
 extern Texture2D g_paletteTexture;
 extern Shader g_paletteShader;
+// Ground flats lit per tile from the terrain light map (RGB and palette-index art).
+extern Shader g_flatLitShader;
+extern Shader g_flatLitPaletteShader;
+// Set by U7Object::Draw while it draws a flat that should use the light map.
+extern bool g_flatCellLighting;
 extern int g_paletteSamplerLoc;
 extern bool g_paletteSystemReady;
 

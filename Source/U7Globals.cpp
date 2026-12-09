@@ -467,6 +467,9 @@ std::array<Color, 256> g_basePalette{};
 std::array<Color, 256> g_runtimePalette{};
 Texture2D g_paletteTexture{};
 Shader g_paletteShader{};
+Shader g_flatLitShader{};
+Shader g_flatLitPaletteShader{};
+bool g_flatCellLighting = false;
 int g_paletteSamplerLoc = -1;
 bool g_paletteSystemReady = false;
 

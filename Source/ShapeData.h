@@ -163,6 +163,8 @@ public:
 	void SetDefaultTexture(Image image);
 	void SetIndexTexture(Image indexImage);
 	bool HasPaletteAnimation() const { return m_hasPaletteAnim; }
+	// Flat or animflat art the flatLit shaders can draw (lit per terrain tile).
+	bool CanDrawCellLitFlat() const;
 	Texture2D* GetIndexTexture() { return m_hasPaletteAnim ? &m_indexTexture : nullptr; }
 
 	Image GetDefaultTextureImage() { return m_texture->m_Image; }

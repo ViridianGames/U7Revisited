@@ -88,7 +88,8 @@ void U7Object::Init(const string& configfile, int unitType, int frame)
 	m_objectData = &g_objectDataTable[m_ObjectType];
 	m_drawType = m_shapeData->GetDrawType();
 	// Desync looping FX so every instance does not pop on the same frame.
-	// Surf tiles stay locked to frame 0 so shoreline strips stay continuous.
+	// Shoreline pieces (surf, delta, waves) are time-synched as in Exult: the
+	// phase is the frame the map placed them at, so neighbouring strips line up.
 	m_animFrameOffset = 0;
 	// TFA ambient props / lit lights loop; craft tools, casino wheels, doors stay
 	// Frozen until a usecode script drives frames.
@@ -96,14 +97,17 @@ void U7Object::Init(const string& configfile, int unitType, int frame)
 	if (m_objectData && m_objectData->m_isAnimated)
 	{
 		const int animFrames = g_shapeTable[m_ObjectType][0].m_numFrames;
-		// Exact TEXT.FLX name "surf" (shoreline strips must stay in phase).
-		const std::string& animName = m_objectData->m_name;
-		const bool isSurf = (animName.size() == 4 &&
-			std::tolower(static_cast<unsigned char>(animName[0])) == 's' &&
-			std::tolower(static_cast<unsigned char>(animName[1])) == 'u' &&
-			std::tolower(static_cast<unsigned char>(animName[2])) == 'r' &&
-			std::tolower(static_cast<unsigned char>(animName[3])) == 'f');
-		if (animFrames > 1 && !isSurf)
+		// Exact TEXT.FLX names of the shoreline animations.
+		std::string animName = m_objectData->m_name;
+		for (char& ch : animName)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		const bool isShoreline = animName == "surf" || animName == "delta" || animName == "waves";
+		if (isShoreline && animFrames > 1)
+		{
+			// Exult FA_TIMESYNCHED: frame = clock + placed frame.
+			m_animFrameOffset = m_Frame % animFrames;
+		}
+		else if (animFrames > 1)
 		{
 			m_animFrameOffset = g_NonVitalRNG
 				? (int)g_NonVitalRNG->RandomRange(0, (unsigned)animFrames - 1)
@@ -5558,7 +5562,13 @@ void U7Object::InteractiveDraw()
 	}
 
 	// Roofs → ambient; wall cuboids → per-face lights; other walls → camera-side.
-	Color renderColor = g_Terrain
+	// Other flats light per tile in their shader (terrain light map), so they
+	// start from white here and keep only tints and fades in the color.
+	const bool cellLitFlat = g_Terrain && m_shapeData
+		&& g_flatLitShader.id > 0 && g_flatLitPaletteShader.id > 0
+		&& m_shapeData->CanDrawCellLitFlat()
+		&& g_Terrain->UsesCellLightingForFlat(this);
+	Color renderColor = (g_Terrain && !cellLitFlat)
 		? g_Terrain->GetLightingForObject(this, g_camera.position)
 		: Color{ 255, 255, 255, 255 };
 
@@ -5656,8 +5666,10 @@ void U7Object::InteractiveDraw()
 			freezeFrame = m_meshPoseFrame;
 		}
 
+		g_flatCellLighting = cellLitFlat;
 		m_shapeData->Draw(m_Pos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
 			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip);
+		g_flatCellLighting = false;
 	}
 }
 

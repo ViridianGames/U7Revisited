@@ -474,6 +474,84 @@ Color Terrain::GetLightingForObject(const U7Object* obj, Vector3 viewPos) const
 	return GetLightingAtWorld(maxTileX, maxTileZ);
 }
 
+void Terrain::UploadLightTexture()
+{
+	if (m_lightTexture.id == 0)
+		return;
+	const int patch = m_allocatedPatchSize;
+	if (patch <= 0 || m_lightTexture.width != patch || m_lightTexture.height != patch)
+		return;
+
+	// Row z, column x holds the light of cell (x, z): same layout as m_cellLighting.
+	static std::vector<Color> pixels;
+	pixels.resize(static_cast<size_t>(patch * patch));
+	for (int z = 0; z < patch; ++z)
+	{
+		for (int x = 0; x < patch; ++x)
+			pixels[static_cast<size_t>(z * patch + x)] = m_cellLighting[x][z];
+	}
+	UpdateTexture(m_lightTexture, pixels.data());
+}
+
+bool Terrain::UsesCellLightingForFlat(const U7Object* obj) const
+{
+	if (!obj || !obj->m_objectData || m_lightTexture.id == 0)
+		return false;
+	const int shapeID = obj->m_shapeData ? obj->m_shapeData->GetShape() : obj->m_ObjectType;
+	// Roofs never pick up local discs (same rule as GetLightingForObject).
+	if (PathfindingSystem::IsRoofShape(shapeID) || NameContainsI(obj->m_objectData->m_name, "roof"))
+		return false;
+	return true;
+}
+
+void Terrain::SetFlatLightUniforms(Shader shader) const
+{
+	// Two flatLit shaders at most; cache their locations by shader id.
+	struct Locs
+	{
+		unsigned int id = 0;
+		int origin = -1;
+		int size = -1;
+		int ambient = -1;
+	};
+	static Locs cache[2];
+	Locs* locs = nullptr;
+	for (Locs& entry : cache)
+	{
+		if (entry.id == shader.id)
+		{
+			locs = &entry;
+			break;
+		}
+	}
+	if (!locs)
+	{
+		Locs& slot = (cache[0].id == 0) ? cache[0] : cache[1];
+		slot.id = shader.id;
+		slot.origin = GetShaderLocation(shader, "lightOrigin");
+		slot.size = GetShaderLocation(shader, "lightSize");
+		slot.ambient = GetShaderLocation(shader, "lightAmbient");
+		locs = &slot;
+	}
+
+	int camX = 0, camZ = 0;
+	GetTerrainPatchCenterTiles(camX, camZ);
+	const int patch = m_allocatedPatchSize;
+	const float origin[2] = {
+		static_cast<float>(camX - patch / 2),
+		static_cast<float>(camZ - patch / 2)
+	};
+	const float size = static_cast<float>(patch);
+	const Color amb = AmbientLightingColor();
+	const float ambient[4] = { amb.r / 255.0f, amb.g / 255.0f, amb.b / 255.0f, 1.0f };
+	if (locs->origin >= 0)
+		SetShaderValue(shader, locs->origin, origin, SHADER_UNIFORM_VEC2);
+	if (locs->size >= 0)
+		SetShaderValue(shader, locs->size, &size, SHADER_UNIFORM_FLOAT);
+	if (locs->ambient >= 0)
+		SetShaderValue(shader, locs->ambient, ambient, SHADER_UNIFORM_VEC4);
+}
+
 void Terrain::FillCuboidFaceLighting(const U7Object* obj, Color outFaces[6]) const
 {
 	const Color ambient = AmbientLightingColor();
@@ -636,7 +714,20 @@ void Terrain::EnsurePatchResources(int patchSize)
 		m_currentTerrain = {};
 	}
 
+	if (m_lightTexture.id > 0)
+	{
+		UnloadTexture(m_lightTexture);
+		m_lightTexture = {};
+	}
+
 	m_currentTerrain = LoadRenderTexture(patchSize * 8, patchSize * 8);
+	{
+		Image lightImage = GenImageColor(patchSize, patchSize, WHITE);
+		m_lightTexture = LoadTextureFromImage(lightImage);
+		UnloadImage(lightImage);
+		SetTextureFilter(m_lightTexture, TEXTURE_FILTER_POINT);
+		SetTextureWrap(m_lightTexture, TEXTURE_WRAP_CLAMP);
+	}
 	m_cellModel = LoadModelFromMesh(GenMeshPlane(static_cast<float>(patchSize), static_cast<float>(patchSize), 1, 1));
 	SetMaterialTexture(&m_cellModel.materials[0], MATERIAL_MAP_DIFFUSE, m_currentTerrain.texture);
 
@@ -672,6 +763,11 @@ Terrain::~Terrain()
 {
 	UnloadModel(m_cellModel);
 	UnloadRenderTexture(m_currentTerrain);
+	if (m_lightTexture.id > 0)
+	{
+		UnloadTexture(m_lightTexture);
+		m_lightTexture = {};
+	}
 	if (m_terrainColorImage.data != nullptr)
 	{
 		UnloadImage(m_terrainColorImage);
@@ -901,6 +997,7 @@ void Terrain::Update()
 
 	const double t0 = GetTime();
 	CalculateLighting();
+	UploadLightTexture();
 	UpdateTerrainTiles();
 	const double ms = (GetTime() - t0) * 1000.0;
 

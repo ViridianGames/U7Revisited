@@ -17,7 +17,7 @@ function object_lever_0433(eventid, objectref)
         end
     elseif var_0000 == 0 then
         play_sound_effect(28, objectref)
-        if utility_position_0797(7, 3, 0, 1, 432, objectref) then
+        if utility_position_0797(7, -3, 0, 1, 432, objectref) then
             door_paired_stub_0798(7, 0, 0, 1, 270, 1, 0, 376, objectref)
             set_object_quality(objectref, 30)
         else

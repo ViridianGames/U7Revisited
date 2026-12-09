@@ -3,6 +3,8 @@
 --- After the clicked door piece is updated by utility_position_0797 (Func081D),
 --- this finds a nearby sibling piece of shape P7 whose frame%4 matches P6 and
 --- that shares a coordinate axis with the clicked piece, then runs 0797 on it.
+--- (The original's axis test compares the clicked piece with itself, so it
+--- takes the first match; this one checks the sibling really lines up.)
 ---
 --- Lua arg order is reversed from the original usecode call (decompiler convention):
 ---   door_paired_stub_0798(p8, y_off, x_off, frame_adj, other_shape, pos_idx, frame_need, shape_find, item)
@@ -27,14 +29,10 @@ function door_paired_stub_0798(P0, P1, P2, P3, P4, P5, P6, P7, P8)
         return
     end
 
-    -- pos_idx is 1-based: 1=x, 2=y(lift), 3=z
-    local align = item_pos[pos_idx]
-    if align == nil then
-        if pos_idx == 1 then align = item_pos.x
-        elseif pos_idx == 2 then align = item_pos.y
-        else align = item_pos.z
-        end
-    end
+    -- pos_idx is the usecode position index: 1=x, 2=U7 y (our z), 3=lift.
+    -- get_object_position returns {x, lift, z}, so map it across.
+    local axis = ({ 1, 3, 2 })[pos_idx] or 1
+    local align = item_pos[axis]
 
     -- Engine find_nearby(objectref, shape, distance, mask)
     local nearby = find_nearby(item, shape_find, 7, 0)
@@ -49,13 +47,7 @@ function door_paired_stub_0798(P0, P1, P2, P3, P4, P5, P6, P7, P8)
             if fr == frame_need then
                 local p = get_object_position(obj)
                 if p then
-                    local other_align = p[pos_idx]
-                    if other_align == nil then
-                        if pos_idx == 1 then other_align = p.x
-                        elseif pos_idx == 2 then other_align = p.y
-                        else other_align = p.z
-                        end
-                    end
+                    local other_align = p[axis]
                     -- Same axis alignment (double-door leaves share an edge)
                     if other_align ~= nil and math.abs(other_align - align) < 0.6 then
                         match = obj
