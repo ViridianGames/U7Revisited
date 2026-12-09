@@ -6904,7 +6904,12 @@ static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const
 		return false;
 	}
 
+	// Keep the loading plasma moving (as roof building does): decoding a large
+	// character sheet is the longest single step here, and each sheet is cut
+	// into 160 textures after it. PumpBusyFrame repaints at most once a frame.
+	PumpBusyFrame();
 	Image sheet = LoadImage(path.c_str());
+	PumpBusyFrame();
 	if (sheet.data == nullptr || sheet.width <= 0 || sheet.height <= 0)
 	{
 		Log("LoadSheetGrid: failed to load " + path);
@@ -6982,6 +6987,7 @@ static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const
 	int maxH = 1;
 	for (int row = 0; row < 8; row++)
 	{
+		PumpBusyFrame();
 		for (int f = 0; f < frameCount; f++)
 		{
 			const int idx = row * frameCount + f;
@@ -7003,6 +7009,7 @@ static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const
 		{
 			const int idx = row * frameCount + f;
 			const std::string name = cellName(row, f);
+			PumpBusyFrame();
 			if (!g_ResourceManager->DoesTextureExist(name))
 			{
 				Image uniform = MakeUniformCell(trimmed[idx], maxW, maxH);

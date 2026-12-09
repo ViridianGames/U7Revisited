@@ -2762,7 +2762,9 @@ void LoadingState::LoadInitialGameState()
 
 				subFiles.read(thisNPC.name, 16);
 
-				// Build 8-direction walk textures. Prefer Images/WalkSheets/<name>.png when present.
+				// Build 8-direction walk textures: the NPC's own or its type's character
+				// sheet when there is one, else its shape frames. Keep the plasma moving.
+				PumpBusyFrame();
 				const bool avatarMale = !g_Player || g_Player->GetIsMale();
 				bool _is8Way = thisNPC.BuildWalkTextures(shapenum, avatarMale);
 				if (!_is8Way)

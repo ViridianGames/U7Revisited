@@ -9971,6 +9971,21 @@ void U7Object::ClearOverrideFrame(const Vector3* toward)
 		m_hasBedFloorPos = false;
 		SetPos(m_bedFloorPos);
 	}
+	// Make the bed again if we turned it down and nobody else is in it.
+	if (m_bedCoverId >= 0)
+	{
+		auto coverIt = g_objectList.find(m_bedCoverId);
+		if (m_bedCoverTurnedDown && coverIt != g_objectList.end() && coverIt->second)
+		{
+			U7Object* cover = coverIt->second.get();
+			const bool otherSleeper = m_furnitureObjectId >= 0 &&
+				IsFurnitureClaimedByOther(m_furnitureObjectId, m_ID);
+			if (!otherSleeper && IsBedCover(cover) && (cover->m_Frame % 2) == 0)
+				cover->SetFrame(cover->m_Frame - 1);
+		}
+		m_bedCoverId = -1;
+		m_bedCoverTurnedDown = false;
+	}
 	if (wasPosed || m_furnitureObjectId >= 0)
 		UnstickFromFurniture(toward);
 }
@@ -10616,6 +10631,7 @@ void U7Object::SitOnObject(U7Object* chair)
 
 void U7Object::LieOnObject(U7Object* bed)
 {
+	bed = BedUnder(bed);
 	if (!bed)
 		return;
 	if (IsFurnitureClaimedByOther(bed->m_ID, m_ID))
@@ -10632,6 +10648,21 @@ void U7Object::LieOnObject(U7Object* bed)
 		m_bedFloorPos = m_Pos;
 		m_hasBedFloorPos = true;
 	}
+	// Turn the covers down (made-up odd frame -> the next, even frame); the
+	// sleeper lies under them. Exult Sleep_schedule does the same.
+	if (U7Object* cover = FindBedCover(bed))
+	{
+		if (m_bedCoverId != cover->m_ID)
+		{
+			m_bedCoverId = cover->m_ID;
+			m_bedCoverTurnedDown = false;
+		}
+		if ((cover->m_Frame % 2) == 1)
+		{
+			cover->SetFrame(cover->m_Frame + 1);
+			m_bedCoverTurnedDown = true;
+		}
+	}
 	// Onto the middle of the bed (its footprint), feet Y unchanged: the sleeper
 	// is drawn on the mattress by DrawSleepingInBed, not at m_Pos.
 	const BoundingBox& box = bed->m_boundingBox;
@@ -10647,6 +10678,67 @@ void U7Object::LieOnObject(U7Object* bed)
 bool U7Object::IsBedShape(int shape)
 {
 	return shape == 696 || shape == 1011 || shape == 363 || shape == 312;
+}
+
+bool U7Object::IsBedCover(const U7Object* obj)
+{
+	return obj && (obj->m_ObjectType == 696 || obj->m_ObjectType == 1011) &&
+		obj->m_Frame >= 3 && obj->m_Frame <= 16;
+}
+
+namespace
+{
+	// Objects on one tile whose height lies in (yMin, yMax].
+	template <typename Fn>
+	void ForObjectsOnTile(const Vector3& at, float yMin, float yMax, Fn&& visit)
+	{
+		const int tx = static_cast<int>(floorf(at.x));
+		const int tz = static_cast<int>(floorf(at.z));
+		const int cx = tx / 16;
+		const int cz = tz / 16;
+		if (tx < 0 || tz < 0 || cx > 191 || cz > 191)
+			return;
+		for (U7Object* obj : g_chunkObjectMap[cx][cz])
+		{
+			if (!obj || obj->m_isContained)
+				continue;
+			const Vector3 p = obj->GetPos();
+			if (static_cast<int>(floorf(p.x)) != tx || static_cast<int>(floorf(p.z)) != tz)
+				continue;
+			if (p.y <= yMin || p.y > yMax)
+				continue;
+			visit(obj);
+		}
+	}
+}
+
+U7Object* U7Object::FindBedCover(const U7Object* bed)
+{
+	if (!bed || IsBedCover(bed) || bed->m_Frame != 0)
+		return nullptr;
+	// Same tile and shape, one lift up (the original data puts every cover there).
+	U7Object* cover = nullptr;
+	const Vector3 at = bed->m_Pos;
+	ForObjectsOnTile(at, at.y, at.y + 2.0f, [&](U7Object* obj)
+	{
+		if (!cover && obj->m_ObjectType == bed->m_ObjectType && IsBedCover(obj))
+			cover = obj;
+	});
+	return cover;
+}
+
+U7Object* U7Object::BedUnder(U7Object* bedOrCover)
+{
+	if (!IsBedCover(bedOrCover))
+		return bedOrCover;
+	U7Object* bed = nullptr;
+	const Vector3 at = bedOrCover->GetPos();
+	ForObjectsOnTile(at, at.y - 2.0f, at.y - 0.01f, [&](U7Object* obj)
+	{
+		if (!bed && obj->m_ObjectType == bedOrCover->m_ObjectType && obj->m_Frame == 0)
+			bed = obj;
+	});
+	return bed ? bed : bedOrCover;
 }
 
 bool U7Object::IsEastWestBed(int shape)
@@ -10688,10 +10780,17 @@ bool U7Object::GetSleepingInBedPlacement(Vector3& center, float& yawDegrees, int
 	const bool eastWest = IsEastWestBed(bed->m_ObjectType);
 	yawDegrees = headTurn + (eastWest ? 90.0f : 0.0f);
 
-	const BoundingBox& box = bed->m_boundingBox;
+	// Where the bed model is actually drawn (its stored offset shifts it off
+	// the collision box). On a covered bed the top of the model is the
+	// pillows: the head rests on them and the cover, a lift higher and well
+	// above, hides the rest of the body. Cots and stone beds are flat on top.
+	BoundingBox box = bed->m_boundingBox;
+	if (bed->m_shapeData)
+		bed->m_shapeData->GetMeshWorldBounds(bed->m_Pos, box);
+	constexpr float kAboveBed = 0.04f; // clear of the pillows / bed top: no z-fighting
 	center = Vector3{
 		(box.min.x + box.max.x) * 0.5f,
-		box.max.y + 0.02f, // on the mattress
+		box.max.y + kAboveBed,
 		(box.min.z + box.max.z) * 0.5f
 	};
 

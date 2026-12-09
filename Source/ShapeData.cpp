@@ -28,6 +28,15 @@ namespace
 		return shape == 222 || shape == 232 || shape == 248;
 	}
 
+	// Bed covers (696/1011 frames 3-16) are cut out of a texture whose alpha is
+	// only 0 or 255. Drawn with the default shader, the empty texels still write
+	// depth and blend, so the cover hides or tints whatever is drawn behind it
+	// (the sleeper, the bed). Draw them as alpha cutouts instead.
+	bool IsBedCoverMesh(int shape, int frame)
+	{
+		return (shape == 696 || shape == 1011) && frame >= 3 && frame <= 16;
+	}
+
 	// Yaw about the mast axis in the cloth glTF (StaticBone / base mesh XZ
 	// center ≈ origin) — NOT FlagBone00, which is the cloth–pole seam and
 	// made the pivot sit at the fabric join instead of the hinge center.
@@ -1382,6 +1391,37 @@ void ShapeData::DrawFlatModel(const Vector3& finalPos, float rotation, const Vec
 	}
 }
 
+bool ShapeData::GetMeshWorldBounds(const Vector3& pos, BoundingBox& out)
+{
+	if (!m_isValid || m_customMesh == nullptr ||
+		(m_drawType != ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH &&
+		 m_drawType != ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER))
+		return false;
+
+	const BoundingBox local = GetModelBoundingBox(m_customMesh->GetModel());
+	const Vector3 origin = Vector3Add(pos, m_TweakPos);
+	const float t = m_rotation * DEG2RAD;
+	out.min = Vector3{ 1e30f, 1e30f, 1e30f };
+	out.max = Vector3{ -1e30f, -1e30f, -1e30f };
+	for (int i = 0; i < 8; ++i)
+	{
+		const Vector3 c{
+			((i & 1) ? local.max.x : local.min.x) * m_Scaling.x,
+			((i & 2) ? local.max.y : local.min.y) * m_Scaling.y,
+			((i & 4) ? local.max.z : local.min.z) * m_Scaling.z
+		};
+		// DrawModelEx's turn about +Y: x' = x cos + z sin, z' = -x sin + z cos.
+		const Vector3 w{
+			origin.x + c.x * cosf(t) + c.z * sinf(t),
+			origin.y + c.y,
+			origin.z - c.x * sinf(t) + c.z * cosf(t)
+		};
+		out.min = Vector3Min(out.min, w);
+		out.max = Vector3Max(out.max, w);
+	}
+	return true;
+}
+
 Vector2 ShapeData::GetFlatSize() const
 {
 	if (m_texture != nullptr && m_texture->m_Texture.id > 0)
@@ -1887,7 +1927,33 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		auto drawMeshFill = [&]() {
 			if (!useGlassPipeline)
 			{
+				// Cutout meshes: discard empty texels so they write no depth and
+				// blend nothing. Palette-bound materials keep the palette shader.
+				const bool cutout = matBackup.empty() && g_alphaDiscard.id > 0 &&
+					IsBedCoverMesh(m_shape, m_frame);
+				std::vector<Shader> cutoutBackup;
+				if (cutout)
+				{
+					cutoutBackup.resize(static_cast<size_t>(std::max(0, model.materialCount)));
+					for (int mi = 0; mi < model.materialCount; ++mi)
+					{
+						cutoutBackup[static_cast<size_t>(mi)] = model.materials[mi].shader;
+						model.materials[mi].shader = g_alphaDiscard;
+					}
+					if (g_alphaDiscardCutoffLoc >= 0)
+					{
+						float cutoff = 0.5f;
+						SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &cutoff, SHADER_UNIFORM_FLOAT);
+					}
+				}
+
 				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+
+				if (cutout)
+				{
+					for (int mi = 0; mi < model.materialCount; ++mi)
+						model.materials[mi].shader = cutoutBackup[static_cast<size_t>(mi)];
+				}
 				restoreMaterials();
 				return;
 			}

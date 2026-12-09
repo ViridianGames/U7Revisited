@@ -7093,6 +7093,9 @@ static int LuaFindNearestBed(lua_State *L)
     {
         if (!isBedShape(obj->m_ObjectType))
             return;
+        // Covers are bed shapes too (696/1011 frames 3-16); the bed is the one under them.
+        if (U7Object::IsBedCover(obj))
+            return;
         if (claimed.count(obj->m_ID))
             return;
         Vector3 objPos = obj->GetPos();

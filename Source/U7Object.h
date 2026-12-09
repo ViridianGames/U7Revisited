@@ -667,7 +667,16 @@ public:
 	// the pillow. Remembers the floor spot to step back to on waking.
 	void LieOnObject(U7Object* bed);
 	// Bed shapes: 696 / 363 run east-west, pillow west; 1011 / 312 run north-south, pillow north.
+	// 696 and 1011: frame 0 bed, 1 cot, 2 stone bed; 3-16 are covers that lie
+	// on a frame-0 bed one lift up, in pairs: odd made up, the next even
+	// turned down (3/4 purple, 5/6 red, 7/8 orange, 9/10 lime, 11/12 blue,
+	// 13/14 checked, 15/16 plaid).
 	static bool IsBedShape(int shape);
+	static bool IsBedCover(const U7Object* obj);
+	// The cover lying on this bed, or nullptr.
+	static U7Object* FindBedCover(const U7Object* bed);
+	// The bed itself for a bed or cover object (a cover gives the bed under it).
+	static U7Object* BedUnder(U7Object* bedOrCover);
 	static bool IsEastWestBed(int shape);
 	// The bed this NPC is asleep in, or nullptr.
 	U7Object* GetSleepingBed() const;
@@ -857,6 +866,10 @@ public:
 	// target the same chair. Cleared on sit convert, unstick, or new claim.
 	int m_claimedFurnitureId = -1;
 	// Floor spot the NPC climbed into bed from; it steps back there on waking.
+	// The bed's cover, if it has one, and whether we turned it down (we make
+	// the bed again on waking only then).
+	int m_bedCoverId = -1;
+	bool m_bedCoverTurnedDown = false;
 	Vector3 m_bedFloorPos = { 0, 0, 0 };
 	bool m_hasBedFloorPos = false;
 	bool m_Visible; // This is set to false for objects that are out of range or otherwise not visible

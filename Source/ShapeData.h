@@ -124,6 +124,10 @@ public:
 	// Size of this frame laid flat, in tiles: x = image width, y = image height.
 	Vector2 GetFlatSize() const;
 
+	// World box of this frame's custom mesh drawn at `pos` (offset, turn and
+	// scale applied as Draw applies them). False for other draw types.
+	bool GetMeshWorldBounds(const Vector3& pos, BoundingBox& out);
+
 	// World AABB matching DrawAsFlat coverage (texture dims + hotspot + scale re-anchor).
 	// height is the pick-box thickness in Y (flats are visually coplanar with the ground).
 	BoundingBox GetAsFlatBoundingBox(const Vector3& pos, float height = 0.15f,
