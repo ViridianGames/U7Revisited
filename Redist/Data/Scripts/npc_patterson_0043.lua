@@ -12,7 +12,7 @@ function npc_patterson_0043(eventid, objectref)
 
     start_conversation()
     switch_talk_to(43)
-    var_0000 = get_schedule(43)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     if var_0000 == 7 then
         var_0001 = utility_distance_under_20_1020(26, 43)
         if var_0001 then

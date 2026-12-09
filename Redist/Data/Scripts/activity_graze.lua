@@ -1,76 +1,85 @@
 -- Activity 17: Graze
--- Animals wander slowly and "graze" (eat grass)
+-- Port of Exult's Graze_schedule (schedule.cc): a Loiter_schedule with a
+-- 12-tile roam around where grazing started. The animal walks to a random
+-- tile in that box, stands, then eats (frames 14 and 15, head down) a few
+-- times before moving on. Fish (shape 0x1FD) only flick now and then.
+-- (The old version walked to the nearest "grass" shapes 25-27, which were
+-- placeholder IDs.)
+
+local FISH_SHAPE = 0x1FD
+local FRAME_STAND = 0
+local FRAME_EAT_A = 14
+local FRAME_EAT_B = 15
+
 function activity_graze(npc_id)
-    
     debug_npc(npc_id, "grazing")
+    npc_frame(npc_id, FRAME_STAND)
+
+    local cx, cy, cz = get_npc_position(npc_id)
+    if not cx then
+        while true do
+            coroutine.yield()
+        end
+        return
+    end
+
+    local npc_obj = get_npc_object_id(npc_id)
+    local is_fish = npc_obj and npc_obj >= 0 and get_object_shape and
+        get_object_shape(npc_obj) == FISH_SHAPE
+
+    local dist = 12
+    local phase = 0
 
     while true do
-        -- Try to find grass to graze on (TODO: find actual grass shape IDs)
-        local grass = find_nearest_shape(npc_id, {25, 26, 27})  -- PLACEHOLDER grass shape IDs
-
-        if grass and distance_to(npc_id, grass) < 10.0 then
-            -- Walk to grass patch
-            local obj_pos = get_object_position(grass)
-            if obj_pos then
-                local request_id = request_pathfind(npc_id, obj_pos.x, obj_pos.y, obj_pos.z)
-
-                -- Wait for path to be computed
-                while not is_path_ready(request_id) do
-                    coroutine.yield()
-                end
-
-                -- Start following the path
-                start_following_path(npc_id)
-            end
-
-            -- Wait until we reach the grass
-            while distance_to(npc_id, grass) > 2.0 do
-                coroutine.yield()
-            end
-
-            -- Graze for a while (5-10 seconds)
-            local graze_time = 5.0 + (math.random() * 5.0)
-            wait(graze_time)
-        else
-            -- No grass nearby - just wander to random spot
-            local dest_x, dest_y, dest_z = nil, nil, nil
-            local attempts = 0
-
-            while not dest_x and attempts < 10 do
-                dest_x, dest_y, dest_z = find_random_walkable(npc_id, 5.0)
-                if not dest_x then
-                    attempts = attempts + 1
-                    coroutine.yield()  -- Yield between attempts
+        if phase == 0 then
+            -- Exult: center - dist + rand() % (2 * dist), after a 0-2 s pause.
+            wait(math.random() * 2.0)
+            for _ = 1, 8 do
+                local dest_x = cx - dist + math.random(0, 2 * dist - 1)
+                local dest_z = cz - dist + math.random(0, 2 * dist - 1)
+                if not (same_building and not same_building(cx, cz, dest_x, dest_z)) then
+                    walk_to_pos(npc_id, dest_x, cy, dest_z, 1.5)
+                    break
                 end
             end
-
-            if dest_x and dest_y and dest_z then
-                local request_id = request_pathfind(npc_id, dest_x, dest_y, dest_z)
-
-                -- Wait for path to be computed
-                while not is_path_ready(request_id) do
-                    coroutine.yield()
+            phase = 1
+        elseif phase <= 2 then
+            if is_fish then
+                if math.random(12) == 1 then
+                    npc_frame(npc_id, FRAME_EAT_A)
+                    wait(0.1)
+                    npc_frame(npc_id, FRAME_EAT_B)
+                    wait(0.1)
+                    npc_frame(npc_id, FRAME_STAND)
                 end
-
-                -- Start following the path
-                start_following_path(npc_id)
-
-                -- Wait until movement completes
-                while not wait_move_end(npc_id) do
-                    coroutine.yield()
-                end
-
-                -- Wait at destination (3-8 seconds)
-                local wait_time = 3.0 + (math.random() * 5.0)
-                wait(wait_time)
             else
-                -- Couldn't find anywhere - just stand still
-                debug_npc(npc_id, "couldn't find grazing spot, standing")
-                wait(2.0)
+                npc_frame(npc_id, FRAME_STAND)
             end
+            phase = phase + 1
+            wait(0.2)
+        elseif phase == 3 and is_fish then
+            phase = 0
+        else
+            -- Head down: frame 14 for 2-5 steps, then 15 for 2-5 more.
+            local first = 2 + math.random(0, 3)
+            local second = 2 + math.random(0, 3)
+            for _ = 1, first do
+                npc_frame(npc_id, FRAME_EAT_A)
+                wait(0.1)
+            end
+            for _ = 1, second do
+                npc_frame(npc_id, FRAME_EAT_B)
+                wait(0.1)
+            end
+            npc_frame(npc_id, FRAME_STAND)
+            -- Exult: keep grazing here until 4 + rand(4) < phase, then move on.
+            if 4 + math.random(0, 3) < phase then
+                phase = 0
+            else
+                phase = phase + 1
+            end
+            wait(0.2)
         end
-
-        -- Safety yield to prevent instruction overrun
         coroutine.yield()
     end
 end

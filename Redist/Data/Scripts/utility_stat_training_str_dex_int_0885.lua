@@ -1,13 +1,14 @@
 --- Best guess: Provides training in dexterity, intelligence and magic, with detailed dialogue and stat improvements.
 -- Usecode 0x875 (Denby). cost is the price; stat is passed through to the training check.
 function utility_stat_training_str_dex_int_0885(cost, stat)
-    local name = utility_select_party_member_for_training_1056()
-    if not name then
-        return
-    end
-    local npc = get_npc_id_from_name(name)
-    if npc == 0 then
+    -- -356 for the Avatar, -N for NPC N, 0 for "Nobody".
+    local npc = utility_select_party_member_for_training_1056()
+    local name = utility_get_character_name_1039(npc)
+    if name == get_player_name() then
         name = "you"
+    end
+    if npc == 0 then
+        return
     end
 
     local result = utility_check_training_okay_1058(3, npc, cost, stat)
@@ -36,7 +37,8 @@ function utility_stat_training_str_dex_int_0885(cost, stat)
     end
     add_dialogue("Denby hands " .. name .. " a chart with runes printed on it. \"Study these runes and memorize them,\" he says. After " .. name .. " " .. completes .. " this task, " .. name .. " " .. feels .. " that there is a bit of knowledge in " .. their .. " mind that was not there earlier.")
     add_dialogue("\"Now we shall exercise. Practice what I teach thee at least twice a day. Then thou shalt become more agile and limber.\"")
-    add_dialogue(name .. " " .. spends .. " a while mimicking the movements which Denby shows " .. them .. ". Finally, Denby teaches " .. them .. " a few magic words to intone for meditational purposes. When the training session is complete, " .. name .. " " .. feels .. " much more energized and ready for anything that might come " .. their .. " way...")
+    -- The original capitalises this sentence start (^).
+    add_dialogue("^" .. name .. " " .. spends .. " a while mimicking the movements which Denby shows " .. them .. ". Finally, Denby teaches " .. them .. " a few magic words to intone for meditational purposes. When the training session is complete, " .. name .. " " .. feels .. " much more energized and ready for anything that might come " .. their .. " way...")
     local dex = utility_get_training_level_1040(1, npc)
     local intel = utility_get_training_level_1040(2, npc)
     local magic = utility_get_training_level_1040(6, npc)

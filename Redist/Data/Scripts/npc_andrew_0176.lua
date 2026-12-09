@@ -6,7 +6,7 @@ function npc_andrew_0176(eventid, objectref)
     if eventid == 1 then
         switch_talk_to(NPC_ANDREW)
         var_0000 = get_lord_or_lady()
-        var_0001 = get_schedule(NPC_ANDREW)
+        var_0001 = get_schedule_time() -- part of the day (0-7)
         var_0002 = get_schedule_type(get_npc_name(NPC_ANDREW))
         var_0003 = false
         add_answer({"bye", "job", "name"})

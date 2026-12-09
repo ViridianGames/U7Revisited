@@ -485,6 +485,11 @@ SpellData* GetSpellData(int spellId);
 void LoadEquipmentSlotsConfig();
 std::vector<EquipmentSlot> GetEquipmentSlotsForShape(int shapeId);
 std::vector<EquipmentSlot> GetEquipmentSlotsFilled(int shapeId); // Returns all slots this item occupies when equipped
+// Brings an older save's hands in line with equip_slots.json: a weapon in the left
+// hand or a shield in the right moves to the other hand when that hand is free, a
+// two-handed item held in one hand takes the free hand, and a one-handed item held
+// in both hands lets go of the left.
+void EnforceHandSlotRules(struct NPCData* npc);
 EquipmentSlot GetEquipmentSlotForShape(int shapeId); // Deprecated: returns first valid slot only
 
 extern std::string g_version;
@@ -1129,6 +1134,11 @@ inline float CombatGroundMarkerY(float feetY)
 // Call this whenever ANY object changes position or state
 // radius covers multi-tile footprints (metal walls are 4 wide).
 void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
+
+// Instanced fixes to the original's world data: remove objects it holds by
+// mistake, move ones it places wrongly (see the table in U7Globals.cpp). Run
+// after the world is loaded and after a save is loaded.
+void ApplyOriginalDataFixes();
 
 // Paint the Black Gate load plasma, swap buffers, and return.
 // Does not run a game update. status is drawn only when a font is already loaded.

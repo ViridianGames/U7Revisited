@@ -88,4 +88,17 @@ int GetNpcActionSourceFrame(int shapenum, NpcAnimAction action, int dir8, int ph
 
 const char* NpcAnimActionName(NpcAnimAction action);
 
+// File-name suffix for an action's walk sheet: Images/WalkSheets/<stem>_<suffix>.png
+// ("ready", "attack1h", ...). Walk has none: its sheet is <stem>.png.
+const char* NpcAnimActionSheetSuffix(NpcAnimAction action);
+
+// Pose nibble (low four bits of an NPC frame) -> the action and phase that show it.
+void NpcPoseToAction(int poseNibble, NpcAnimAction& action, int& phase);
+
+// Texture from an action's walk sheet. `phase` is the clip phase the game is on
+// (out of `phaseCount`, the SHAPES.VGA clip length); a sheet with a different
+// number of columns is stepped through in proportion. nullptr if no sheet.
+Texture* GetNpcSheetTexture(const NpcActionTextures& sheets, NpcAnimAction action,
+                            int dir8, int phase, int phaseCount);
+
 #endif

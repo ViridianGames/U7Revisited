@@ -390,16 +390,11 @@ bool PathfindingSystem::IsWalkableSurface(int shapeID)
 	if (shapeID == 257)//fortress gateway top
 		return true;
 
-	if (shapeID >= 290 && shapeID <= 293) // seats / floors
-		return true;
-
-	if (shapeID >= 310 && shapeID <= 313) // wooden floor
-		return true;
-
-	if (shapeID >= 314 && shapeID <= 317) // floor
-		return true;
-
-	if (shapeID >= 341 && shapeID <= 344) // floor
+	// Not 290/291 (closed shutters, set in walls), 310-317 (tree, trophy,
+	// futon, stump, weeds, fallen tree, rock, ghost) or 341-344 (rock,
+	// boulders and a 5-high wall piece): those were listed here as floors by
+	// mistake, which made them walk-through for every character.
+	if (shapeID == 292) // seat
 		return true;
 
 	if (shapeID == 368)//floor
@@ -408,7 +403,7 @@ bool PathfindingSystem::IsWalkableSurface(int shapeID)
 	if (shapeID >= 385 && shapeID <= 387)//stairs
 		return true;
 
-	if (shapeID >= 607 && shapeID <= 610)//path
+	if (shapeID == 607 || shapeID == 610) // path, delta (not 608/609: sword, shield)
 		return true;
 
 	if (shapeID >= 973 && shapeID <= 974)//stairs

@@ -1,18 +1,16 @@
 --- Best guess: Manages archery training with Bradman, checking gold and skill levels, and improving hand-eye coordination.
 -- Usecode 0x856. cost is the price; stat is passed through to the training check.
 function utility_archery_training_bradman_0854(cost, stat)
-    local name = utility_select_party_member_for_training_1056()
-    if not name then
+    -- -356 for the Avatar, -N for NPC N, 0 for "Nobody".
+    local npc = utility_select_party_member_for_training_1056()
+    local is_avatar = (npc == -356)
+    local name = is_avatar and "you" or utility_get_character_name_1039(npc)
+    if npc == 0 then
         return
-    end
-    local npc = get_npc_id_from_name(name)
-    local is_avatar = (npc == 0)
-    if is_avatar then
-        name = "you"
     end
 
     -- Iolo and Tseramed are archers themselves; Bradman charges them half.
-    if npc == 1 or npc == 10 then
+    if npc == -1 or npc == -10 then
         cost = cost // 2
         add_dialogue("\"I cannot charge a master such as thyself full price.\"")
     end

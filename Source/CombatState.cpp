@@ -76,25 +76,18 @@ U7Object* GetEquippedWeapon(U7Object* unit)
 
 	if (unit->m_NPCData)
 	{
-		// Paperdoll allows one-handed weapons in either hand; prefer RIGHT then LEFT.
-		// Only accept WEAPONS.DAT shapes so a shield/torch in the other hand is ignored.
-		auto trySlot = [&](EquipmentSlot slot) -> U7Object* {
-			const int weaponId = unit->m_NPCData->GetEquippedItem(slot);
-			if (weaponId < 0)
-				return nullptr;
-			U7Object* obj = GetObjectFromID(weaponId);
-			if (!obj || !obj->m_shapeData)
-				return nullptr;
-			if (!GetWeaponData(obj->m_shapeData->m_shape))
-				return nullptr;
-			return obj;
-		};
-
-		if (U7Object* right = trySlot(EquipmentSlot::SLOT_RIGHT_HAND))
-			return right;
-		if (U7Object* left = trySlot(EquipmentSlot::SLOT_LEFT_HAND))
-			return left;
-		return nullptr;
+		// No dual-wielding, as in the original: weapons go in the right hand
+		// only (equip_slots.json), so that is the only hand that attacks.
+		// Two-handed weapons fill both hands and are found here too.
+		const int weaponId = unit->m_NPCData->GetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND);
+		if (weaponId < 0)
+			return nullptr;
+		U7Object* obj = GetObjectFromID(weaponId);
+		if (!obj || !obj->m_shapeData)
+			return nullptr;
+		if (!GetWeaponData(obj->m_shapeData->m_shape))
+			return nullptr;
+		return obj;
 	}
 
 	// Monsters: EQUIP.DAT gear lives in inventory (no paperdoll). Prefer highest damage.
@@ -641,6 +634,19 @@ float GetCombatTurnApBudget(const U7Object* unit)
 	const int dex = GetCombatDexterity(unit);
 	const float ap = static_cast<float>(dex / 2);
 	return ap >= 4.0f ? ap : 4.0f;
+}
+
+// Tunables for the real-time attack timer. The swing interval is
+// (kAttackCooldownDexBase - DEX) * kAttackCooldownSecPerDex seconds.
+static constexpr int kAttackCooldownDexBase = 31;
+static constexpr float kAttackCooldownSecPerDex = 0.15f;
+
+float GetCombatAttackCooldown(const U7Object* unit)
+{
+	int dex = GetCombatDexterity(unit);
+	// Monsters can be over 30 in MONSTERS.DAT; an incapacitated unit reads 0.
+	dex = std::clamp(dex, 1, kAttackCooldownDexBase - 1);
+	return static_cast<float>(kAttackCooldownDexBase - dex) * kAttackCooldownSecPerDex;
 }
 
 float CombatStepApCost(Vector3 from, Vector3 to)

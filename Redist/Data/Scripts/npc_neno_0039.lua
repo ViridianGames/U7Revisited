@@ -5,7 +5,7 @@ function npc_neno_0039(eventid, objectref)
     start_conversation()
     if eventid == 1 then
         switch_talk_to(39)
-        var_0000 = get_schedule(39) --- Guess: Checks game state or timer
+        var_0000 = get_schedule_time() -- part of the day (0-7)
         if var_0000 == 7 then
             var_0001 = npc_id_in_party(54) --- Guess: Checks player status
             if var_0001 then

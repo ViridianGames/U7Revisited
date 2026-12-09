@@ -1330,7 +1330,8 @@ bool U7Object::EngageCombatTarget()
 				(void)ammo;
 			}
 			StartNpcAttackAnim();
-			m_cooldownTimer = m_attackCooldown > 0.1f ? m_attackCooldown : 1.5f;
+			// Dexterity sets the swing rate, as in Exult.
+			m_cooldownTimer = GetCombatAttackCooldown(this);
 			enterPausedCombatFromHostileAttack();
 			// No strike frames (common for simple monster shapes): land melee now.
 			if (!isRanged && m_npcAnimHitPhase < 0)
@@ -5672,6 +5673,9 @@ void U7Object::EggDraw()
 
 void U7Object::MonsterDraw()
 {
+	if (DrawSleepingInBed())
+		return;
+
 	if (ShouldLieFlat())
 	{
 		DrawCorpseFlat();
@@ -6303,20 +6307,13 @@ void U7Object::MonsterInit()
 			m_attackCooldown = 0.5f;
 	}
 
-	// Build full action texture set + legacy walk table from this shape.
-	m_walkTexturesUpright = false;
-	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
+	// Build full action texture set + legacy walk table from this shape, then
+	// the type's character sheet over it when there is one.
+	BuildMonsterWalkTextures();
+	if (m_walkTextures.empty() && (g_LuaDebug || g_showEggs))
 	{
-		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
-	}
-	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
-	{
-		m_walkTextures.clear();
-		if (g_LuaDebug || g_showEggs)
-		{
-			DebugPrint("MonsterInit: shape " + std::to_string(m_ObjectType) +
-				" missing walk frames; falling back to InteractiveDraw");
-		}
+		DebugPrint("MonsterInit: shape " + std::to_string(m_ObjectType) +
+			" missing walk frames; falling back to InteractiveDraw");
 	}
 
 	// DrawWalkBillboard draws at m_Pos with no +0.5 offset (same as NPCs). Spawn
@@ -6332,6 +6329,30 @@ void U7Object::MonsterInit()
 	ApplyMonsterEquipment(this);
 }
 
+void U7Object::BuildMonsterWalkTextures()
+{
+	// SHAPES.VGA clips always: actions a sheet leaves out still have frames.
+	m_walkTexturesUpright = false;
+	m_sheetActionTextures = NpcActionTextures{};
+	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
+		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
+	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
+		m_walkTextures.clear();
+
+	// Humanoid monsters (headless, troll, pirate, ...) share the NPCs' type sheets.
+	if (const std::string* typeStem = WalkSheetTypeStem(m_ObjectType))
+	{
+		std::vector<std::vector<Texture*>> walk;
+		NpcActionTextures actions;
+		if (LoadCharacterSheet("Images/WalkSheets/Types/" + *typeStem + ".png", walk, actions))
+		{
+			m_walkTextures = std::move(walk);
+			m_sheetActionTextures = actions;
+			m_walkTexturesUpright = true;
+		}
+	}
+}
+
 void U7Object::InitUsecodeObjectSchedule()
 {
 	// Do not convert this to UNIT_TYPE_NPC or spawn an npc.dat slot.
@@ -6342,13 +6363,7 @@ void U7Object::InitUsecodeObjectSchedule()
 	if (m_speed <= 0.0f)
 		m_speed = 5.0f;
 	if (m_walkTextures.empty())
-	{
-		m_walkTexturesUpright = false;
-		if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
-			CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
-		else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
-			m_walkTextures.clear();
-	}
+		BuildMonsterWalkTextures();
 	// Default combat (0) is for npc.dat. Wait until usecode picks loiter/sit/patrol.
 	if (m_currentActivity == 0)
 		m_currentActivity = 15;
@@ -7591,6 +7606,9 @@ void U7Object::Shutdown()
 
 void U7Object::NPCDraw()
 {
+	if (DrawSleepingInBed())
+		return;
+
 	if (ShouldLieFlat())
 	{
 		DrawCorpseFlat();
@@ -7785,12 +7803,77 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	int finalAngle = (int(angle) + 7) % 8;
 
 	const NpcActionTextures* actions = GetNpcActionTextures();
+	// Character-sheet art for the other actions. Only with a sheet's walk strip.
+	// NPCs keep theirs in NPCData; monsters on the object.
+	const NpcActionTextures& sheetSource = m_NPCData ? m_NPCData->m_sheetActionTextures : m_sheetActionTextures;
+	const NpcActionTextures* sheets = (uprightSheet && sheetSource.valid) ? &sheetSource : nullptr;
+	auto sheetTexture = [&](NpcAnimAction action, int phase) -> Texture*
+	{
+		if (!sheets)
+			return nullptr;
+		const int count = actions ? GetNpcActionPhaseCount(*actions, action, finalAngle) : 0;
+		return GetNpcSheetTexture(*sheets, action, finalAngle, phase, count);
+	};
+
+	// Standing still with a stand sheet: it replaces the walk sheet's first column.
+	// More than one column is an idle loop.
+	Texture* standSheet = nullptr;
+	if (sheets && !poseOverride && !m_isMoving && m_npcAnimAction == NpcAnimAction::Stand)
+	{
+		const auto& clip = sheets->textures[static_cast<size_t>(NpcAnimAction::Stand)][finalAngle];
+		if (!clip.empty())
+		{
+			const bool paused = g_mainState && g_mainState->m_paused;
+			const size_t idle = paused ? 0 : static_cast<size_t>(int(GetTime() * 1000) / 200) % clip.size();
+			standSheet = clip[idle];
+		}
+	}
+
+	// An action (attack, cast, kneel, ...) with its own sheet.
+	Texture* actionSheet = nullptr;
+	if (sheets && !poseOverride && m_npcAnimAction != NpcAnimAction::Walk &&
+	    m_npcAnimAction != NpcAnimAction::Stand)
+		actionSheet = sheetTexture(m_npcAnimAction, m_npcAnimPhase);
+
+	// A usecode pose frame (sit, kneel, ...) with a sheet for that pose.
+	Texture* poseSheet = nullptr;
+	if (sheets && poseOverride)
+	{
+		NpcAnimAction poseAction = NpcAnimAction::Stand;
+		int posePhase = 0;
+		NpcPoseToAction(m_overrideFrame & 15, poseAction, posePhase);
+		poseSheet = sheetTexture(poseAction, posePhase);
+		if (!poseSheet && poseAction == NpcAnimAction::Stand &&
+		    walkTextures.size() > static_cast<size_t>(finalAngle) && !walkTextures[finalAngle].empty())
+			poseSheet = walkTextures[finalAngle][0];
+		else if (!poseSheet && poseAction == NpcAnimAction::Walk)
+			poseSheet = GetNpcSheetTexture(*sheets, NpcAnimAction::Walk, finalAngle, posePhase, 0);
+	}
+
 	const bool useActionTable = actions && actions->valid &&
 		!(uprightSheet && (m_npcAnimAction == NpcAnimAction::Walk ||
 		                   m_npcAnimAction == NpcAnimAction::Stand));
 
+	if (poseSheet)
+	{
+		finalTexture = poseSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
+	else if (standSheet)
+	{
+		finalTexture = standSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
+	else if (actionSheet)
+	{
+		finalTexture = actionSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
 	// Pose override (sleeping, sitting, knocked out) — the shape's own frame.
-	if (poseOverride)
+	else if (poseOverride)
 	{
 		finalTexture = &g_shapeTable[m_ObjectType][m_overrideFrame].m_texture->m_Texture;
 		billboardAngle = m_overrideFrame % 2 ? 45.0f : 0.0f;
@@ -7837,21 +7920,25 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		}
 	}
 
-	// U7 shape frames: 8 pixels = 1 tile. Replacement sheets are upright art at
-	// arbitrary resolution — scale to a fixed 4-tile character height instead.
+	// U7 shape frames: 8 pixels = 1 tile. Walk sheets are upright art drawn at
+	// one fixed pixel scale for every NPC, so a boy stays smaller than a man.
 	Vector3 dims;
 	Vector3 finalPos = m_Pos;
 	if (drawingUprightSheet)
 	{
-		constexpr float kUprightWorldHeight = 4.5f;
-		constexpr float kUprightWidthScale = 1.5f; // WalkSheet art reads thin; fatten width only.
+		// Sheet pixels per tile. Tools/make_test_walksheets.py writes the original
+		// art at 4x; at 28 an adult's cell (~150 px) stands about 5.4 tiles tall.
+		// Replacement art must use one scale across all its sheets.
+		constexpr float kSheetPixelsPerTile = 28.0f;
+		// Width per pixel relative to height; the sheet art reads thin at 1:1.
+		constexpr float kSheetWidthRatio = 0.875f;
 		const float aspect = float(finalTexture->width) / float(finalTexture->height);
-		dims = { kUprightWorldHeight * aspect * kUprightWidthScale, kUprightWorldHeight, 1.0f };
+		dims.y = float(finalTexture->height) / kSheetPixelsPerTile;
+		dims.x = dims.y * aspect * kSheetWidthRatio;
+		dims.z = 1.0f;
 		// DrawBillboardPro origin {0,0} is the billboard center; lift by half height
-		// so the bottom of the sprite sits on the ground at m_Pos.
-		finalPos.y += dims.y * 0.6f;
-		dims.x = dims.x * .70f;
-		dims.y = dims.y * 1.2f;
+		// so the bottom of the sprite (the ground line of every sheet) sits at m_Pos.
+		finalPos.y += dims.y * 0.5f;
 	}
 	else if (poseOverride && IsSleepingPose())
 	{
@@ -7871,12 +7958,15 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		finalPos.y += m_drawHeightOffset;
 
 	// Billboard tweak pos / size / rot from the frame on screen. Stored Rot is an
-	// offset on the facing angle already chosen; 0 leaves ±45 (or the upright
-	// sheet's 0) alone. Defaults (scale 1, pos 0, rot 0) do not move the sprite.
-	// Upright WalkSheets are not VGA frames, so they use the object's frame.
+	// offset on the facing angle already chosen; 0 leaves ±45 alone. Defaults
+	// (scale 1, pos 0, rot 0) do not move the sprite.
+	// Upright character sheets are not VGA frames, so they use the object's
+	// frame. Sheet art is already upright, so a stored rotation turns it away
+	// from upright, and one turn tips a right-facing row nose-down and a
+	// left-facing one nose-up.
 	{
 		const ShapeData* tweakFrame = nullptr;
-		if (poseOverride)
+		if (poseOverride && !drawingUprightSheet)
 		{
 			tweakFrame = &g_shapeTable[m_ObjectType][m_overrideFrame];
 		}
@@ -7907,7 +7997,19 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		return;
 
 	constexpr float kDropShadowScale = 1.5f;
-	const Vector3 shadowPos = FlatUnderFeetOrigin(m_Pos, kDropShadowScale, 0.02f);
+	Vector3 shadowFeet = m_Pos;
+	if (drawingUprightSheet)
+	{
+		// An upright walk-sheet card covers the back half of the shadow, so the
+		// half left showing sits in front of the feet and the figure seems to
+		// float. Slide the shadow away from the camera so the feet sit in it.
+		constexpr float kUprightShadowBack = 0.35f; // tiles
+		Vector3 away = Vector3Subtract(g_camera.target, g_camera.position);
+		away.y = 0.0f;
+		if (Vector3LengthSqr(away) > 0.0001f)
+			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(Vector3Normalize(away), kUprightShadowBack));
+	}
+	const Vector3 shadowPos = FlatUnderFeetOrigin(shadowFeet, kDropShadowScale, 0.02f);
 	SetMaterialTexture(&g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, *g_ResourceManager->GetTexture("Images/dropshadow.png"));
 	Color shadowTint = BLACK;
 	shadowTint.a = static_cast<unsigned char>(std::clamp(
@@ -9614,11 +9716,77 @@ void U7Object::SetInitialPos(Vector3 pos)
 	SetDest(pos);
 }
 
+// Wall-step detector (temporary diagnostic). When an NPC on the NPC path
+// system steps onto a tile the planner's own test calls blocked, log who moved
+// it and what is on that tile to debuglog.txt. Capped so it cannot flood.
+static void DiagnoseNpcWallStep(U7Object* npc, const Vector3& from, const Vector3& to)
+{
+	static int s_logged = 0;
+	if (s_logged >= 300 || !g_pathfindingSystem || !g_pathfindingSystem->m_groundCostValid)
+		return;
+	if (!npc || npc->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC || !npc->UsesNpcPathMovement())
+		return;
+
+	const int fx = (int)floorf(from.x);
+	const int fz = (int)floorf(from.z);
+	const int tx = (int)floorf(to.x);
+	const int tz = (int)floorf(to.z);
+	if (fx == tx && fz == tz)
+		return;
+	// Loads and teleports are not walking.
+	if (std::abs(tx - fx) > 2 || std::abs(tz - fz) > 2)
+		return;
+	if (g_pathfindingSystem->IsPositionWalkable(tx, tz, to.y, nullptr))
+		return;
+
+	++s_logged;
+	std::ostringstream ss;
+	ss << std::fixed << std::setprecision(2);
+	ss << "WALL STEP: NPC " << npc->m_NPCID << " (" << npc->m_name << ")"
+	   << " (" << fx << "," << fz << ") y=" << from.y
+	   << " -> (" << tx << "," << tz << ") y=" << to.y;
+	int activity = -1;
+	auto it = g_NPCData.find(npc->m_NPCID);
+	if (it != g_NPCData.end() && it->second)
+		activity = it->second->m_currentActivity;
+	ss << " activity=" << activity
+	   << " waypoints=" << npc->m_pathWaypoints.size()
+	   << " wpIndex=" << npc->m_currentWaypointIndex
+	   << " isMoving=" << (npc->m_isMoving ? 1 : 0)
+	   << " activityPath=" << (npc->m_pathIsActivity ? 1 : 0)
+	   << " schedulePath=" << (npc->m_isSchedulePath ? 1 : 0)
+	   << " pending=" << (npc->m_pathfindingPending ? 1 : 0)
+	   << " moverTest=" << (g_pathfindingSystem->CanNpcEnterTile(tx, tz, from.y, npc) ? "pass" : "fail")
+	   << " groundCost=" << g_pathfindingSystem->GetGroundCost(tx, tz);
+	if (!npc->m_pathWaypoints.empty())
+	{
+		ss << " path:";
+		for (const Vector3& w : npc->m_pathWaypoints)
+			ss << " (" << (int)floorf(w.x) << "," << (int)floorf(w.z) << "," << w.y << ")";
+	}
+	ss << " | tile objects:";
+	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
+	{
+		const U7Object* o = ov.obj;
+		if (!o || !o->m_objectData)
+			continue;
+		const int shape = o->m_ObjectType;
+		ss << " [" << shape << ":" << o->m_Frame
+		   << " y=" << o->m_Pos.y << " h=" << (int)o->m_objectData->m_height
+		   << " solid=" << (o->m_objectData->m_isNotWalkable ? 1 : 0)
+		   << " door=" << (o->m_objectData->m_isDoor ? 1 : 0)
+		   << " walk=" << (int)g_pathfindingSystem->GetObjectWalkability(shape, o) << "]";
+	}
+	DebugPrint(ss.str());
+}
+
 void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 {
 	Vector3 fromPos = m_Pos;
 
 	m_Pos = pos;
+
+	DiagnoseNpcWallStep(this, fromPos, pos);
 
 	Vector3 dims = Vector3{ 0, 0, 0 };
 	Vector3 boundingBoxAnchorPoint = Vector3{ 0, 0, 0 };
@@ -9724,6 +9892,24 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 	{
 		m_centerPoint = Vector3Subtract(pos, {dims.x / 2, dims.y / 2, dims.z / 2});
 	}
+	// Asleep in a bed: pick and sort by the body on the mattress.
+	{
+		Vector3 bedCenter;
+		float bedYaw = 0.0f;
+		int bedFrame = 13;
+		if (GetSleepingInBedPlacement(bedCenter, bedYaw, bedFrame))
+		{
+			const Vector2 size = g_shapeTable[m_ObjectType][bedFrame].GetFlatSize();
+			const bool sideways = fmodf(fabsf(bedYaw), 180.0f) > 45.0f;
+			const float halfX = (sideways ? size.y : size.x) * 0.5f;
+			const float halfZ = (sideways ? size.x : size.y) * 0.5f;
+			m_boundingBox = {
+				Vector3{ bedCenter.x - halfX, bedCenter.y - 0.02f, bedCenter.z - halfZ },
+				Vector3{ bedCenter.x + halfX, bedCenter.y + 0.15f, bedCenter.z + halfZ }
+			};
+			m_centerPoint = bedCenter;
+		}
+	}
 	//m_centerPoint = Vector3Add(m_centerPoint, m_shapeData->m_TweakPos);
 	m_terrainCenterPoint = m_centerPoint;
 	m_terrainCenterPoint.y = m_Pos.y;
@@ -9778,6 +9964,13 @@ void U7Object::ClearOverrideFrame(const Vector3* toward)
 	const bool wasPosed = m_isFrameOverridden;
 	m_isFrameOverridden = false;
 	m_overrideFrame = 0;
+	// Out of bed: back to the floor spot we climbed in from (Exult floorloc).
+	// The middle of a bed has no free neighbour tile to step to.
+	if (m_hasBedFloorPos)
+	{
+		m_hasBedFloorPos = false;
+		SetPos(m_bedFloorPos);
+	}
 	if (wasPosed || m_furnitureObjectId >= 0)
 		UnstickFromFurniture(toward);
 }
@@ -9835,14 +10028,18 @@ void U7Object::StartNpcAttackAnim()
 	if (weapon && weapon->m_shapeData)
 	{
 		const int shape = weapon->m_shapeData->m_shape;
-		// Ranged (WEAPONS.DAT uses==3) → Shoot; two-handed melee shapes → Attack2H.
+		// Ranged (WEAPONS.DAT uses==3) → Shoot. Melee weapons that fill both
+		// hands in equip_slots.json (READY.DAT two-handed) → Attack2H.
 		if (IsRangedWeaponShape(shape))
 			action = NpcAnimAction::Shoot;
-		else if (shape == 600 || shape == 601 || shape == 602 || shape == 603 || // 2H hammer/axe/sword/halberd
-		         shape == 618 || shape == 553) // scythe / firedoom staff
-			action = NpcAnimAction::Attack2H;
 		else
-			action = NpcAnimAction::Attack1H;
+		{
+			const std::vector<EquipmentSlot> fills = GetEquipmentSlotsFilled(shape);
+			const bool twoHanded =
+				std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_LEFT_HAND) != fills.end() &&
+				std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_RIGHT_HAND) != fills.end();
+			action = twoHanded ? NpcAnimAction::Attack2H : NpcAnimAction::Attack1H;
+		}
 	}
 
 	SetNpcAnimAction(action, false, 110.0f);
@@ -9860,26 +10057,7 @@ void U7Object::ApplyNpcPoseFromUsecode(int poseNibble)
 
 	NpcAnimAction action = NpcAnimAction::Stand;
 	int phase = 0;
-	switch (poseNibble)
-	{
-	case 0: action = NpcAnimAction::Stand; break;
-	case 1: action = NpcAnimAction::Walk; phase = 1; break;
-	case 2: action = NpcAnimAction::Walk; phase = 3; break;
-	case 3: action = NpcAnimAction::Ready; break;
-	case 4: action = NpcAnimAction::Attack1H; phase = 1; break; // raise1
-	case 5: action = NpcAnimAction::Attack1H; phase = 2; break; // reach1
-	case 6: action = NpcAnimAction::Attack1H; phase = 3; break; // strike1
-	case 7: action = NpcAnimAction::Attack2H; phase = 1; break; // raise2
-	case 8: action = NpcAnimAction::Attack2H; phase = 2; break; // reach2
-	case 9: action = NpcAnimAction::Attack2H; phase = 3; break; // strike2
-	case 10: action = NpcAnimAction::Sit; break;
-	case 11: action = NpcAnimAction::Cast; break;               // bow
-	case 12: action = NpcAnimAction::Kneel; break;
-	case 13: action = NpcAnimAction::Sleep; break;
-	case 14: action = NpcAnimAction::Up; break;
-	case 15: action = NpcAnimAction::Out; break;
-	default: break;
-	}
+	NpcPoseToAction(poseNibble, action, phase);
 
 	m_npcAnimAction = action;
 	m_npcAnimPhase = phase;
@@ -10449,12 +10627,106 @@ void U7Object::LieOnObject(U7Object* bed)
 	ClearPendingUsecode();
 	m_claimedFurnitureId = bed->m_ID;
 	m_furnitureObjectId = bed->m_ID;
-	Vector3 liePos = bed->GetPos();
-	liePos.x = floorf(liePos.x) + 0.5f;
-	liePos.z = floorf(liePos.z) + 0.5f;
-	liePos.y = m_Pos.y;
-	SetPos(liePos);
+	if (!m_hasBedFloorPos)
+	{
+		m_bedFloorPos = m_Pos;
+		m_hasBedFloorPos = true;
+	}
+	// Onto the middle of the bed (its footprint), feet Y unchanged: the sleeper
+	// is drawn on the mattress by DrawSleepingInBed, not at m_Pos.
+	const BoundingBox& box = bed->m_boundingBox;
+	Vector3 liePos{
+		floorf((box.min.x + box.max.x) * 0.5f) + 0.5f,
+		m_Pos.y,
+		floorf((box.min.z + box.max.z) * 0.5f) + 0.5f
+	};
 	SetOverrideFrame(GetSleepFrameForFacing());
+	SetPos(liePos); // after the pose, so the pick box is the one in the bed
+}
+
+bool U7Object::IsBedShape(int shape)
+{
+	return shape == 696 || shape == 1011 || shape == 363 || shape == 312;
+}
+
+bool U7Object::IsEastWestBed(int shape)
+{
+	return shape == 696 || shape == 363;
+}
+
+U7Object* U7Object::GetSleepingBed() const
+{
+	if (!IsSleepingPose() && (m_flags & kObjFlagAsleep) == 0)
+		return nullptr;
+	if (m_furnitureObjectId < 0 || IsDeathStatus())
+		return nullptr;
+	auto it = g_objectList.find(m_furnitureObjectId);
+	if (it == g_objectList.end() || !it->second || !IsBedShape(it->second->m_ObjectType))
+		return nullptr;
+	return it->second.get();
+}
+
+bool U7Object::GetSleepingInBedPlacement(Vector3& center, float& yawDegrees, int& frame) const
+{
+	const U7Object* bed = GetSleepingBed();
+	if (!bed || m_ObjectType < 0 || m_ObjectType >= static_cast<int>(g_shapeTable.size()))
+		return false;
+
+	// Frame 13 lies head north, 29 head south (both drawn top-down).
+	frame = 13;
+	float headTurn = 0.0f;
+	if (!FlatFrameDrawable(m_ObjectType, 13))
+	{
+		if (!FlatFrameDrawable(m_ObjectType, 29))
+			return false;
+		frame = 29;
+		headTurn = 180.0f;
+	}
+
+	// Head to the pillow: the west end of an east-west bed, the north end of a
+	// north-south one. Turning 90 takes a north head to the west.
+	const bool eastWest = IsEastWestBed(bed->m_ObjectType);
+	yawDegrees = headTurn + (eastWest ? 90.0f : 0.0f);
+
+	const BoundingBox& box = bed->m_boundingBox;
+	center = Vector3{
+		(box.min.x + box.max.x) * 0.5f,
+		box.max.y + 0.02f, // on the mattress
+		(box.min.z + box.max.z) * 0.5f
+	};
+
+	// Slide up the bed so the head rests on the pillow, not mid-bed.
+	const float bodyLength = g_shapeTable[m_ObjectType][frame].GetFlatSize().y;
+	const float bedLength = eastWest ? (box.max.x - box.min.x) : (box.max.z - box.min.z);
+	constexpr float kPillowMargin = 0.25f; // tiles left above the head
+	const float slide = std::max(0.0f, (bedLength - bodyLength) * 0.5f - kPillowMargin);
+	if (eastWest)
+		center.x -= slide; // west
+	else
+		center.z -= slide; // north
+	return true;
+}
+
+bool U7Object::DrawSleepingInBed()
+{
+	Vector3 center;
+	float yaw = 0.0f;
+	int frame = 13;
+	if (!GetSleepingInBedPlacement(center, yaw, frame))
+		return false;
+
+	int cellx = 0, celly = 0;
+	if (!WorldToTerrainCell(static_cast<int>(center.x), static_cast<int>(center.z), cellx, celly))
+		return true;
+	Color renderColor = g_Terrain
+		? g_Terrain->m_cellLighting[cellx][celly]
+		: Color{ 255, 255, 255, 255 };
+	if (GetFirstPersonViewFade(center) <= 0.02f)
+		return true;
+	ApplyFirstPersonViewFade(renderColor, center);
+	ApplyInvisibilityGhostTint(renderColor);
+	g_shapeTable[m_ObjectType][frame].DrawAsFlatTurned(center, yaw, renderColor);
+	return true;
 }
 
 bool U7Object::TryNudgeOffSolidBlocker(const Vector3* toward)

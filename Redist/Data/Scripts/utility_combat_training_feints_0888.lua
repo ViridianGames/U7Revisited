@@ -1,11 +1,11 @@
---- Best guess: Offers combat training, focusing on sleight of hand and strike feints.
--- Usecode 0x878 (De Snel). cost is the price; stat is passed through to the training check.
+--- Combat training with De Snel: sleight of hand and strike feints.
+-- Usecode 0x878. cost is the price; stat is passed through to the training check.
 function utility_combat_training_feints_0888(cost, stat)
-    local name = utility_select_party_member_for_training_1056()
-    if not name then
+    -- -356 for the Avatar, -N for NPC N, 0 for "Nobody".
+    local npc = utility_select_party_member_for_training_1056()
+    if npc == 0 then
         return
     end
-    local npc = get_npc_id_from_name(name)
 
     local result = utility_check_training_okay_1058(2, npc, cost, stat)
     if result == 0 then
@@ -25,10 +25,11 @@ function utility_combat_training_feints_0888(cost, stat)
 
     remove_party_items(cost, 644, -359, -359, true)
     add_dialogue("You pay " .. cost .. " gold, and the training session begins.")
-    if npc == 0 then
+    local name = utility_get_character_name_1039(npc)
+    if name == get_player_name() then
         name = "you"
     end
-    add_dialogue("The session, which consists of various techniques involving sleight of hand and strike feints, takes a fairly short amount of time. De Snel straightens suddenly and sheathes his blade. \"That is all for now. If thou dost wish more training, thou couldst most assuredly benefit from mine experience.\" He looks " .. name .. " up and down insolently. \"Thou seemest to be an apt pupil. Thou mayest return at a later time and advance thy training.\"")
+    add_dialogue("The session, which consists of various techniques involving sleight of hand and strike feints, takes a fairly short amount of time.~ De Snel straightens suddenly and sheathes his blade. \"That is all for now. If thou dost wish more training, thou couldst most assuredly benefit from mine experience.\" He looks " .. name .. " up and down insolently. \"Thou seemest to be an apt pupil. Thou mayest return at a later time and advance thy training.\"")
     if utility_get_training_level_1040(4, npc) < 30 then
         utility_train_combat_skill_1047(2, npc)
     end

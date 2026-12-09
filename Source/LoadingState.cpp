@@ -462,6 +462,8 @@ void LoadingState::UpdateLoading()
 	}
 
 	EndBusyFrame();
+	// Drop the original data's known stray objects before the pristine copy.
+	ApplyOriginalDataFixes();
 	// The world as a fresh start has it: a load resets to this first, so
 	// loading in the same session matches loading after a restart.
 	GameSerializer::CapturePristineWorld();

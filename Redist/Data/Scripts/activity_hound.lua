@@ -1,37 +1,48 @@
 -- Activity 9: Hound
--- NPCs (dogs/animals) wander around sniffing and exploring
-function activity_hound(npc_id)
+-- Port of Exult's Hound_schedule (schedule.cc): keep close to the Avatar.
+-- Within 20 tiles the NPC walks to about 1-2 tiles from him (a tile off
+-- at random); within 3 tiles it just faces him. Farther than 20 it waits.
+-- (The old version wandered at random around wherever the NPC stood.)
 
-    debug_npc(npc_id, "hounding")
+local AVATAR = 0
+
+local function tile_distance(npc_id, other_id)
+    local x1, _, z1 = get_npc_position(npc_id)
+    local x2, _, z2 = get_npc_position(other_id)
+    if not x1 or not x2 then
+        return nil
+    end
+    return math.max(math.abs(math.floor(x1) - math.floor(x2)),
+        math.abs(math.floor(z1) - math.floor(z2)))
+end
+
+function activity_hound(npc_id)
+    debug_npc(npc_id, "hounding the Avatar")
     npc_frame(npc_id, 0)
 
     while true do
-        -- Find a random nearby position to investigate (smaller radius than wander)
-        local dest_x, dest_y, dest_z = find_random_walkable(npc_id, 6.0)
-
-        if dest_x and dest_y and dest_z then
-            -- Walk to the position
-            local request_id = request_pathfind(npc_id, dest_x, dest_y, dest_z)
-
-            while not is_path_ready(request_id) do
-                coroutine.yield()
-            end
-
-            start_following_path(npc_id)
-
-            while not wait_move_end(npc_id) do
-                coroutine.yield()
-            end
-
-            -- Sniff around at destination (short pause)
-            local sniff_time = 1 + (math.random() * 2)
-            npc_wait(sniff_time)
+        local dist = tile_distance(npc_id, AVATAR)
+        if not dist or dist > 20 then
+            -- Too far (or no Avatar): check again soon.
+            wait(0.5 + math.random())
+        elseif dist < 3 then
+            -- Close enough: face him and check again soon.
+            face_npc(npc_id, AVATAR)
+            npc_frame(npc_id, 0)
+            wait(0.5 + math.random())
         else
-            -- No walkable position found, just wait
-            npc_wait(1)
+            -- Aim for 1-2 tiles from the Avatar, a tile off at random.
+            local ax, ay, az = get_npc_position(AVATAR)
+            local tx = math.floor(ax) + math.random(-1, 1)
+            local tz = math.floor(az) + math.random(-1, 1)
+            local before = dist
+            walk_to_pos(npc_id, tx + 0.5, ay, tz + 0.5, 1 + math.random(0, 1))
+            local after = tile_distance(npc_id, AVATAR)
+            if after and after >= before then
+                -- Could not get closer: try again in a few seconds.
+                wait(2.0 + math.random() * 3.0)
+            end
         end
-
-        -- Safety yield
         coroutine.yield()
     end
 end

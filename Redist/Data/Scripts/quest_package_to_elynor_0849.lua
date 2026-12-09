@@ -13,7 +13,11 @@ function quest_package_to_elynor_0849()
             set_last_created(package)
         else
             -- Batlin should be carrying it; make one so the quest can't get stuck.
+            -- It must match his: quality 1, with the contents (797, quality 8)
+            -- inside, or Elynor won't recognise it.
             package = create_new_object(798)
+            set_object_quality(package, 1)
+            add_object_to_container(package, 797, 0, 8)
         end
 
         if give_last_created(-356) then

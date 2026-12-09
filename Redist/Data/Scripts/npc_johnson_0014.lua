@@ -12,7 +12,7 @@ function npc_johnson_0014(eventid, objectref)
     switch_talk_to(14)
     var_0000 = get_schedule_time()
     if var_0000 == 7 then
-        var_0001 = get_schedule(14)
+        var_0001 = utility_distance_under_20_1020(14, 16) -- the leader (Klog) is near: the meeting is in progress
         if var_0001 then
             add_dialogue("\"I will speak with thee after the Fellowship meeting.\"")
         else

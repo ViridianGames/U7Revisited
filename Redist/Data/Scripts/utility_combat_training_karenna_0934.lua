@@ -15,7 +15,8 @@ function utility_combat_training_karenna_0934(var_0000, var_0001)
         var_0007 = "find"
     else
         var_0007 = "finds"
-        if var_0002 == 5 or var_0002 == 8 or var_0002 == 9 then
+        -- Jaana, Julia, Katrina (the picker returns -N for NPC N).
+        if var_0002 == -5 or var_0002 == -8 or var_0002 == -9 then
             var_0005 = "she"
             var_0006 = "her"
         else

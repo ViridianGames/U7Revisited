@@ -484,6 +484,13 @@ function wait_move_end(npc_id) end
 ---@return integer|nil object_id The object ID of the nearest bed, or nil if none found
 function find_nearest_bed(npc_id) end
 
+---Puts an NPC to bed: onto the bed, lying along it with the head on the pillow
+---(Exult Sleep_schedule). Stops pathing and sets the sleep frame; on waking the
+---NPC steps back to where it stood.
+---@param npc_id integer The NPC
+---@param bed_id integer A bed or gargoyle futon (shapes 696, 1011, 363, 312)
+function lie_down(npc_id, bed_id) end
+
 ---Finds the nearest chair to an NPC
 ---@param npc_id integer The NPC to search from
 ---@return integer|nil object_id The object ID of the nearest chair, or nil if none found
@@ -1136,6 +1143,11 @@ function npc_interact(npc_id, event) end
 ---@param npc_id integer NPC to turn
 ---@param target_npc_id integer Target NPC id (0 = Avatar)
 function face_npc(npc_id, target_npc_id) end
+
+---Turn an NPC to one of the eight directions (0 north, 2 east, 4 south, 6 west).
+---@param npc_id integer NPC to turn
+---@param dir integer Direction 0-7
+function set_npc_facing(npc_id, dir) end
 
 ---World object id for an NPC (for find_direction, etc.).
 ---@param npc_id integer NPC id

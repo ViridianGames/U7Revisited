@@ -115,6 +115,15 @@ public:
 	void DrawAsFlat(const Vector3& pos, Color color = Color{ 255, 255, 255, 255 },
 		Vector3 scaling = Vector3{ 1, 1, 1 }, bool centerOnPos = false);
 
+	// Lay this frame flat, centred on `center`, turned `yawDegrees` about the
+	// vertical axis. 0 lies it as DrawAsFlat does (top of the image to the
+	// north); 90 turns the top to the west, 180 to the south.
+	void DrawAsFlatTurned(const Vector3& center, float yawDegrees,
+		Color color = Color{ 255, 255, 255, 255 });
+
+	// Size of this frame laid flat, in tiles: x = image width, y = image height.
+	Vector2 GetFlatSize() const;
+
 	// World AABB matching DrawAsFlat coverage (texture dims + hotspot + scale re-anchor).
 	// height is the pick-box thickness in Y (flats are visually coplanar with the ground).
 	BoundingBox GetAsFlatBoundingBox(const Vector3& pos, float height = 0.15f,
@@ -271,6 +280,8 @@ public:
 	std::unique_ptr<ModTexture> m_cuboidSourceTexture;
 
 	RaylibModel* m_flatModel = nullptr;
+	// Draw m_flatModel with this frame's texture (palette-animated or RGB).
+	void DrawFlatModel(const Vector3& finalPos, float rotation, const Vector3& scale, Color color);
 	RaylibModel* m_uprightFlatModel = nullptr;
 
 };

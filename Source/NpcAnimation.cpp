@@ -273,6 +273,72 @@ int GetNpcActionPhaseCount(const NpcActionTextures& actions, NpcAnimAction actio
 	return static_cast<int>(actions.textures[a][dir8].size());
 }
 
+const char* NpcAnimActionSheetSuffix(NpcAnimAction action)
+{
+	switch (action)
+	{
+	case NpcAnimAction::Stand: return "stand";
+	case NpcAnimAction::Walk: return "";
+	case NpcAnimAction::Ready: return "ready";
+	case NpcAnimAction::Attack1H: return "attack1h";
+	case NpcAnimAction::Attack2H: return "attack2h";
+	case NpcAnimAction::Shoot: return "shoot";
+	case NpcAnimAction::Cast: return "cast";
+	case NpcAnimAction::Kneel: return "kneel";
+	case NpcAnimAction::Sit: return "sit";
+	case NpcAnimAction::Sleep: return "sleep";
+	case NpcAnimAction::Up: return "up";
+	case NpcAnimAction::Out: return "out";
+	default: return "";
+	}
+}
+
+void NpcPoseToAction(int poseNibble, NpcAnimAction& action, int& phase)
+{
+	action = NpcAnimAction::Stand;
+	phase = 0;
+	switch (poseNibble & 15)
+	{
+	case 0: action = NpcAnimAction::Stand; break;
+	case 1: action = NpcAnimAction::Walk; phase = 1; break;
+	case 2: action = NpcAnimAction::Walk; phase = 3; break;
+	case 3: action = NpcAnimAction::Ready; break;
+	case 4: action = NpcAnimAction::Attack1H; phase = 1; break; // raise1
+	case 5: action = NpcAnimAction::Attack1H; phase = 2; break; // reach1
+	case 6: action = NpcAnimAction::Attack1H; phase = 3; break; // strike1
+	case 7: action = NpcAnimAction::Attack2H; phase = 1; break; // raise2
+	case 8: action = NpcAnimAction::Attack2H; phase = 2; break; // reach2
+	case 9: action = NpcAnimAction::Attack2H; phase = 3; break; // strike2
+	case 10: action = NpcAnimAction::Sit; break;
+	case 11: action = NpcAnimAction::Cast; break;               // bow
+	case 12: action = NpcAnimAction::Kneel; break;
+	case 13: action = NpcAnimAction::Sleep; break;
+	case 14: action = NpcAnimAction::Up; break;
+	case 15: action = NpcAnimAction::Out; break;
+	default: break;
+	}
+}
+
+Texture* GetNpcSheetTexture(const NpcActionTextures& sheets, NpcAnimAction action,
+                            int dir8, int phase, int phaseCount)
+{
+	if (!sheets.valid)
+		return nullptr;
+	const size_t a = static_cast<size_t>(action);
+	if (a >= static_cast<size_t>(NpcAnimAction::COUNT))
+		return nullptr;
+	dir8 = ((dir8 % 8) + 8) % 8;
+	const auto& clip = sheets.textures[a][dir8];
+	if (clip.empty())
+		return nullptr;
+	if (phase < 0)
+		phase = 0;
+	size_t column = static_cast<size_t>(phase);
+	if (phaseCount > 0 && static_cast<int>(clip.size()) != phaseCount)
+		column = static_cast<size_t>(phase) * clip.size() / static_cast<size_t>(phaseCount);
+	return clip[column % clip.size()];
+}
+
 const char* NpcAnimActionName(NpcAnimAction action)
 {
 	switch (action)

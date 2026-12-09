@@ -5082,6 +5082,27 @@ static int LuaSitDown(lua_State *L)
     return 0;
 }
 
+// lie_down(npc_id, bed_id): into the bed, along it, head on the pillow
+// (Exult Sleep_schedule). The NPC steps back to where it stood on waking.
+static int LuaLieDown(lua_State *L)
+{
+    int npc_id = (int)luaL_checkinteger(L, 1);
+    int bed_id = (int)luaL_checkinteger(L, 2);
+    if (npc_id == 356 || npc_id == -356)
+        npc_id = 0;
+    if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+
+    U7Object* npc = ResolveScheduleActor(npc_id);
+    auto bedIt = g_objectList.find(bed_id);
+    if (!npc || bedIt == g_objectList.end() || !bedIt->second)
+        return 0;
+    if (!U7Object::IsBedShape(bedIt->second->m_ObjectType))
+        return 0;
+    npc->LieOnObject(bedIt->second.get());
+    return 0;
+}
+
 // 0x001D | set_schedule_type(npc_id, activity)
 // Immediately switches the NPC's activity (e.g. Camille → Talk during Paws venom quest).
 static int LuaSetScheduleType(lua_State *L)
@@ -5208,6 +5229,40 @@ static int LuaFaceNpc(lua_State *L)
         if (degrees < 0) degrees += 360.0f;
         npc->m_Angle = degrees;
     }
+    return 0;
+}
+
+// set_npc_facing(npc_id, dir): turn an NPC to one of the original's eight
+// directions (0 north, 1 north-east, 2 east ... 6 west, 7 north-west).
+// Facing is kept apart from the frame here, so scripts that spin or turn a
+// character (dance) cannot do it with npc_frame alone.
+static int LuaSetNpcFacing(lua_State *L)
+{
+    int npc_id = (int)luaL_checkinteger(L, 1);
+    const int dir = (int)(((luaL_checkinteger(L, 2) % 8) + 8) % 8);
+
+    if (npc_id == 356 || npc_id == -356)
+        npc_id = 0;
+    if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+
+    U7Object* npc = nullptr;
+    if (g_NPCData.find(npc_id) != g_NPCData.end() && g_NPCData[npc_id])
+        npc = g_objectList[g_NPCData[npc_id]->m_objectID].get();
+    else
+        npc = GetObjectFromID(npc_id);
+    if (!npc)
+        return 0;
+
+    // North is -Z, east is +X (as in face_npc).
+    const float radians = (float)dir * 45.0f * 3.14159265f / 180.0f;
+    const float dx = sinf(radians);
+    const float dz = -cosf(radians);
+    npc->m_Direction = Vector3Normalize(Vector3{ dx, 0.0f, dz });
+    float degrees = atan2f(dz, dx) * 180.0f / 3.14159265f - 90.0f;
+    if (degrees < 0)
+        degrees += 360.0f;
+    npc->m_Angle = degrees;
     return 0;
 }
 
@@ -6998,8 +7053,8 @@ static int LuaFindNearestBed(lua_State *L)
         return 1;
     }
 
-    // Check for multiple bed shapes
-    const int bedShapes[] = {696, 1011};
+    // Beds and, in BG, gargoyle futons (Exult Sleep_schedule).
+    const int bedShapes[] = {696, 1011, 363, 312};
     // Original sleep schedule searches 25 tiles from the NPC's spot (scheslep.c).
     constexpr float kMaxBedSearchTiles = 25.0f;
     constexpr float kMaxBedSearchTilesSq = kMaxBedSearchTiles * kMaxBedSearchTiles;
@@ -8074,9 +8129,11 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "resurrect", LuaResurrect);
     g_ScriptingSystem->RegisterScriptFunction( "summon", LuaSummon);
     g_ScriptingSystem->RegisterScriptFunction( "sit_down", LuaSitDown);
+    g_ScriptingSystem->RegisterScriptFunction( "lie_down", LuaLieDown);
     g_ScriptingSystem->RegisterScriptFunction( "set_schedule_type", LuaSetScheduleType);
     g_ScriptingSystem->RegisterScriptFunction( "npc_interact", LuaNpcInteract);
     g_ScriptingSystem->RegisterScriptFunction( "face_npc", LuaFaceNpc);
+    g_ScriptingSystem->RegisterScriptFunction( "set_npc_facing", LuaSetNpcFacing);
     g_ScriptingSystem->RegisterScriptFunction( "get_npc_object_id", LuaGetNpcObjectId);
     g_ScriptingSystem->RegisterScriptFunction( "get_avatar_ref", LuaGetAvatarRef);
     g_ScriptingSystem->RegisterScriptFunction( "get_party_list2", LuaGetPartyList2);

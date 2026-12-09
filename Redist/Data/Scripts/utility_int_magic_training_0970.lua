@@ -25,8 +25,9 @@ function utility_int_magic_training_0970(var_0000, var_0001)
     end
     var_0006 = remove_party_items(true, 359, 359, 644, var_0000)
     add_dialogue("You pay " .. var_0000 .. " gold, and the training session begins.")
-    var_0007 = get_npc_name(var_0002)
-    if var_0002 == 356 then
+    var_0007 = utility_get_character_name_1039(var_0002)
+    -- The picker returns -356 for the Avatar (original 0x8CA: v02 == -356).
+    if var_0002 == -356 then
         var_0008 = "You"
         var_0009 = "you"
         var_0010 = ""

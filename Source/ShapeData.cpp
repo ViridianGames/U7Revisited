@@ -1345,35 +1345,12 @@ BoundingBox ShapeData::GetAsFlatBoundingBox(const Vector3& pos, float height, Ve
 	return box;
 }
 
-void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, bool centerOnPos)
+void ShapeData::DrawFlatModel(const Vector3& finalPos, float rotation, const Vector3& scale, Color color)
 {
-	if (!m_isValid || m_flatModel == nullptr)
-		return;
-
 	const bool hasRgb = (m_texture != nullptr && m_texture->m_Texture.id > 0);
 	const bool hasIndex = (m_hasPaletteAnim && m_indexTexture.id > 0);
-	if (!hasRgb && !hasIndex)
-		return;
-
-	// Size from this frame's texture (billboard shapes store upright dims).
-	const Vector3 savedDims = m_Dims;
-	if (hasRgb)
-		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
-	else
-		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
-
-	Vector3 finalPos{};
-	Vector3 flatScaling{};
-	float flatRotation = 0.0f;
-	if (centerOnPos)
-	{
-		GetCenteredFlatTransform(pos, scaling, finalPos, flatScaling);
-	}
-	else
-	{
-		GetFlatDrawTransform(pos, 0.0f, scaling, finalPos, flatScaling, flatRotation);
-	}
-
+	const Vector3 flatScaling = scale;
+	const float flatRotation = rotation;
 	if (hasIndex && g_paletteSystemReady)
 	{
 		Material& mat = m_flatModel->GetModel().materials[0];
@@ -1403,6 +1380,68 @@ void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, boo
 		DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, color);
 		mat.shader = prevShader;
 	}
+}
+
+Vector2 ShapeData::GetFlatSize() const
+{
+	if (m_texture != nullptr && m_texture->m_Texture.id > 0)
+		return Vector2{ float(m_texture->width) / 8.0f, float(m_texture->height) / 8.0f };
+	if (m_hasPaletteAnim && m_indexTexture.id > 0)
+		return Vector2{ float(m_indexTexture.width) / 8.0f, float(m_indexTexture.height) / 8.0f };
+	return Vector2{ 0.0f, 0.0f };
+}
+
+void ShapeData::DrawAsFlatTurned(const Vector3& center, float yawDegrees, Color color)
+{
+	if (!m_isValid || m_flatModel == nullptr)
+		return;
+	const Vector2 size = GetFlatSize();
+	if (size.x <= 0.0f || size.y <= 0.0f)
+		return;
+
+	// flat.obj spans x [0, 1] and z [-1, 0], so scaled its centre is at
+	// (w/2, 0, -h/2). DrawModelEx turns about the model origin; place the origin
+	// so the turned centre lands on `center`. raylib's turn about +Y:
+	// x' = x cos + z sin, z' = -x sin + z cos.
+	const float t = yawDegrees * DEG2RAD;
+	const float cx = size.x * 0.5f;
+	const float cz = -size.y * 0.5f;
+	const float rx = cx * cosf(t) + cz * sinf(t);
+	const float rz = -cx * sinf(t) + cz * cosf(t);
+	const Vector3 origin{ center.x - rx, center.y, center.z - rz };
+	DrawFlatModel(origin, yawDegrees, Vector3{ size.x, 1.0f, size.y }, color);
+}
+
+void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, bool centerOnPos)
+{
+	if (!m_isValid || m_flatModel == nullptr)
+		return;
+
+	const bool hasRgb = (m_texture != nullptr && m_texture->m_Texture.id > 0);
+	const bool hasIndex = (m_hasPaletteAnim && m_indexTexture.id > 0);
+	if (!hasRgb && !hasIndex)
+		return;
+
+	// Size from this frame's texture (billboard shapes store upright dims).
+	const Vector3 savedDims = m_Dims;
+	if (hasRgb)
+		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
+	else
+		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
+
+	Vector3 finalPos{};
+	Vector3 flatScaling{};
+	float flatRotation = 0.0f;
+	if (centerOnPos)
+	{
+		GetCenteredFlatTransform(pos, scaling, finalPos, flatScaling);
+	}
+	else
+	{
+		GetFlatDrawTransform(pos, 0.0f, scaling, finalPos, flatScaling, flatRotation);
+	}
+
+	DrawFlatModel(finalPos, flatRotation, flatScaling, color);
 
 	m_Dims = savedDims;
 }

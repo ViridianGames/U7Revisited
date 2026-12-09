@@ -1181,6 +1181,7 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 				setEq("RIGHT_RING", EquipmentSlot::SLOT_RIGHT_RING);
 				setEq("BELT", EquipmentSlot::SLOT_BELT);
 				setEq("BACKPACK", EquipmentSlot::SLOT_BACKPACK);
+				EnforceHandSlotRules(obj->m_NPCData);
 			}
 		}
 
@@ -1243,6 +1244,9 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 		Log("GameSerializer::LoadFromStream - g_objectList: " + std::to_string(totalCount) +
 		    " (" + std::to_string(staticCount) + " static, " +
 		    std::to_string(objectCount) + " objects, " + std::to_string(npcCount) + " NPCs)");
+
+		// Saves made before a data fix still hold the stray objects.
+		ApplyOriginalDataFixes();
 
 		s_pendingSessionJson = saveData.contains("session") ? saveData["session"].dump() : std::string("{}");
 		return true;

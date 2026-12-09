@@ -16,7 +16,7 @@ function npc_owen_0090(eventid, objectref)
 
     start_conversation()
     switch_talk_to(90)
-    var_0000 = get_schedule(90)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     var_0001 = get_schedule_type(get_npc_name(90))
     var_0002 = get_lord_or_lady()
     var_0003 = false

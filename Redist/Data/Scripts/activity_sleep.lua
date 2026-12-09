@@ -36,14 +36,11 @@ function activity_sleep(npc_id)
         end
     end
 
-    -- At bed but not sleeping - lie down (npc_frame stops pathing + Exult sleep frame)
+    -- At the bed: into it, along it, head on the pillow (Exult Sleep_schedule).
+    -- lie_down stops pathing, sets the sleep frame and remembers where we stood,
+    -- so waking steps back onto the floor.
     debug_npc(npc_id, "lying down in bed")
-    -- Snap onto the bed tile, then pose.
-    local bed_pos = get_object_position(bed)
-    if bed_pos then
-        -- request_pathfind already walked us near; final snap via npc_frame halt
-    end
-    npc_frame(npc_id, 29)  -- 13/29 = Exult sleep frames (facing-aware in C++)
+    lie_down(npc_id, bed)
 
     -- Sleep. Ambient mage: 180-300s then loiter. NPCs: until schedule.dat.
     ambient_mage_wait_then_loiter(npc_id, 180, 120)

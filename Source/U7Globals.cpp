@@ -6602,6 +6602,76 @@ std::vector<EquipmentSlot> GetEquipmentSlotsFilled(int shapeId)
 }
 
 // Deprecated: Returns only the first valid equipment slot for an item
+void EnforceHandSlotRules(NPCData* npc)
+{
+	if (!npc)
+		return;
+
+	auto fillsBothHands = [](int objectId) -> bool
+	{
+		U7Object* obj = GetObjectFromID(objectId);
+		if (!obj || !obj->m_shapeData)
+			return false;
+		const std::vector<EquipmentSlot> fills = GetEquipmentSlotsFilled(obj->m_shapeData->m_shape);
+		return std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_LEFT_HAND) != fills.end() &&
+			std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_RIGHT_HAND) != fills.end();
+	};
+
+	int leftId = npc->GetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND);
+	const int rightId = npc->GetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND);
+	if (leftId != -1 && leftId == rightId)
+	{
+		// Held in both hands. Still right if it is two-handed; a one-handed
+		// item (the hammer used to be two-handed) lets go of the left hand.
+		if (fillsBothHands(rightId))
+			return;
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, -1);
+		leftId = -1;
+	}
+	else if (rightId != -1 && leftId == -1 && fillsBothHands(rightId))
+	{
+		// A two-handed item held in one hand (the Black Sword, the tools and
+		// the sling used to be one-handed): take the free hand too.
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+		return;
+	}
+
+	auto allowedIn = [](int objectId, EquipmentSlot slot) -> bool
+	{
+		U7Object* obj = GetObjectFromID(objectId);
+		if (!obj || !obj->m_shapeData)
+			return true; // unknown: leave it where it is
+		const std::vector<EquipmentSlot> slots = GetEquipmentSlotsForShape(obj->m_shapeData->m_shape);
+		if (slots.empty())
+			return true;
+		return std::find(slots.begin(), slots.end(), slot) != slots.end();
+	};
+
+	const bool leftWrong = leftId != -1 && !allowedIn(leftId, EquipmentSlot::SLOT_LEFT_HAND);
+	const bool rightWrong = rightId != -1 && !allowedIn(rightId, EquipmentSlot::SLOT_RIGHT_HAND);
+	if (!leftWrong && !rightWrong)
+		return;
+
+	const bool leftFitsRight = leftId != -1 && allowedIn(leftId, EquipmentSlot::SLOT_RIGHT_HAND);
+	const bool rightFitsLeft = rightId != -1 && allowedIn(rightId, EquipmentSlot::SLOT_LEFT_HAND);
+
+	if (leftWrong && rightWrong && leftFitsRight && rightFitsLeft)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, leftId);
+	}
+	else if (leftWrong && rightId == -1 && leftFitsRight)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, -1);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, leftId);
+	}
+	else if (rightWrong && leftId == -1 && rightFitsLeft)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, -1);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+	}
+}
+
 // Use GetEquipmentSlotsForShape() for items that can go in multiple slots
 EquipmentSlot GetEquipmentSlotForShape(int shapeId)
 {
@@ -6826,7 +6896,8 @@ static Image MakeUniformCell(const Image& content, int canvasW, int canvasH)
 	return canvas;
 }
 
-bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::string& path)
+// Split a sheet PNG into textures: outGrid[dir][column], every column.
+static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const std::string& path)
 {
 	if (!g_ResourceManager || !g_ResourceManager->DoesFileExist(path))
 	{
@@ -6836,7 +6907,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	Image sheet = LoadImage(path.c_str());
 	if (sheet.data == nullptr || sheet.width <= 0 || sheet.height <= 0)
 	{
-		Log("LoadWalkSheet: failed to load " + path);
+		Log("LoadSheetGrid: failed to load " + path);
 		if (sheet.data != nullptr)
 		{
 			UnloadImage(sheet);
@@ -6846,7 +6917,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 
 	if ((sheet.height % 8) != 0)
 	{
-		Log("LoadWalkSheet: " + path + " height " + to_string(sheet.height) + " not divisible by 8");
+		Log("LoadSheetGrid: " + path + " height " + to_string(sheet.height) + " not divisible by 8");
 		UnloadImage(sheet);
 		return false;
 	}
@@ -6855,7 +6926,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	const int cellW = cellH; // v1: square cells
 	if (cellW <= 0 || (sheet.width % cellW) != 0)
 	{
-		Log("LoadWalkSheet: " + path + " width " + to_string(sheet.width) +
+		Log("LoadSheetGrid: " + path + " width " + to_string(sheet.width) +
 			" not divisible by cell size " + to_string(cellW));
 		UnloadImage(sheet);
 		return false;
@@ -6865,10 +6936,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	// Runtime slots:           0=SW, 1=W, 2=NW, 3=N, 4=NE, 5=E, 6=SE, 7=S.
 	static const int kSheetRowToDir[8] = { 7, 6, 5, 4, 3, 2, 1, 0 };
 
-	const int srcFrames = sheet.width / cellW;
-	// 8+ frame sheets: use every other column so an 8-frame sheet plays as 4.
-	const int frameStep = (srcFrames >= 8) ? 2 : 1;
-	const int frameCount = srcFrames / frameStep;
+	const int frameCount = sheet.width / cellW;
 	outTextures.resize(8);
 	for (int d = 0; d < 8; d++)
 	{
@@ -6886,7 +6954,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	{
 		for (int f = 0; f < frameCount; f++)
 		{
-			if (!g_ResourceManager->DoesTextureExist(cellName(row, f * frameStep)))
+			if (!g_ResourceManager->DoesTextureExist(cellName(row, f)))
 			{
 				allCached = false;
 				break;
@@ -6900,7 +6968,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 			const int dir = kSheetRowToDir[row];
 			for (int f = 0; f < frameCount; f++)
 			{
-				outTextures[dir][f] = g_ResourceManager->GetTexture(cellName(row, f * frameStep));
+				outTextures[dir][f] = g_ResourceManager->GetTexture(cellName(row, f));
 			}
 		}
 		UnloadImage(sheet);
@@ -6916,10 +6984,9 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	{
 		for (int f = 0; f < frameCount; f++)
 		{
-			const int srcFrame = f * frameStep;
 			const int idx = row * frameCount + f;
 			trimmed[idx] = ImageFromImage(sheet, Rectangle{
-				float(srcFrame * cellW), float(row * cellH),
+				float(f * cellW), float(row * cellH),
 				float(cellW), float(cellH)
 			});
 			//TrimToOpaqueBounds(trimmed[idx]);
@@ -6934,9 +7001,8 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 		const int dir = kSheetRowToDir[row];
 		for (int f = 0; f < frameCount; f++)
 		{
-			const int srcFrame = f * frameStep;
 			const int idx = row * frameCount + f;
-			const std::string name = cellName(row, srcFrame);
+			const std::string name = cellName(row, f);
 			if (!g_ResourceManager->DoesTextureExist(name))
 			{
 				Image uniform = MakeUniformCell(trimmed[idx], maxW, maxH);
@@ -6950,11 +7016,178 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	}
 
 	UnloadImage(sheet);
-	Log("LoadWalkSheet: loaded " + path + " (" + to_string(frameCount) + " of " +
-		to_string(srcFrames) + " frames, step " + to_string(frameStep) + ", " +
-		to_string(cellW) + "x" + to_string(cellH) + " cells, uniform " +
-		to_string(maxW) + "x" + to_string(maxH) + ")");
+	Log("LoadSheetGrid: loaded " + path + " (" + to_string(frameCount) + " columns, " +
+		to_string(cellW) + "x" + to_string(cellH) + " cells)");
 	return true;
+}
+
+namespace
+{
+	struct CharacterSheetStrip
+	{
+		NpcAnimAction action;
+		int frames;
+	};
+
+	// Column strips of a character sheet: <sheet>.txt when there is one, else
+	// the default layout (see LoadCharacterSheet in U7Object.h).
+	std::vector<CharacterSheetStrip> CharacterSheetLayout(const std::string& pngPath)
+	{
+		std::vector<CharacterSheetStrip> strips = {
+			{ NpcAnimAction::Walk, 4 },
+			{ NpcAnimAction::Ready, 1 },
+			{ NpcAnimAction::Attack1H, 4 },
+			{ NpcAnimAction::Attack2H, 4 },
+			{ NpcAnimAction::Shoot, 2 },
+			{ NpcAnimAction::Cast, 1 },
+			{ NpcAnimAction::Kneel, 1 },
+			{ NpcAnimAction::Sit, 1 },
+			{ NpcAnimAction::Up, 1 },
+			{ NpcAnimAction::Out, 1 },
+		};
+
+		std::string layoutPath = pngPath;
+		const size_t dot = layoutPath.rfind('.');
+		if (dot != std::string::npos)
+			layoutPath.erase(dot);
+		layoutPath += ".txt";
+		std::ifstream file(layoutPath);
+		if (!file)
+			return strips;
+
+		std::vector<CharacterSheetStrip> custom;
+		std::string line;
+		while (std::getline(file, line))
+		{
+			const size_t hash = line.find('#');
+			if (hash != std::string::npos)
+				line.erase(hash);
+			std::istringstream in(line);
+			std::string name;
+			int frames = 0;
+			if (!(in >> name >> frames) || frames <= 0)
+				continue;
+			for (char& c : name)
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			bool known = false;
+			for (int a = 0; a < static_cast<int>(NpcAnimAction::COUNT); ++a)
+			{
+				const NpcAnimAction action = static_cast<NpcAnimAction>(a);
+				const std::string suffix = action == NpcAnimAction::Walk ? "walk" : NpcAnimActionSheetSuffix(action);
+				if (name == suffix)
+				{
+					custom.push_back({ action, frames });
+					known = true;
+					break;
+				}
+			}
+			if (!known)
+				Log("CharacterSheetLayout: " + layoutPath + ": unknown animation \"" + name + "\"");
+		}
+		return custom.empty() ? strips : custom;
+	}
+
+	struct LoadedCharacterSheet
+	{
+		bool ok = false;
+		std::vector<std::vector<Texture*>> walk;
+		NpcActionTextures actions;
+	};
+
+	// One load per PNG, however many NPCs share it (23 shopkeepers); misses are
+	// remembered too.
+	const LoadedCharacterSheet& GetCharacterSheet(const std::string& path)
+	{
+		static std::unordered_map<std::string, LoadedCharacterSheet> s_sheets;
+		auto it = s_sheets.find(path);
+		if (it != s_sheets.end())
+			return it->second;
+
+		LoadedCharacterSheet sheet;
+		std::vector<std::vector<Texture*>> grid;
+		if (LoadSheetGrid(grid, path) && grid.size() == 8)
+		{
+			const int columns = static_cast<int>(grid[0].size());
+			int column = 0;
+			bool any = false;
+			for (const CharacterSheetStrip& strip : CharacterSheetLayout(path))
+			{
+				if (column + strip.frames > columns)
+				{
+					if (column < columns)
+						Log("LoadCharacterSheet: " + path + " ends partway through its " +
+							NpcAnimActionName(strip.action) + " strip");
+					break;
+				}
+				if (strip.action == NpcAnimAction::Walk)
+					sheet.walk.assign(8, {});
+				for (int d = 0; d < 8; ++d)
+				{
+					std::vector<Texture*> cells(grid[d].begin() + column, grid[d].begin() + column + strip.frames);
+					if (strip.action == NpcAnimAction::Walk)
+						sheet.walk[d] = std::move(cells);
+					else
+						sheet.actions.textures[static_cast<size_t>(strip.action)][d] = std::move(cells);
+				}
+				any = any || strip.action != NpcAnimAction::Walk;
+				column += strip.frames;
+			}
+			sheet.actions.valid = any;
+			sheet.ok = sheet.walk.size() == 8 && !sheet.walk[0].empty();
+			if (!sheet.ok)
+				Log("LoadCharacterSheet: " + path + " has no walk strip");
+		}
+		return s_sheets.emplace(path, std::move(sheet)).first->second;
+	}
+}
+
+bool LoadCharacterSheet(const std::string& path, std::vector<std::vector<Texture*>>& walk,
+                        NpcActionTextures& actions)
+{
+	const LoadedCharacterSheet& sheet = GetCharacterSheet(path);
+	if (!sheet.ok)
+		return false;
+	walk = sheet.walk;
+	actions = sheet.actions;
+	return true;
+}
+
+bool LoadCharacterSheet(NPCData* npc, const std::string& path)
+{
+	if (npc == nullptr)
+		return false;
+	if (!LoadCharacterSheet(path, npc->m_walkTextures, npc->m_sheetActionTextures))
+		return false;
+	npc->m_walkTexturesUpright = true;
+	return true;
+}
+
+const std::string* WalkSheetTypeStem(int shapenum)
+{
+	// Images/WalkSheets/Types/types.txt: "<shape> <stem>" per line, # comments.
+	static std::unordered_map<int, std::string> s_types;
+	static bool s_read = false;
+	if (!s_read)
+	{
+		s_read = true;
+		std::ifstream file("Images/WalkSheets/Types/types.txt");
+		std::string line;
+		while (std::getline(file, line))
+		{
+			const size_t hash = line.find('#');
+			if (hash != std::string::npos)
+				line.erase(hash);
+			std::istringstream in(line);
+			int shape = -1;
+			std::string stem;
+			if (in >> shape >> stem)
+				s_types[shape] = stem;
+		}
+		if (!s_types.empty())
+			Log("WalkSheetTypeStem: " + to_string(s_types.size()) + " character types in types.txt");
+	}
+	auto it = s_types.find(shapenum);
+	return it != s_types.end() ? &it->second : nullptr;
 }
 
 std::string WalkSheetStemFromNpcName(const char* name, size_t maxLen)
@@ -7006,18 +7239,20 @@ bool ApplyNPCWalkTextures(NPCData* npc, int shapenum, bool avatarMale)
 		return ApplyAvatarWalkTextures(npc, avatarMale);
 	}
 
+	// An NPC's own sheet (Images/WalkSheets/<name>.png) wins over its type's.
 	const std::string stem = WalkSheetStemFromNpcName(npc->name, 16);
-	if (!stem.empty())
+	if (!stem.empty() && LoadCharacterSheet(npc, "Images/WalkSheets/" + stem + ".png"))
+		return true;
+
+	// Its character type's sheet ("sage", "noble"), shared by every NPC of that shape.
+	if (const std::string* typeStem = WalkSheetTypeStem(shapenum))
 	{
-		const std::string path = "Images/WalkSheets/" + stem + ".png";
-		if (LoadWalkSheet(npc->m_walkTextures, path))
-		{
-			npc->m_walkTexturesUpright = true;
+		if (LoadCharacterSheet(npc, "Images/WalkSheets/Types/" + *typeStem + ".png"))
 			return true;
-		}
 	}
 
 	npc->m_walkTexturesUpright = false;
+	npc->m_sheetActionTextures = NpcActionTextures{};
 	if (npc->m_actionTextures.valid)
 	{
 		CopyWalkTexturesFromActions(npc->m_actionTextures, npc->m_walkTextures);
@@ -7040,13 +7275,11 @@ bool ApplyAvatarWalkTextures(NPCData* npc, bool male)
 
 	FillNpcActionTextures(npc->m_actionTextures, shapeFallback);
 
-	if (LoadWalkSheet(npc->m_walkTextures, path))
-	{
-		npc->m_walkTexturesUpright = true;
+	if (LoadCharacterSheet(npc, path))
 		return true;
-	}
 
 	npc->m_walkTexturesUpright = false;
+	npc->m_sheetActionTextures = NpcActionTextures{};
 	if (npc->m_actionTextures.valid)
 	{
 		CopyWalkTexturesFromActions(npc->m_actionTextures, npc->m_walkTextures);
@@ -7427,5 +7660,90 @@ void DrawPerfCounter(Font* font, int loc)
 		int h2 = std::max(1, int(g_Engine->m_DrawFrames[perf_i]));
 		DrawRectangle(hpos + 4 + (perf_i * 2), int(g_Engine->m_RenderHeight * .94f) - h, 2, h, YELLOW);
 		DrawRectangle(hpos + 4 + (perf_i * 2), int(g_Engine->m_RenderHeight * .94f) - (h + h2), 2, h2, GREEN);
+	}
+}
+
+// Instanced fixes to the original's world data, applied on load: objects it
+// holds by mistake (removed) and objects it places wrongly (moved). Each entry
+// matches one object by shape, frame range and tile; a frame range is given
+// because some objects (levers) change frame when used. A moved object no
+// longer matches, so running this again does nothing.
+namespace
+{
+	enum class FixAction
+	{
+		Remove,
+		Move,
+	};
+
+	struct InstanceFix
+	{
+		int shape;
+		int frameMin;
+		int frameMax;
+		int x;
+		int z;
+		int lift;
+		FixAction action;
+		int toX;        // Move only: new tile and lift
+		int toZ;
+		int toLift;
+	};
+
+	const InstanceFix kInstanceFixes[] =
+	{
+		// Trinsic, the lever for Dell's secret door: INITGAME u7ireg63 has two
+		// identical levers on this tile, one facing east-west (frames 2-3) and
+		// one north-south (frames 0-1). It sits between two tables, so the
+		// east-west one is the real lever; the north-south one goes.
+		{ 787, 0, 1, 946, 2186, 0, FixAction::Remove, 0, 0, 0 },
+
+		// Trinsic, Christopher's smithy: a crate (2x1) at lift 1 with nothing
+		// under it, floating (only visible in 3D). INITGAME u7ireg6f. Set it
+		// down on the floor where it is.
+		{ 804, 0, 0, 970, 2306, 1, FixAction::Move, 970, 2306, 0 },
+	};
+}
+
+void ApplyOriginalDataFixes()
+{
+	for (const InstanceFix& f : kInstanceFixes)
+	{
+		for (auto& [id, up] : g_objectList)
+		{
+			U7Object* obj = up.get();
+			if (!obj || obj->GetIsDead() || obj->m_isContained)
+				continue;
+			if (obj->m_ObjectType != f.shape)
+				continue;
+			if (obj->m_Frame < f.frameMin || obj->m_Frame > f.frameMax)
+				continue;
+			if ((int)floorf(obj->m_Pos.x) != f.x || (int)floorf(obj->m_Pos.z) != f.z ||
+				(int)lroundf(obj->m_Pos.y) != f.lift)
+				continue;
+
+			if (f.action == FixAction::Remove)
+			{
+				// Same as remove_item: dead and hidden, deleted by the main loop.
+				if (obj->m_objectData && obj->m_objectData->m_isNotWalkable)
+					NotifyPathfindingGridUpdate((int)obj->m_Pos.x, (int)obj->m_Pos.z);
+				obj->SetIsDead(true);
+				obj->m_Visible = false;
+				Log("ApplyOriginalDataFixes: removed shape " + std::to_string(f.shape) +
+					" frame " + std::to_string(obj->m_Frame) + " at (" + std::to_string(f.x) + "," +
+					std::to_string(f.z) + ")");
+			}
+			else
+			{
+				// SetPos moves it between chunks and updates pathfinding.
+				const Vector3 to{ (float)f.toX, (float)f.toLift, (float)f.toZ };
+				obj->SetPos(to);
+				obj->SetDest(to);
+				Log("ApplyOriginalDataFixes: moved shape " + std::to_string(f.shape) +
+					" from (" + std::to_string(f.x) + "," + std::to_string(f.z) + ") lift " +
+					std::to_string(f.lift) + " to (" + std::to_string(f.toX) + "," +
+					std::to_string(f.toZ) + ") lift " + std::to_string(f.toLift));
+			}
+		}
 	}
 }

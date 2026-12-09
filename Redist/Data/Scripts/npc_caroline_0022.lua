@@ -7,7 +7,7 @@ function npc_caroline_0022(eventid, objectref)
         switch_talk_to(22)
         var_0000 = get_schedule_time()
         if var_0000 == 7 then
-            var_0001 = (get_schedule(22) == 16)
+            var_0001 = utility_distance_under_20_1020(22, 16) -- the leader (Klog) is near: the meeting is in progress
             if var_0001 then
                 add_dialogue("Caroline asks you to keep your voice down. The Fellowship meeting is in progress.")
             else

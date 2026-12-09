@@ -70,6 +70,9 @@ void AddNPCExperienceFromUsecode(int npcId, int delta);
 int GetDefeatExperience(const U7Object* victim);
 // Turn budget: max(4, DEX/2).
 float GetCombatTurnApBudget(const U7Object* unit);
+// Real-time (Original / RTWP) seconds between swings: (31 - DEX) * 0.15, DEX clamped to 1..30.
+// DEX 18 swings every 1.95 s, DEX 30 every 0.15 s. Turn-based ignores this (it uses initiative and AP).
+float GetCombatAttackCooldown(const U7Object* unit);
 // Path step cost: cardinal 1.0, diagonal 1.5.
 float CombatStepApCost(Vector3 from, Vector3 to);
 
@@ -136,8 +139,8 @@ void CheckContactFieldsAt(U7Object* unit);
 // Turn-based: one fire pulse for a creature who starts their turn on a field.
 void ApplyStandingFireFieldDamage(U7Object* unit);
 
-// Ready-hand weapon for combat (RIGHT_HAND first, then LEFT_HAND).
-// Prefers shapes present in WEAPONS.DAT so a shield in the off-hand is ignored.
+// Ready-hand weapon for combat. NPCs fight only with the right (weapon) hand;
+// the left hand is for shields and torches. Only WEAPONS.DAT shapes count.
 U7Object* GetEquippedWeapon(U7Object* unit);
 // Exult ready_best_weapon: with no weapon in hand, readies the best one the NPC
 // carries (bags included) and ammo for a bow or crossbow. Defined in U7Object.cpp.

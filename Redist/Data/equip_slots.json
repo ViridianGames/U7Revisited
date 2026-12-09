@@ -33,6 +33,17 @@
       "SLOT_RIGHT_RING"
     ]
   },
+  "329": {
+    "name": "kite",
+    "slots": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ]
+  },
   "340": {
     "name": "potion",
     "slots": [
@@ -81,6 +92,9 @@
   "474": {
     "name": "sling",
     "slots": [
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
       "SLOT_RIGHT_HAND",
       "SLOT_LEFT_HAND"
     ]
@@ -113,22 +127,19 @@
     "name": "buckler",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "545": {
     "name": "curved heather",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "547": {
     "name": "magic sword",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -136,14 +147,16 @@
   "548": {
     "name": "Hoe of Destruction",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "549": {
     "name": "lightning whip",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -151,7 +164,6 @@
   "551": {
     "name": "fire sword",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -159,9 +171,18 @@
   "552": {
     "name": "magic axe",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
+    ]
+  },
+  "553": {
+    "name": "firedoom staff",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "554": {
@@ -173,7 +194,6 @@
   "555": {
     "name": "hawk",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ]
   },
@@ -186,7 +206,6 @@
   "557": {
     "name": "juggernaut hammer",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
@@ -209,7 +228,6 @@
   "561": {
     "name": "great dagger",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -217,7 +235,6 @@
   "562": {
     "name": "The Death Scythe",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
@@ -225,10 +242,19 @@
       "SLOT_RIGHT_HAND"
     ]
   },
+  "563": {
+    "name": "blowgun",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ]
+  },
   "564": {
     "name": "poison dagger",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -236,7 +262,6 @@
   "567": {
     "name": "sword of defense",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -257,8 +282,7 @@
     "name": "wooden shield",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "573": {
@@ -289,8 +313,7 @@
     "name": "spiked shield",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "579": {
@@ -358,7 +381,6 @@
   "589": {
     "name": "pitchfork",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
@@ -369,7 +391,6 @@
   "591": {
     "name": "main gauche",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -377,7 +398,6 @@
   "592": {
     "name": "spear",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -385,7 +405,6 @@
   "593": {
     "name": "throwing axe",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -393,8 +412,7 @@
   "594": {
     "name": "dagger",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ]
   },
   "595": {
@@ -407,7 +425,6 @@
   "597": {
     "name": "bow",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
@@ -428,15 +445,13 @@
   "599": {
     "name": "sword",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ]
   },
   "600": {
     "name": "two-handed hammer",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_RIGHT_HAND",
@@ -446,8 +461,7 @@
   "601": {
     "name": "two-handed axe",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_RIGHT_HAND",
@@ -457,8 +471,7 @@
   "602": {
     "name": "two-handed sword",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_RIGHT_HAND",
@@ -468,8 +481,7 @@
   "603": {
     "name": "halberd",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_RIGHT_HAND",
@@ -479,22 +491,19 @@
   "604": {
     "name": "glass sword",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ]
   },
   "605": {
     "name": "boomerang",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ]
   },
   "606": {
     "name": "glass bow",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_RIGHT_HAND",
@@ -504,7 +513,6 @@
   "608": {
     "name": "decorative sword",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -513,8 +521,7 @@
     "name": "kite shield",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "616": {
@@ -524,50 +531,66 @@
       "SLOT_RIGHT_HAND"
     ]
   },
+  "618": {
+    "name": "scythe",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ]
+  },
   "620": {
     "name": "rake",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "622": {
     "name": "whip",
     "slots": [
-      "SLOT_RIGHT_HAND",
-      "SLOT_LEFT_HAND"
+      "SLOT_RIGHT_HAND"
     ]
   },
   "623": {
     "name": "hammer",
     "slots": [
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
-    ],
-    "fills": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ]
   },
   "624": {
     "name": "pick",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "625": {
     "name": "shovel",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "626": {
     "name": "hoe",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "627": {
@@ -587,21 +610,18 @@
   "629": {
     "name": "lightning wand",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ]
   },
   "630": {
     "name": "fire wand",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ]
   },
   "635": {
     "name": "custom sword",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -609,7 +629,6 @@
   "636": {
     "name": "serpentine dagger",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -617,7 +636,6 @@
   "637": {
     "name": "serpentine sword",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
     ]
@@ -659,7 +677,6 @@
   "647": {
     "name": "triple crossbow",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
@@ -677,17 +694,26 @@
   "659": {
     "name": "mace",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND",
       "SLOT_BELT"
+    ]
+  },
+  "662": {
+    "name": "fishing rod",
+    "slots": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "663": {
     "name": "magic shield",
     "slots": [
       "SLOT_BELT",
-      "SLOT_LEFT_HAND",
-      "SLOT_RIGHT_HAND"
+      "SLOT_LEFT_HAND"
     ]
   },
   "666": {
@@ -710,12 +736,25 @@
       "SLOT_LEGS"
     ]
   },
+  "692": {
+    "name": "lute",
+    "slots": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ]
+  },
   "698": {
     "name": "shears",
     "slots": [
-      "SLOT_LEFT_HAND",
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
       "SLOT_RIGHT_HAND",
-      "SLOT_BELT"
+      "SLOT_LEFT_HAND"
     ]
   },
   "701": {
@@ -729,9 +768,11 @@
   "707": {
     "name": "The Black Sword",
     "slots": [
-      "SLOT_LEFT_HAND",
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
       "SLOT_RIGHT_HAND",
-      "SLOT_BELT"
+      "SLOT_LEFT_HAND"
     ]
   },
   "717": {
@@ -812,7 +853,6 @@
   "792": {
     "name": "Magicians Wand",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ]
   },
@@ -917,12 +957,22 @@
   "885": {
     "name": "fellowship staff",
     "slots": [
-      "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
     ],
     "fills": [
       "SLOT_LEFT_HAND",
       "SLOT_RIGHT_HAND"
+    ]
+  },
+  "888": {
+    "name": "horn",
+    "slots": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
     ]
   },
   "948": {

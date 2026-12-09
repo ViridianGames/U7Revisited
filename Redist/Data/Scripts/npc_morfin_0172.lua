@@ -7,7 +7,7 @@ function npc_morfin_0172(eventid, objectref)
         switch_talk_to(NPC_MORFIN)
         var_0000 = get_player_name()
         var_0001 = get_lord_or_lady()
-        var_0004 = get_schedule(NPC_MORFIN)
+        var_0004 = get_schedule_time() -- part of the day (0-7)
         var_0005 = get_schedule_type(NPC_MORFIN)
         var_0002 = "Avatar"
         var_0003 = "None of thy concern"

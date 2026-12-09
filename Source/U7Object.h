@@ -129,8 +129,13 @@ struct NPCData
 	std::vector<std::vector<Texture *> > m_walkTextures;
 	// True when textures came from an upright WalkSheet (no ±45° billboard tilt).
 	bool m_walkTexturesUpright = false;
-	// Full SHAPES.VGA action clips (walk/attack/sit/…). WalkSheets still override walk only.
+	// Full SHAPES.VGA action clips (walk/attack/sit/…), used where no walk sheet covers an action.
 	NpcActionTextures m_actionTextures;
+	// Upright character-sheet art for the actions other than walking (the
+	// sheet's other strips; see LoadCharacterSheet). All sheets draw
+	// at one fixed pixel scale (kSheetPixelsPerTile in DrawWalkBillboard). An action
+	// with no sheet keeps its SHAPES.VGA frames.
+	NpcActionTextures m_sheetActionTextures;
 
 	int m_currentActivity;
 	int m_lastActivity = -1; // Track last activity to detect changes
@@ -156,7 +161,8 @@ struct NPCData
 		return (it != m_equipment.end() && it->second != -1);
 	}
 
-	// Prefer Images/WalkSheets/<sanitized_name>.png when present; else shape frames.
+	// Prefer Images/WalkSheets/<sanitized_name>.png, then the character type's sheet
+	// (Images/WalkSheets/Types, see WalkSheetTypeStem); else shape frames.
 	// Avatar (id 0) uses avatar_male / avatar_female instead of "avatar.png".
 	bool BuildWalkTextures(int shapenum, bool avatarMale = true);
 };
@@ -165,17 +171,33 @@ struct NPCData
 // Layout: 0=SW, 1=W, 2=NW, 3=N, 4=NE, 5=E, 6=SE, 7=S.
 bool FillWalkTextures(std::vector<std::vector<Texture*>>& outTextures, int shapenum);
 
-// Load an external walk sheet PNG into outTextures.
-// Layout: 8 rows × N columns (walk frames). Row order top→bottom:
-// S, SE, E, NE, N, NW, W, SW. Square cells: cellH = height/8,
-// cellW = cellH, frameCount = width/cellW.
-// Returns false if the file is missing or dimensions are invalid.
-bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::string& path);
+// Character sheet: one PNG per character holding every animation it draws
+// upright. 8 rows, top to bottom S, SE, E, NE, N, NW, W, SW (camera-relative);
+// square cells (cell = height / 8), all one size; the animations side by side
+// as column strips. Default strips, left to right (CharacterSheetLayout):
+//   walk 4, ready 1, attack1h 4, attack2h 4, shoot 2, cast 1, kneel 1, sit 1,
+//   up 1, out 1  (20 columns)
+// <sheet>.txt beside the PNG replaces that list, one "<action> <frames>" per
+// line in column order (actions as NpcAnimActionSheetSuffix, plus "walk"), for
+// art with other frame counts or extra strips ("stand" = an idle loop). A sheet
+// with fewer columns uses the strips that fit: 4 columns is a walk on its own.
+// Every strip but walk goes to npc->m_sheetActionTextures. False if the file is
+// missing, invalid, or has no walk strip.
+bool LoadCharacterSheet(NPCData* npc, const std::string& path);
+// The same for any owner (monsters keep their art on the U7Object).
+bool LoadCharacterSheet(const std::string& path, std::vector<std::vector<Texture*>>& walk,
+                        NpcActionTextures& actions);
+
+// Character-type sheet for an NPC shape, from Images/WalkSheets/Types/types.txt
+// ("sage", "peasant_452", ...): the character sheet Types/<stem>.png.
+// nullptr when the shape has no type sheet.
+const std::string* WalkSheetTypeStem(int shapenum);
 
 // Sanitize NPC name → WalkSheet file stem: lowercase, spaces/hyphens → underscores.
 std::string WalkSheetStemFromNpcName(const char* name, size_t maxLen = 16);
 
-// Prefer WalkSheet for this NPC (or avatar_male/female for Avatar), else shape frames.
+// Prefer this NPC's own character sheet (Images/WalkSheets/<name>.png), then its
+// type's (or avatar_male/female for the Avatar), else shape frames.
 bool ApplyNPCWalkTextures(NPCData* npc, int shapenum, bool avatarMale = true);
 
 // Avatar: prefer Images/WalkSheets/avatar_{male|female}.png, else shape 721/989.
@@ -641,7 +663,20 @@ public:
 	int GetSleepFrameForFacing() const;
 	int GetDeathFrameForFacing() const { return GetSleepFrameForFacing(); }
 	void SitOnObject(U7Object* chair);
+	// Lie down in a bed (Exult Sleep_schedule): on the bed, along it, head on
+	// the pillow. Remembers the floor spot to step back to on waking.
 	void LieOnObject(U7Object* bed);
+	// Bed shapes: 696 / 363 run east-west, pillow west; 1011 / 312 run north-south, pillow north.
+	static bool IsBedShape(int shape);
+	static bool IsEastWestBed(int shape);
+	// The bed this NPC is asleep in, or nullptr.
+	U7Object* GetSleepingBed() const;
+	// Draw the NPC lying in its bed, fixed to the bed in the world so it stays
+	// lined up as the camera turns. False (draws nothing) when not in a bed.
+	bool DrawSleepingInBed();
+	// Where a sleeper lies on its bed: centre of the body on the mattress, the
+	// turn (0 = head north) and the frame used. False when not in a bed.
+	bool GetSleepingInBedPlacement(Vector3& center, float& yawDegrees, int& frame) const;
 	// After sitting/sleeping, step to a walkable tile so pathfinding isn't trapped
 	// inside the furniture footprint / AABB. If toward is set, prefer a tile that
 	// progresses toward that destination (faster schedule handoff).
@@ -821,6 +856,9 @@ public:
 	// Soft claim while walking to furniture (find_nearest_*), so two NPCs don't
 	// target the same chair. Cleared on sit convert, unstick, or new claim.
 	int m_claimedFurnitureId = -1;
+	// Floor spot the NPC climbed into bed from; it steps back there on waking.
+	Vector3 m_bedFloorPos = { 0, 0, 0 };
+	bool m_hasBedFloorPos = false;
 	bool m_Visible; // This is set to false for objects that are out of range or otherwise not visible
 	bool m_ShouldDraw = true; // This is an override that can be set in a Lua script.
 	// Absolute set_object_frame chose a cel with no pixels. Skip the walksheet until a pictured frame or a pose.
@@ -906,6 +944,11 @@ public:
 	std::vector<std::vector<Texture*>> m_walkTextures;
 	bool m_walkTexturesUpright = false;
 	NpcActionTextures m_actionTextures;
+	// Monster character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
+	NpcActionTextures m_sheetActionTextures;
+	// Monster art: its type's character sheet (Types/types.txt) when there is
+	// one, else the shape's own frames.
+	void BuildMonsterWalkTextures();
 
 	// Non-WalkSheet action playback (attacks are one-shots; walk/ready loop).
 	NpcAnimAction m_npcAnimAction = NpcAnimAction::Stand;

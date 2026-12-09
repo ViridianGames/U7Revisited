@@ -6,7 +6,7 @@ function npc_martine_0223(eventid, objectref)
         return
     end
     switch_talk_to(223)
-    var_0000 = get_schedule(223)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     var_0001 = get_schedule_type(get_npc_name(223))
     var_0002 = get_player_name()
     var_0003 = "Avatar"
