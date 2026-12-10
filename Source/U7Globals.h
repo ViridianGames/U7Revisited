@@ -966,9 +966,9 @@ extern int g_u7GlassBrightnessLoc;
 // Near-solid only; mid-alpha panes (window 438) go to the glass pass.
 constexpr float kU7GlassOpaqueCutoff = 0.98f;
 // Tunables — rebuild/restart after changing.
-constexpr float kU7GlassSaturation = 2.4f;
-constexpr float kU7GlassCoverage = 0.16f; // lower = more translucent
-constexpr float kU7GlassBrightness = 1.45f; // multiplies pane RGB before blend
+constexpr float kU7GlassSaturation = 1.3f; // 1 = authored color
+constexpr float kU7GlassCoverage = 1.0f; // scales authored pane alpha; lower = more translucent
+constexpr float kU7GlassBrightness = 1.1f; // multiplies pane RGB before blend
 
 // Screen-space mesh outline (constant pixel thickness).
 extern Shader g_meshIdShader;       // Flat ID write for outlined custom meshes

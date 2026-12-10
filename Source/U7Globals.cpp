@@ -2873,15 +2873,43 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 	// Skip flats here: the color pass draws flats after meshes (roofs with depth
 	// bypass), so treating them as solid occluders here leaves mesh IDs under
 	// pixels that actually show flat art.
+	// 3D roofs are flat-typed tiles drawn as real geometry (RoofMeshes), so
+	// they must be occluders too or meshes under/behind a roof get outlined.
+	// Deferred meshes use alphaDiscard like the color pass so see-through
+	// texels don't hide outlines behind them.
+	rlDrawRenderBatchActive();
 	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 	if (g_Terrain)
 		g_Terrain->Draw();
+	std::vector<U7Object*> occluderRoofTiles;
+	std::vector<U7Object*> occluderDeferred;
 	for (U7Object* object : g_sortedVisibleObjects)
 	{
-		if (!object || ObjectWantsScreenSpaceOutline(object) || isFlatDraw(object))
+		if (!object || ObjectWantsScreenSpaceOutline(object))
 			continue;
+		if (isFlatDraw(object))
+		{
+			if (RoofMeshes::OwnsTile(object))
+				occluderRoofTiles.push_back(object);
+			continue;
+		}
+		if (object->m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+		{
+			occluderDeferred.push_back(object);
+			continue;
+		}
 		object->Draw();
 	}
+	RoofMeshes::Draw(occluderRoofTiles);
+	if (!occluderDeferred.empty())
+	{
+		BeginShaderMode(g_alphaDiscard);
+		for (U7Object* object : occluderDeferred)
+			object->Draw();
+		EndShaderMode();
+	}
+	// Flush batched geometry while color writes are still masked.
+	rlDrawRenderBatchActive();
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
 	// Collect outlined meshes, then union adjacent same-shape pieces so a

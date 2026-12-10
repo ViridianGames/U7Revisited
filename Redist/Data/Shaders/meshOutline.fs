@@ -12,6 +12,10 @@
 //   mesh ↔ other mesh ID  → per-object borders (fence posts, props)
 //   mesh ↔ flat           → ignored (flats already have baked borders)
 //
+// Output alpha is always 1: the world target is an opaque layer, but blended
+// passes (glass) leave dst alpha < 1 in it. Passing that through made the blit
+// blend glass pixels toward the black backbuffer, muddying stained glass.
+//
 // Outline ink alpha follows the mesh ID alpha so distant faded props do not
 // show a hard black ring before the mesh itself is visible.
 
@@ -26,9 +30,13 @@ uniform float outlineThickness; // pixels at render-target resolution
 
 out vec4 finalColor;
 
+// Exact texel fetch: filtered samples between pixels would blend two IDs
+// into a third, fake ID and ink spurious edges.
 vec4 rawAt(vec2 uv)
 {
-	return texture(texture1, uv);
+	ivec2 size = textureSize(texture1, 0);
+	ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+	return texelFetch(texture1, p, 0);
 }
 
 bool isTrueEmpty(vec4 c)
@@ -98,15 +106,19 @@ float outlineEdgeDistance(vec2 uv, float radius, out float meshFade)
 		return 1e6;
 
 	vec2 texel = 1.0 / resolution;
-	float r = max(radius, 0.5);
+	int r = int(ceil(max(radius, 1.0)));
 	float best = 1e6;
 
-	for (float dy = -r; dy <= r + 0.001; dy += 0.5)
+	// Whole-pixel steps: the ID buffer has no sub-pixel information, so the
+	// old half-pixel grid cost ~4x the samples for no gain.
+	for (int iy = -r; iy <= r; ++iy)
 	{
-		for (float dx = -r; dx <= r + 0.001; dx += 0.5)
+		for (int ix = -r; ix <= r; ++ix)
 		{
+			float dx = float(ix);
+			float dy = float(iy);
 			float dist = length(vec2(dx, dy));
-			if (dist < 0.001 || dist > r + 0.001)
+			if (dist < 0.001 || dist > float(r) + 0.001 || dist >= best)
 				continue;
 			vec4 n = rawAt(uv + vec2(dx, dy) * texel);
 			if (isOutlineEdge(center, n))
@@ -127,7 +139,7 @@ void main()
 	// Never ink flats. Ink mesh rim + true-empty exterior ring.
 	if (isFlatCover(center) || (!isMesh(center) && !isTrueEmpty(center)))
 	{
-		finalColor = scene;
+		finalColor = vec4(scene.rgb, 1.0);
 		return;
 	}
 
@@ -135,7 +147,8 @@ void main()
 	float meshFade = 1.0;
 	float d = outlineEdgeDistance(fragTexCoord, thickness + 0.5, meshFade);
 
-	float cover = 1.0 - smoothstep(thickness - 0.25, thickness + 0.25, d);
+	// ±0.5 px ramp gives a one-pixel antialiased edge on integer distances.
+	float cover = 1.0 - smoothstep(thickness - 0.5, thickness + 0.5, d);
 	cover = clamp(cover, 0.0, 1.0) * clamp(meshFade, 0.0, 1.0);
-	finalColor = mix(scene, vec4(0.0, 0.0, 0.0, 1.0), cover);
+	finalColor = vec4(mix(scene.rgb, vec3(0.0), cover), 1.0);
 }
