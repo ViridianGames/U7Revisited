@@ -886,11 +886,14 @@ void ConversationState::Update()
 
 			// Auto-close conversation if script forgot to call end_conversation()
 			// Check if coroutine is actually finished (not just yielded again)
+			// Lines it said on the way out (Batlin's "mission", "late for a
+			// performance") still show; CheckScriptEnded drains them, then closes,
+			// as the yes/no and number-bar paths already do.
 			if (m_conversationActive && !g_ScriptingSystem->IsCoroutineActive(m_luaFunction))
 			{
 				DebugPrint("Script finished without calling end_conversation(), auto-closing conversation");
 				m_conversationActive = false;
-				g_StateMachine->PopState();
+				CheckScriptEnded();
 			}
 		}
 		catch (const std::exception&)

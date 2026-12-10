@@ -18,7 +18,8 @@ function utility_party_location_banter_0289(eventid, objectref)
         var_0000 = "@Welcome, Avatar.@"
         var_0003 = 0
     elseif var_0001 == 1 then
-        if not get_flag(343) then
+        -- Usecode Func0621: the crystal-ball hint only once the Wisp has the notebook.
+        if get_flag(343) then
             var_0000 = "Perhaps thou shouldst use the crystal ball."
             var_0002 = 357
             var_0003 = 1

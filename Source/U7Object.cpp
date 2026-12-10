@@ -1234,13 +1234,15 @@ bool U7Object::EngageCombatTarget()
 	const float engageRange = m_attackRange + kEngageRangeSlack;
 	const float standOffRange = std::max(0.6f, m_attackRange - kStandoffInset);
 
-	float distSqr = Vector2DistanceSqr({ m_Pos.x, m_Pos.z }, { target->m_Pos.x, target->m_Pos.z });
+	// Reach any part of a large creature's body, not just its anchor tile.
+	const Vector3 aimPos = CombatBodyNearestPoint(target, m_Pos.x, m_Pos.z);
+	float distSqr = CombatBodyDistanceSqr(this, target);
 	float combatRangeSqr = engageRange * engageRange;
 
 	// In weapon range but a wall blocks the shot — reposition instead of firing through.
 	if (distSqr <= combatRangeSqr && !HasCombatLineOfSight(this, target))
 	{
-		const Vector3 standoff = GetStandoffPosition(m_Pos, target->m_Pos, standOffRange);
+		const Vector3 standoff = GetStandoffPosition(m_Pos, aimPos, standOffRange);
 		const bool hasPath = !m_pathWaypoints.empty() && m_currentWaypointIndex < (int)m_pathWaypoints.size();
 		if (!hasPath && g_pathfindingSystem && !m_pathfindingPending)
 		{
@@ -1389,7 +1391,7 @@ bool U7Object::EngageCombatTarget()
 	}
 	else
 	{
-		const Vector3 standoff = GetStandoffPosition(m_Pos, target->m_Pos, standOffRange);
+		const Vector3 standoff = GetStandoffPosition(m_Pos, aimPos, standOffRange);
 		const float now = GetTime();
 		const float goalDx = standoff.x - m_combatPathGoal.x;
 		const float goalDz = standoff.z - m_combatPathGoal.z;
@@ -5155,10 +5157,14 @@ void U7Object::AlliedMonsterUpdate()
 	// Swarm keeps acting while combat orders are paused — autonomous distraction.
 
 	// Summons despawn outside the loaded terrain window. A charmed creature
-	// keeps their body until the charm wears off.
+	// keeps their body until the charm wears off. A good creature from a monster
+	// egg (paladins) stays and waits: eggs hatch well beyond that window, and
+	// despawning them on the spot meant they never appeared.
 	if ((m_flags & kObjFlagCharmed) == 0)
 	{
 		int cellx = 0, celly = 0;
+		if (m_eggAlly && !WorldToTerrainCell(static_cast<int>(m_Pos.x), static_cast<int>(m_Pos.z), cellx, celly))
+			return;
 		if (!WorldToTerrainCell(static_cast<int>(m_Pos.x), static_cast<int>(m_Pos.z), cellx, celly))
 		{
 			if (g_SoundSystem)
@@ -5316,8 +5322,7 @@ void U7Object::AlliedMonsterUpdate()
 	m_combatPathTargetId = m_target;
 
 	constexpr float kHarassRange = MELEE_RANGE_TILES + 0.85f;
-	const float distToHostile = Vector2Distance(
-		{ m_Pos.x, m_Pos.z }, { hostile->m_Pos.x, hostile->m_Pos.z });
+	const float distToHostile = sqrtf(CombatBodyDistanceSqr(this, hostile));
 	const Vector3 slot = buzzSlotAround(hostile);
 	const float distToSlot = Vector2Distance({ m_Pos.x, m_Pos.z }, { slot.x, slot.z });
 
@@ -5993,6 +5998,27 @@ void U7Object::HatchMonsterEggNow()
 	int desiredCount = std::max(1, egg.m_spawnCount);
 	int existingCount = 0;
 
+	// The side this egg's creatures fight on (same rule as the hatch below).
+	// Creatures that hatched before that rule (saved as neutral) are put on it
+	// here, because they also stop this egg from hatching replacements.
+	int eggAlignment = egg.m_monsterAlignment & 3;
+	if (eggAlignment == 0)
+	{
+		for (const MonsterData& md : g_monsterData)
+		{
+			if (static_cast<int>(md.m_shape) == shapeToSpawn)
+			{
+				eggAlignment = md.m_alignmentFlags & 3;
+				break;
+			}
+		}
+	}
+	int eggTeam = 0;
+	if (eggAlignment == 2 || eggAlignment == 3)
+		eggTeam = 1;
+	else if (eggAlignment == 1 && egg.m_monsterWorkType == 0)
+		eggTeam = 2;
+
 	for (const auto& [id, objPtr] : g_objectList)
 	{
 		if (!objPtr)
@@ -6006,7 +6032,14 @@ void U7Object::HatchMonsterEggNow()
 
 		float dist = Vector2Distance({ m_Pos.x, m_Pos.z }, { obj->m_Pos.x, obj->m_Pos.z });
 		if (dist <= MONSTER_SPAWN_CHECK_RADIUS)
+		{
 			++existingCount;
+			if (obj->m_Team == 0 && eggTeam != 0 && (obj->m_flags & kObjFlagCharmed) == 0)
+			{
+				obj->m_Team = eggTeam;
+				obj->m_eggAlly = (eggTeam == 2);
+			}
+		}
 	}
 
 	if (existingCount >= desiredCount)
@@ -6068,17 +6101,31 @@ void U7Object::HatchMonsterEggNow()
 				? 12u
 				: egg.m_monsterWorkType;
 
-			// Hostile if combat schedule OR evil/chaotic egg alignment (2/3).
-			const bool hostile =
-				egg.m_monsterWorkType == 0 ||
-				egg.m_monsterAlignment == 2 ||
-				egg.m_monsterAlignment == 3;
+			// Exult Monster_actor::create: a neutral egg (0) gives the monster its
+			// MONSTERS.DAT alignment. Combat_schedule only treats evil and chaotic
+			// creatures as the party's foes, so the combat schedule byte alone does
+			// not make a creature hostile (sheep and other grazers are neutral).
+			int alignment = egg.m_monsterAlignment & 3;
+			if (alignment == 0 && monData)
+				alignment = monData->m_alignmentFlags & 3;
+			const bool hostile = alignment == 2 || alignment == 3;
 			if (hostile)
 			{
 				spawned->m_Team = 1; // 0 = neutral/player, 1 = hostile
 
 				if (g_isCombatMode && g_mainState)
 					g_mainState->EnsureCombatParticipant(static_cast<int>(newId));
+			}
+			else if (alignment == 1 && egg.m_monsterWorkType == 0)
+			{
+				// A good creature on the combat schedule fights evil and chaotic ones
+				// (Exult Combat_schedule::is_enemy) and never the party: the paladins
+				// south of Yew against the bandit fighters and mage. Team 2 is the
+				// engine's side for creatures that fight hostiles alongside the party.
+				spawned->m_Team = 2;
+				spawned->m_eggAlly = true;
+				if (g_isCombatMode && g_mainState)
+					g_mainState->EnsureCombatParticipant(static_cast<int>(newId), false);
 			}
 
 			spawned->MonsterInit();
@@ -7694,6 +7741,17 @@ namespace
 		return sd.IsValid() && sd.m_texture != nullptr && sd.m_texture->m_Texture.id > 0;
 	}
 
+	// The body shape a creature leaves when it dies (bodies.c), or -1.
+	int RemainsShapeForCreature(int creatureShape)
+	{
+		for (const BodyRemains& entry : kBodyRemains)
+		{
+			if (entry.type == creatureShape)
+				return entry.shape;
+		}
+		return -1;
+	}
+
 	// KO and sleep: the creature's lie frame. Death: the remains sprite, when one exists.
 	void ResolveLieFlatArt(const U7Object& obj, int& shape, int& frame)
 	{
@@ -7714,6 +7772,31 @@ namespace
 			return;
 		}
 	}
+}
+
+// A downed or dead creature lies flat. Its pick box is set when it falls, but
+// the art may not be loaded yet then, which left a single tile beside the body
+// as the only clickable spot. Rebuild it from the art that is drawn now.
+void U7Object::RefreshLieFlatPickBox()
+{
+	if (m_UnitType != UnitTypes::UNIT_TYPE_NPC && m_UnitType != UnitTypes::UNIT_TYPE_MONSTER)
+		return;
+	if (!ShouldLieFlat())
+		return;
+	Vector3 bedCenter;
+	float bedYaw = 0.0f;
+	int bedFrame = 0;
+	if (GetSleepingInBedPlacement(bedCenter, bedYaw, bedFrame))
+		return;
+
+	int shape = 0;
+	int frame = 0;
+	ResolveLieFlatArt(*this, shape, frame);
+	if (!FlatFrameDrawable(shape, frame))
+		return;
+	ShapeData& art = g_shapeTable[shape][frame];
+	const bool centerOnPos = (art.GetDrawType() == ShapeDrawType::OBJECT_DRAW_BILLBOARD);
+	m_boundingBox = art.GetAsFlatBoundingBox(m_Pos, 0.15f, Vector3{ 1, 1, 1 }, centerOnPos);
 }
 
 void U7Object::DrawCorpseFlat()
@@ -11423,6 +11506,7 @@ float U7Object::Pick()
 {
 	if (g_objectDataTable[m_shapeData->m_shape].m_name == "rug")
 		return -1;
+	RefreshLieFlatPickBox();
 
 	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
 
@@ -11442,6 +11526,7 @@ float U7Object::PickXYZ(Vector3& pos)
 {
 	if (g_objectDataTable[m_shapeData->m_shape].m_name == "rug")
 		return -1;
+	RefreshLieFlatPickBox();
 
 	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
 
@@ -11847,6 +11932,12 @@ void U7Object::StartUsecodeScript(std::vector<UsecodeScriptElem> code, float ini
 {
 	if (code.empty())
 		return;
+
+	// Statics get no per-frame update, so a script on one would never run
+	// (an Orb moongate is static scenery: no use script, cannot be picked up).
+	// Anything running a script is live.
+	if (m_UnitType == UnitTypes::UNIT_TYPE_STATIC)
+		m_UnitType = UnitTypes::UNIT_TYPE_OBJECT;
 
 	// Peek leading dont_halt / finish flags (Exult start()), and whether any
 	// opcode will change frames (enter Scripted mode for the spin/craft).
@@ -12298,6 +12389,8 @@ void U7Object::ClearPendingUsecode()
 	m_hasPendingUsecode = false;
 	m_pendingUsecodeObjectId = -1;
 	m_pendingUsecodeEvent = 7;
+	m_pendingUsecodeFunction = -1;
+	m_pendingUsecodeExact = false;
 	m_pendingUsecodeHasProx = false;
 	m_pendingUsecodeProxX = 0.0f;
 	m_pendingUsecodeProxZ = 0.0f;
@@ -12328,6 +12421,7 @@ void U7Object::FirePendingUsecodeIfAny()
 
 	const int objectId = m_pendingUsecodeObjectId;
 	const int eventId = m_pendingUsecodeEvent;
+	const int usecode = m_pendingUsecodeFunction;
 	ClearPendingUsecode();
 
 	// Stop any remaining path so we don't keep walking after the use.
@@ -12340,9 +12434,9 @@ void U7Object::FirePendingUsecodeIfAny()
 	U7Object* target = GetObjectFromID(objectId);
 	if (target)
 	{
-		NPCDebugPrint("path_run_usecode: arrived, Interact(" + std::to_string(eventId) +
-			") on object " + std::to_string(objectId));
-		target->Interact(eventId);
+		NPCDebugPrint("path_run_usecode: arrived, usecode " + std::to_string(usecode) +
+			" event " + std::to_string(eventId) + " on object " + std::to_string(objectId));
+		target->InteractVia(usecode, eventId);
 	}
 	else
 	{
@@ -12377,8 +12471,11 @@ bool U7Object::TryCompletePendingUsecodeByProximity(float maxDistXZ)
 		chebyshev = chebyshevXZ(m_Pos.x, m_Pos.z, m_pendingUsecodeProxX, m_pendingUsecodeProxZ);
 		nearWhat = "stand";
 	}
+	// Exact walks (into an Orb gate) finish only on the stand tile itself.
+	if (m_pendingUsecodeExact)
+		maxDistXZ = std::min(maxDistXZ, kPathRunExactRange);
 	// World items (not contained): also allow proximity to the item itself.
-	if (!target->m_isContained)
+	else if (!target->m_isContained)
 	{
 		const float toItem = chebyshevXZ(m_Pos.x, m_Pos.z, target->m_Pos.x, target->m_Pos.z);
 		if (toItem < chebyshev)
@@ -12537,6 +12634,15 @@ bool U7Object::AddObjectToInventory(int objectid)
 
 		U7Object* child = childIt->second.get();
 
+		// Only bodies of named people (NPCs) fit in a pack. Living creatures, and
+		// monster bodies, stay in the world.
+		if (child->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER
+			|| (child->m_UnitType == UnitTypes::UNIT_TYPE_NPC && !child->IsDeathStatus()))
+		{
+			AddConsoleString("That will not fit.", RED);
+			return false;
+		}
+
 		// Original U7: lit torches (701) will not go into bags/chests/backpacks.
 		// NPC inventory still accepts them so they can be held in hand.
 		if (child->m_ObjectType == 701 && IsTfaContainerShape(m_objectData))
@@ -12673,6 +12779,26 @@ void U7Object::Interact(int event)
 	}
 }
 
+void U7Object::InteractVia(int usecode, int event)
+{
+	// Usecode functions 0-1023 are the shapes' own. Run that shape's script
+	// on this object when it isn't this object's shape (the Orb's code runs
+	// on its moongate when the Avatar reaches it).
+	if (usecode >= 0 && usecode < (int)g_shapeTable.size() && usecode != m_ObjectType)
+	{
+		const std::string& script = g_shapeTable[usecode][0].m_luaScript;
+		if (!script.empty() && script != "default")
+		{
+			NPCDebugPrint("Calling Lua function: " + script + " event: " + to_string(event) +
+				" ID: " + to_string(m_ID) + " (usecode " + to_string(usecode) +
+				" on shape " + to_string(m_ObjectType) + ")");
+			NPCDebugPrint(g_ScriptingSystem->CallScript(script, { event, m_ID }));
+			return;
+		}
+	}
+	Interact(event);
+}
+
 bool U7Object::IsInInventoryById(int objectid)
 {
 	for (int i = 0; i < m_inventory.size(); i++)
@@ -12704,10 +12830,20 @@ bool U7Object::IsInInventory(int shape, int frame, int quality)
 
 float U7Object::GetWeight()
 {
-	if (m_totalWeight > 0.0f)
+	// A body weighs what its remains shape weighs (a creature's own shape has
+	// no carry weight). Not cached: a death does not clear the cache.
+	const bool deadCreature = (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
+		&& IsDeathStatus();
+	if (m_totalWeight > 0.0f && !deadCreature)
 		return m_totalWeight;
 
 	float baseWeight = g_objectDataTable[m_shapeData->m_shape].m_weight;
+	if (deadCreature)
+	{
+		const int remains = RemainsShapeForCreature(m_ObjectType);
+		if (remains > 0)
+			baseWeight = g_objectDataTable[remains].m_weight;
+	}
 	float inventoryWeight = 0.0f;
 
 	for (int childId : m_inventory)
@@ -13181,6 +13317,8 @@ json U7Object::SaveToJson() const
 		j["combat"] = m_combat;
 		j["magic"] = m_magic;
 		j["team"] = m_Team;
+		if (m_eggAlly)
+			j["eggAlly"] = true;
 	}
 
 	// Full NPC-specific fields
@@ -13448,6 +13586,17 @@ U7Object* U7Object::LoadFromJson(const json& j)
 			obj->m_NPCData = npcIt->second.get();
 			obj->m_isContainer = true;
 			obj->NPCInit(obj->m_NPCData);
+
+			// A new game places NPCs with frame 16 and takes the draw type from that
+			// shapetable entry. A save keeps the live frame instead, and some frame
+			// entries say "don't draw" (Alagner's sage, shape 318 frame 0), which
+			// hid the NPC after loading. Use the same entry a new game does.
+			if (obj->m_ObjectType >= 0 && obj->m_ObjectType < 1024)
+			{
+				obj->m_drawType = g_shapeTable[obj->m_ObjectType][16].GetDrawType();
+				if (obj->m_drawType == ShapeDrawType::OBJECT_DRAW_DONT_DRAW)
+					obj->m_drawType = ShapeDrawType::OBJECT_DRAW_BILLBOARD;
+			}
 		}
 		else
 		{
@@ -13483,6 +13632,7 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		}
 		obj->m_magic = j.value("magic", 0.0f);
 		obj->m_Team = j.value("team", 0);
+		obj->m_eggAlly = j.value("eggAlly", false);
 	}
 
 	// After NPCInit / MonsterInit. Older saves have no maxHp: NPCs keep the

@@ -2964,20 +2964,17 @@ void LoadingState::LoadInitialGameState()
 							int shape = shapeData & 0x3ff;
 							int frame = (shapeData >> 10) & 0x1f;
 
-							unsigned char z = ReadU8(subFiles);
-							float lift1 = 0;
-							if (z != 0)
-							{
-								lift1 = z >> 4;
-							}
-
-							unsigned char quality = ReadU8(subFiles);
-
-							// Skip the 6 extra container-specific bytes (volume, flags, etc.)
-							for (int i = 0; i < 6; ++i)
-							{
-								ReadU8(subFiles);
-							}
+							// Bytes 4-11 use the 12-byte IREG layout, as the world loader
+							// reads it (Exult read_ireg_objects): 4-5 type, 7 quality,
+							// 9 lift in the high nibble. Byte 5 was read as the quality,
+							// so Batlin's sealed box (quality 1) came in as 4 and Elynor
+							// never recognised it.
+							unsigned char extra[8];
+							for (int i = 0; i < 8; ++i)
+								extra[i] = ReadU8(subFiles);
+							const unsigned char z = extra[5];
+							const float lift1 = static_cast<float>(z >> 4);
+							const unsigned char quality = extra[3];
 
 							// Create the container object
 							int containerId = GetNextID();

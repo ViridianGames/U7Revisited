@@ -2,12 +2,16 @@
 ---@param npc_id integer The NPC ID to check
 ---@return boolean is_nearby True if the NPC is nearby and not invisible (item flag 0), false otherwise
 function utility_npc_in_party_no_status_1015(npc_id)
-    local var_0001, var_0002
-
-    var_0001 = get_npc_name(npc_id)
-    var_0002 = npc_nearby(var_0001)
-    if get_item_flag(0, var_0001) then
-        var_0002 = false
+    -- Usecode Func08F7: true when the NPC is nearby (on screen) and not invisible.
+    local obj = get_npc_object_id(npc_id)
+    if not obj or obj == -1 then
+        return false
     end
-    return var_0002
+    if not is_near_object(0, obj, 16) then
+        return false
+    end
+    if get_item_flag(obj, 0) == 1 then
+        return false
+    end
+    return true
 end

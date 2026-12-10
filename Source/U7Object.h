@@ -489,11 +489,16 @@ public:
 	void RestoreAnimModeAfterScript();
 
 	void Interact(int event);
+	// Run usecode function `usecode` (a shape's script, 0-1023) on this object,
+	// as usecode's path_run_usecode does. Falls back to Interact when that
+	// shape has no script or the number is not a shape.
+	void InteractVia(int usecode, int event);
 
 	bool GetIsMoving() { return m_isMoving; }
 
 	float Pick(); //  Returns distance if hit, -1 if no hit
 	float PickXYZ(Vector3 &pos); // Returns distance and hit point in pos.
+	void RefreshLieFlatPickBox(); // Downed / dead: pick box matches the flat art drawn now.
 
 	bool AddObjectToInventory(int objectid);
 
@@ -784,6 +789,8 @@ public:
 	bool m_hasPendingUsecode = false;
 	int m_pendingUsecodeObjectId = -1;
 	int m_pendingUsecodeEvent = 7;
+	int m_pendingUsecodeFunction = -1; // usecode to run on arrival (-1: the object's own)
+	bool m_pendingUsecodeExact = false; // walk onto the stand tile (no use-range shortcut)
 	// Stand point we path toward — used for proximity when the usecode item is
 	// carried (inventory items sit at 0,0,0 and must not drive "in range" checks).
 	float m_pendingUsecodeProxX = 0.0f;
@@ -795,6 +802,10 @@ public:
 	void ClearPendingUsecode();
 	void SetPendingUsecode(int objectId, int eventId);
 	void SetPendingUsecode(int objectId, int eventId, float proxX, float proxZ);
+	void SetPendingUsecodeFunction(int usecode) { m_pendingUsecodeFunction = usecode; }
+	void SetPendingUsecodeExact(bool exact) { m_pendingUsecodeExact = exact; }
+	// Stand-tile reach for exact walk-to-use (Orb gates): on the tile, not near it.
+	static constexpr float kPathRunExactRange = 0.75f;
 	void FirePendingUsecodeIfAny();
 	// If within use-range of the pending target (or stand point), cancel path and fire.
 	bool TryCompletePendingUsecodeByProximity(float maxDistXZ = kPathRunUseRange);
@@ -1050,6 +1061,10 @@ public:
 	void StartPoisonTimer();         // (re)start when kObjFlagPoisoned is set
 	void StopPoisonTimer();
 	void UpdatePoisonTimer();        // call from NPC/Monster update
+
+	// A good creature hatched by a monster egg fights on team 2. Unlike a spell
+	// summons it is not removed when it leaves the loaded terrain window.
+	bool m_eggAlly = false;
 
 	// Exult Npc_flag_timer for Obj_flags::charmed: 60–120 real seconds.
 	// m_charmHomeTeam is the side to restore. -1 means the side was not switched.

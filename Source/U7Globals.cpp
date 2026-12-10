@@ -1111,6 +1111,53 @@ void UpdateWizardEye()
 	}
 }
 
+namespace
+{
+	// XZ extent of a creature's body: its bounding box less half a tile per side.
+	void CombatBodyRect(const U7Object* obj, float& minX, float& maxX, float& minZ, float& maxZ)
+	{
+		minX = maxX = obj->m_Pos.x;
+		minZ = maxZ = obj->m_Pos.z;
+		const BoundingBox& box = obj->m_boundingBox;
+		const float bx0 = box.min.x + 0.5f;
+		const float bx1 = box.max.x - 0.5f;
+		const float bz0 = box.min.z + 0.5f;
+		const float bz1 = box.max.z - 0.5f;
+		if (bx1 > bx0)
+		{
+			minX = bx0;
+			maxX = bx1;
+		}
+		if (bz1 > bz0)
+		{
+			minZ = bz0;
+			maxZ = bz1;
+		}
+	}
+}
+
+Vector3 CombatBodyNearestPoint(const U7Object* target, float x, float z)
+{
+	if (!target)
+		return Vector3{ x, 0.0f, z };
+	float minX, maxX, minZ, maxZ;
+	CombatBodyRect(target, minX, maxX, minZ, maxZ);
+	return Vector3{ std::clamp(x, minX, maxX), target->m_Pos.y, std::clamp(z, minZ, maxZ) };
+}
+
+float CombatBodyDistanceSqr(const U7Object* attacker, const U7Object* target)
+{
+	if (!attacker || !target)
+		return 0.0f;
+	float aMinX, aMaxX, aMinZ, aMaxZ;
+	float tMinX, tMaxX, tMinZ, tMaxZ;
+	CombatBodyRect(attacker, aMinX, aMaxX, aMinZ, aMaxZ);
+	CombatBodyRect(target, tMinX, tMaxX, tMinZ, tMaxZ);
+	const float dx = std::max(0.0f, std::max(aMinX - tMaxX, tMinX - aMaxX));
+	const float dz = std::max(0.0f, std::max(aMinZ - tMaxZ, tMinZ - aMaxZ));
+	return dx * dx + dz * dz;
+}
+
 Vector3 GetStandoffPosition(const Vector3& attackerPos, const Vector3& targetPos, float standOffRange)
 {
 	Vector3 delta = Vector3Subtract(attackerPos, targetPos);

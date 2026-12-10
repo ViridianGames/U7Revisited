@@ -403,7 +403,10 @@ bool PathfindingSystem::IsWalkableSurface(int shapeID)
 	if (shapeID >= 385 && shapeID <= 387)//stairs
 		return true;
 
-	if (shapeID == 607 || shapeID == 610) // path, delta (not 608/609: sword, shield)
+	// Delta only. Not 607 "path": an invisible 1-lift route marker, not a
+	// floor; as a surface its top let the steered Avatar hop up onto it.
+	// (Not 608/609 either: sword, shield.)
+	if (shapeID == 610) // delta
 		return true;
 
 	if (shapeID >= 973 && shapeID <= 974)//stairs

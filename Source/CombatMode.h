@@ -2,6 +2,7 @@
 #define _CombatMode_H_
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include <string>
 #include "../ThirdParty/nlohmann/json.hpp"
@@ -221,6 +222,14 @@ private:
 	void CollectInitiativeOrder(MainState& main, std::vector<int>& out) const;
 	void StartUnitTurn(MainState& main);
 	void AdvanceToNextLiving(MainState& main);
+	// DEX timeline: time between a unit's turns. kTurnReferenceDex acts once
+	// per round; twice the DEX acts twice as often.
+	double TurnPeriod(const U7Object* unit) const;
+	// Give any initiative unit without a slot its first turn time.
+	void ScheduleMissingUnits();
+	// Pick the living unit whose turn comes up first, move the clock there,
+	// book its following turn, and point m_initiativeIndex at it.
+	bool SelectNextScheduled(bool countRounds);
 	// Brief beat after a unit ends so the player can read what happened.
 	void BeginInterTurnPause();
 	bool IsInterTurnPause() const { return m_interTurnPauseRemaining > 0.0f; }
@@ -261,6 +270,11 @@ private:
 
 	std::vector<int> m_initiative;
 	int m_initiativeIndex = 0;
+	// DEX timeline: when each unit next acts, and the time of the current turn.
+	std::unordered_map<int, double> m_nextTurnTime;
+	double m_turnClock = 0.0;
+	static constexpr double kTurnRoundTime = 1.0;   // one round (fire fields tick per round)
+	static constexpr int kTurnReferenceDex = 15;    // acts exactly once per round
 	int m_activeUnitId = -1;
 	float m_apRemaining = 0.0f;
 	float m_apBudget = 0.0f;

@@ -12,6 +12,29 @@
       "SLOT_TORSO"
     ]
   },
+  "278": {
+    "name": "musket",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ],
+    "fills": [
+      "SLOT_RIGHT_HAND",
+      "SLOT_LEFT_HAND"
+    ]
+  },
+  "285": {
+    "name": "cloak",
+    "slots": [
+      "SLOT_TORSO"
+    ]
+  },
+  "295": {
+    "name": "wedding ring",
+    "slots": [
+      "SLOT_LEFT_RING",
+      "SLOT_RIGHT_RING"
+    ]
+  },
   "296": {
     "name": "ring of invisibility",
     "slots": [
@@ -161,6 +184,12 @@
       "SLOT_BELT"
     ]
   },
+  "550": {
+    "name": "magic boomerang",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ]
+  },
   "551": {
     "name": "fire sword",
     "slots": [
@@ -219,6 +248,12 @@
       "SLOT_AMMO"
     ]
   },
+  "559": {
+    "name": "Magebane",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ]
+  },
   "560": {
     "name": "love arrow",
     "slots": [
@@ -259,6 +294,12 @@
       "SLOT_BELT"
     ]
   },
+  "565": {
+    "name": "starburst",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ]
+  },
   "567": {
     "name": "sword of defense",
     "slots": [
@@ -274,6 +315,18 @@
   },
   "569": {
     "name": "leather armor",
+    "slots": [
+      "SLOT_TORSO"
+    ]
+  },
+  "570": {
+    "name": "scale armour",
+    "slots": [
+      "SLOT_TORSO"
+    ]
+  },
+  "571": {
+    "name": "chain armour",
     "slots": [
       "SLOT_TORSO"
     ]
@@ -388,6 +441,12 @@
       "SLOT_RIGHT_HAND"
     ]
   },
+  "590": {
+    "name": "club",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ]
+  },
   "591": {
     "name": "main gauche",
     "slots": [
@@ -420,6 +479,12 @@
     "slots": [
       "SLOT_RIGHT_HAND",
       "SLOT_LEFT_HAND"
+    ]
+  },
+  "596": {
+    "name": "morning star",
+    "slots": [
+      "SLOT_RIGHT_HAND"
     ]
   },
   "597": {
@@ -522,6 +587,18 @@
     "slots": [
       "SLOT_BELT",
       "SLOT_LEFT_HAND"
+    ]
+  },
+  "614": {
+    "name": "cleaver",
+    "slots": [
+      "SLOT_RIGHT_HAND"
+    ]
+  },
+  "615": {
+    "name": "knives",
+    "slots": [
+      "SLOT_RIGHT_HAND"
     ]
   },
   "616": {
@@ -646,6 +723,13 @@
       "SLOT_HEAD"
     ]
   },
+  "640": {
+    "name": "ring",
+    "slots": [
+      "SLOT_LEFT_RING",
+      "SLOT_RIGHT_RING"
+    ]
+  },
   "641": {
     "name": "key",
     "slots": [
@@ -688,6 +772,12 @@
     "name": "venom",
     "slots": [
       "SLOT_LEFT_HAND",
+      "SLOT_RIGHT_HAND"
+    ]
+  },
+  "650": {
+    "name": "sextant",
+    "slots": [
       "SLOT_RIGHT_HAND"
     ]
   },
@@ -821,6 +911,13 @@
       "SLOT_RIGHT_HAND"
     ]
   },
+  "759": {
+    "name": "ethereal ring",
+    "slots": [
+      "SLOT_LEFT_RING",
+      "SLOT_RIGHT_RING"
+    ]
+  },
   "760": {
     "name": "gem",
     "slots": [
@@ -840,6 +937,12 @@
     "name": "Rudyoms Wand",
     "slots": [
       "SLOT_LEFT_HAND",
+      "SLOT_RIGHT_HAND"
+    ]
+  },
+  "782": {
+    "name": "flaming oil",
+    "slots": [
       "SLOT_RIGHT_HAND"
     ]
   },
@@ -916,6 +1019,12 @@
       "SLOT_BACK"
     ]
   },
+  "822": {
+    "name": "diaper",
+    "slots": [
+      "SLOT_LEGS"
+    ]
+  },
   "835": {
     "name": "magic gauntlets",
     "slots": [
@@ -924,6 +1033,12 @@
   },
   "836": {
     "name": "antique armor",
+    "slots": [
+      "SLOT_TORSO"
+    ]
+  },
+  "838": {
+    "name": "Avatar Costume",
     "slots": [
       "SLOT_TORSO"
     ]

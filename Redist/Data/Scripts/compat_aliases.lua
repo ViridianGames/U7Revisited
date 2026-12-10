@@ -461,8 +461,12 @@ end
 function npc_nearby(npc_or_obj)
     -- is_near_object(npc_id, object_id, max_distance)
     local id = npc_or_obj
+    -- Negative values are NPC ids (usecode style); resolve them to the NPC's object.
     if type(id) == "number" and id < 0 and id > -256 then
-        id = -id
+        id = get_npc_object_id(-id)
+        if not id or id == -1 then
+            return false
+        end
     end
     return is_near_object(0, id, 16)
 end

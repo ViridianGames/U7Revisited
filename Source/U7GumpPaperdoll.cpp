@@ -1244,6 +1244,28 @@ bool GumpPaperdoll::HandleDrop(U7Object* object, Vector2 mousePos)
 			}
 		}
 
+		// Wearing an item counts its weight against the wearer's STR limit, as
+		// carrying it does; volume plays no part in equipping. The dragged item
+		// has already left its source, so this is right even when it comes out
+		// of the wearer's own pack.
+		if (npcData->m_objectID > 0)
+		{
+			auto wearerIt = g_objectList.find(npcData->m_objectID);
+			U7Object* wearer = (wearerIt != g_objectList.end()) ? wearerIt->second.get() : nullptr;
+			if (wearer)
+			{
+				const float itemWeight = object->GetWeight();
+				const float remainingCapacity = wearer->GetRemainingCarryCapacity();
+				if (itemWeight > remainingCapacity)
+				{
+					AddConsoleString("Too heavy! Cannot carry that much.", RED);
+					Log("Equip failed: item weight " + std::to_string(itemWeight) +
+						" exceeds remaining capacity " + std::to_string(remainingCapacity));
+					return false;
+				}
+			}
+		}
+
 		// Try each slot in order (target slot first if specified)
 		for (EquipmentSlot slot : slotsToTry)
 		{

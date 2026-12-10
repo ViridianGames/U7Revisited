@@ -12,7 +12,7 @@ function object_crystalball_0729(eventid, objectref)
             return
         end
         if var_0000 == 1 then
-            if get_flag(343) ~= true then
+            if get_flag(343) then
                 var_0001 = {3, 2416, 2690}
             else
                 var_0001 = {3, 2464, 2690}

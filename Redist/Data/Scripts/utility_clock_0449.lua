@@ -36,7 +36,7 @@ function utility_clock_0449(eventid, objectref)
             end
             set_flag(404, true)
             set_timer(6)
-        elseif not get_flag(343) then
+        elseif get_flag(343) then
             var_0010 = get_timer(6)
             if var_0010 >= 24 then
                 utility_clear_nearby_items_0783()

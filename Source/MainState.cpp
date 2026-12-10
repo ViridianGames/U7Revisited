@@ -1632,6 +1632,7 @@ static bool CanDragInWorld(const U7Object* obj)
 	switch (obj->m_UnitType)
 	{
 		case U7Object::UnitTypes::UNIT_TYPE_NPC:
+		case U7Object::UnitTypes::UNIT_TYPE_MONSTER:
 			return obj->IsDeathStatus();
 		case U7Object::UnitTypes::UNIT_TYPE_STATIC:
 		case U7Object::UnitTypes::UNIT_TYPE_EGG:

@@ -6,7 +6,7 @@ function npc_margareta_fortune_0954()
     var_0000 = is_player_female()
     add_dialogue("\"The fortune vill cost thee 20 gold. All right?\"")
     var_0001 = ask_yes_no()
-    if not var_0001 then
+    if var_0001 then
         var_0002 = remove_party_items(true, 359, 359, 644, 20)
         if var_0002 then
             add_dialogue("Margareta takes your money.")

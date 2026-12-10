@@ -6,8 +6,8 @@ function utility_ship_0847()
     var_0000 = get_player_name()
     var_0001 = get_lord_or_lady()
     add_dialogue("The ceremony begins as Batlin stands before the gathered members of The Fellowship in Britain. He begins his sermon. \"My friends, I originally created The Fellowship to help ready Britannia and its people for the future. Today one of the greatest symbols of its past has come here to join our Fellowship. This is a great day, for as our past and present intertwine we shall send a message which shall be heard throughout Britannia. Soon all of its peoples will strive together for unity.\" The gathering breaks into loud cheers. \"When they hear that the Avatar has become a member of The Fellowship those who were at first distrustful of us will come to see the truth of what we stand for. Then we may bring about a day when all of Britannia is worthy of the ample rewards it shall receive.\"")
-    var_0002 = npc_id_in_party(1)
-    if not var_0002 then
+    var_0002 = utility_npc_in_party_no_status_1015(1)
+    if var_0002 then
         switch_talk_to(1)
         add_dialogue("Iolo whispers to you. \"Art thou quite certain, " .. var_0000 .. ", that thou dost wish to join with these people?\"")
         var_0003 = ask_yes_no()
@@ -20,57 +20,57 @@ function utility_ship_0847()
     end
     switch_talk_to(26)
     add_dialogue("\"Now is the time when our members give their testimonials of how they have been applying the Triad of Inner Strength to their lives. Who shall be the first?\"")
-    var_0004 = npc_id_in_party(53)
-    if not var_0004 then
+    var_0004 = utility_npc_in_party_no_status_1015(53)
+    if var_0004 then
         switch_talk_to(53)
         add_dialogue("\"The Fellowship has taught me to live with the shortcomings of others,\" says Gaye.")
     end
-    var_0005 = npc_id_in_party(41)
-    if not var_0005 then
+    var_0005 = utility_npc_in_party_no_status_1015(41)
+    if var_0005 then
         switch_talk_to(41)
         add_dialogue("\"I had lost all enthusiasm for life before I joined The Fellowship,\" says Candice.")
         switch_talk_to(26)
         add_dialogue("\"Thank thee for sharing, Candice.\"")
     end
-    var_0006 = npc_id_in_party(43)
-    if not var_0006 then
+    var_0006 = utility_npc_in_party_no_status_1015(43)
+    if var_0006 then
         switch_talk_to(43)
         add_dialogue("\"The Fellowship helps me to be more honest with people,\" says Patterson.")
     end
-    var_0007 = npc_id_in_party(45)
-    if not var_0007 then
+    var_0007 = utility_npc_in_party_no_status_1015(45)
+    if var_0007 then
         switch_talk_to(45)
         add_dialogue("\"The Fellowship has taught me not to let others push me around,\" says Figg.")
     end
-    var_0008 = npc_id_in_party(55)
-    if not var_0008 then
+    var_0008 = utility_npc_in_party_no_status_1015(55)
+    if var_0008 then
         switch_talk_to(55)
         add_dialogue("\"The Triad of Inner Strength has helped me to improve my skills and build better weapons,\" says Grayson.")
     end
-    var_0009 = npc_id_in_party(58)
-    if not var_0009 then
+    var_0009 = utility_npc_in_party_no_status_1015(58)
+    if var_0009 then
         switch_talk_to(58)
         add_dialogue("\"The Fellowship has put me back on the path to prosperity,\" says Gordon.")
         switch_talk_to(26)
         add_dialogue("\"Yes! Thank thee for sharing, brother!\"")
     end
-    var_000A = npc_id_in_party(59)
-    if not var_000A then
+    var_000A = utility_npc_in_party_no_status_1015(59)
+    if var_000A then
         switch_talk_to(59)
         add_dialogue("\"The Fellowship has taught me not to be afraid of success,\" says Sean.")
     end
-    var_000B = npc_id_in_party(63)
-    if not var_000B then
+    var_000B = utility_npc_in_party_no_status_1015(63)
+    if var_000B then
         switch_talk_to(63)
         add_dialogue("\"The Fellowship has given my life a whole new purpose. Just today I have recruited two more potential members!\" says Millie.")
     end
-    var_000C = npc_id_in_party(34)
-    if not var_000C then
+    var_000C = utility_npc_in_party_no_status_1015(34)
+    if var_000C then
         switch_talk_to(34)
         add_dialogue("\"The Fellowship has taught me about the evils of the class structure,\" says Nanna.")
     end
-    var_0002 = npc_id_in_party(1)
-    var_000D = npc_id_in_party(3)
+    var_0002 = utility_npc_in_party_no_status_1015(1)
+    var_000D = utility_npc_in_party_no_status_1015(3)
     if var_000D and var_0002 then
         switch_talk_to(1)
         add_dialogue("You notice Iolo is whispering to Shamino. \"I do not think that " .. var_0000 .. " doth realize the significance of the situation. " .. var_0001 .. " cannot be dissuaded. Perhaps thou shouldst give it a try.\"")
@@ -88,11 +88,11 @@ function utility_ship_0847()
     add_dialogue("\"Now is the time to welcome the newest member of The Fellowship to sit at our table.\" Batlin beckons you to join him at the podium.")
     add_dialogue("He pours a glass of wine into a crystal goblet and takes a sip.")
     add_dialogue("The goblet is passed around the hall, each member respectively taking a sip. Finally, the goblet is handed to you. You look at it thoughtfully as you feel all eyes in the room upon you.")
-    if not var_000D then
-        var_000F = npc_id_in_party(4)
+    if var_000D then
+        var_000F = utility_npc_in_party_no_status_1015(4)
         var_0010 = is_player_female()
         var_0011 = var_0010 and "she" or "he"
-        if not var_000F then
+        if var_000F then
             switch_talk_to(3)
             add_dialogue("You hear Shamino desperately whispering to Dupre as they stand behind you. \"Dupre, we are having no success in showing the Avatar the mistake " .. var_0011 .. " must surely be making. Thou art our last hope.\"")
             switch_talk_to(4)

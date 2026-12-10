@@ -1118,6 +1118,13 @@ const float MAX_WALKABLE_SURFACE_HEIGHT = 5.0f;
 // Position an attacker should move toward to stand at melee range from a target.
 Vector3 GetStandoffPosition(const Vector3& attackerPos, const Vector3& targetPos, float meleeRange = MELEE_RANGE_TILES);
 
+// Combat reach against a creature's whole body, not just its anchor tile.
+// A body is the creature's bounding box shrunk by half a tile on each side,
+// so a one-tile creature is just its own position. The nearest body point
+// to (x, z), and the squared distance between two bodies.
+Vector3 CombatBodyNearestPoint(const U7Object* target, float x, float z);
+float CombatBodyDistanceSqr(const U7Object* attacker, const U7Object* target);
+
 // flat.obj origin is texture bottom-left: with uniform scale s it covers
 // x in [origin.x, origin.x+s] and z in [origin.z-s, origin.z]. Return an origin
 // so the quad is centered on feetPos.xz (drop shadows, combat selection rings).

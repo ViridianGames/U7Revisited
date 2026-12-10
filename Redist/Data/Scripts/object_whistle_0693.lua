@@ -1,25 +1,26 @@
--- This script handles the whistle: when triggered, plays the whistle's instrument track (ID 55).
+-- Shape 693: whistle. Usecode Func02B5.
+-- Double-click plays the whistle (track 55). Trellek's Emp whistle (frame 1)
+-- also calls every wisp (shape 534) near the Avatar over to talk (schedule 3).
 
 function object_whistle_0693(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003
+    if eventid ~= 1 then
+        return
+    end
 
-    if eventid == 1 then
-        play_instrument(objectref, 55)
-        if get_object_frame(objectref) == 1 then
-            -- calli 007E, 0 (unmapped)
-            close_gumps()
-            var_0000 = find_nearby_avatar(534)
-            while true do
-                var_0001 = var_0000
-                var_0002 = var_0001
-                var_0003 = var_0002
-                -- calli 001D, 2 (unmapped)
-                set_schedule_type(3, var_0003)
-                if not var_0003 then
-                    break
-                end
-            end
+    play_instrument(objectref, 55)
+    if get_object_frame(objectref) ~= 1 then
+        return
+    end
+
+    close_gumps()
+    local wisps = find_nearby_avatar(534) or {}
+    for _, wisp in ipairs(wisps) do
+        -- set_schedule_type takes an NPC number for NPCs, an object id otherwise.
+        local npc = get_npc_number(wisp)
+        if npc and npc >= 0 then
+            set_schedule_type(npc, 3)
+        else
+            set_schedule_type(wisp, 3)
         end
     end
-    return
 end

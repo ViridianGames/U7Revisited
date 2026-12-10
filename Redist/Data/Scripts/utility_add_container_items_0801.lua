@@ -1,7 +1,4 @@
---- Best guess: Adds items to a container, likely for inventory or event effects.
-function utility_add_container_items_0801(eventid, objectref)
-    local var_0000, var_0001
-
-    var_0000 = objectref
-    var_0001 = add_containerobject_s(var_0000, {7981, 3, -1, 17419, 8016, 4, 17478, 7724})
+--- Usecode Func0821: a red moongate's closing animation. Callers pass the gate.
+function utility_add_container_items_0801(gate)
+    add_containerobject_s(gate, {7981, 3, -1, 17419, 8016, 4, 17478, 7724})
 end

@@ -2133,6 +2133,8 @@ static int LuaIsObjectInNPCInventory(lua_State *L)
     }
 }
 
+static int CountPartyUnits(int shape, int quality, int frame);
+
 // Does any party member (including the Avatar) carry an item of this shape?
 //   is_object_in_party_inventory(shape)
 //   is_object_in_party_inventory(shape, frame, quality)
@@ -2177,64 +2179,11 @@ static int LuaIsObjectInPartyInventory(lua_State *L)
         return 1;
     }
 
-    int found = 0;
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
-
-    auto countInObjectInventory = [&](U7Object* carrier) {
-        if (!carrier)
-            return;
-        for (int item_id : carrier->m_inventory)
-        {
-            if (g_objectList.find(item_id) == g_objectList.end())
-                continue;
-            U7Object* item = g_objectList[item_id].get();
-            if (!item)
-                continue;
-            if (shape != -1 && item->m_ObjectType != shape)
-                continue;
-            if (frame != -1 && item->m_Frame != frame)
-                continue;
-            // When quality is specified as a filter, match it; otherwise accept any.
-            // (Stack quantities are not used as a quality filter here.)
-            if (quality != -1 && item->m_Quality != quality)
-                continue;
-            // Count one per inventory entry for presence checks; stack size is m_Quality
-            // for some items, but for vials/etc. presence of the entry is what matters.
-            found += 1;
-            if (found >= min_quantity)
-                return;
-        }
-    };
-
-    for (int party_member_id : party_ids)
-    {
-        // Carried items live in the equipped backpack, not on the NPC body.
-        if (g_NPCData.find(party_member_id) != g_NPCData.end() && g_NPCData[party_member_id])
-        {
-            int backpackId = g_NPCData[party_member_id]->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK);
-            if (backpackId >= 0)
-                countInObjectInventory(GetObjectFromID(backpackId));
-            if (found >= min_quantity)
-            {
-                lua_pushboolean(L, 1);
-                return 1;
-            }
-            continue;
-        }
-
-        // Fallback: party id is already an object id (treat as a container)
-        if (g_objectList.find(party_member_id) != g_objectList.end())
-        {
-            countInObjectInventory(g_objectList[party_member_id].get());
-            if (found >= min_quantity)
-            {
-                lua_pushboolean(L, 1);
-                return 1;
-            }
-        }
-    }
-
-    lua_pushboolean(L, (found >= min_quantity) ? 1 : 0);
+    // Like usecode count_objects: every member's body (worn and held items),
+    // backpack and bags inside it, and a stack counts every unit it holds.
+    const int units = CountPartyUnits(shape,
+        quality == -1 ? kUsecodeAny : quality, frame == -1 ? kUsecodeAny : frame);
+    lua_pushboolean(L, units >= min_quantity ? 1 : 0);
     return 1;
 }
 
@@ -5619,7 +5568,11 @@ static int LuaPathRunUsecode(lua_State *L)
     float destX = 0, destY = 0, destZ = 0;
     int itemId = -1;
     int eventId = 7;
-    int usecodeOrShape = -1; // informational; we fire via the item's own script
+    int usecodeOrShape = -1; // usecode to run on the item on arrival (InteractVia)
+    // Optional 5th arg (table-first form): walk all the way onto dest instead
+    // of firing as soon as the item is in use range. The Orb's gate opens two
+    // tiles away, inside that range, so without this the Avatar never moved.
+    bool exact = false;
 
     const int nargs = lua_gettop(L);
 
@@ -5634,6 +5587,7 @@ static int LuaPathRunUsecode(lua_State *L)
         usecodeOrShape = (int)luaL_optinteger(L, 2, -1);
         itemId = (int)luaL_checkinteger(L, 3);
         eventId = (int)luaL_optinteger(L, 4, 7);
+        exact = (nargs >= 5 && lua_isboolean(L, 5) && lua_toboolean(L, 5));
     }
     else if (nargs >= 4 && lua_istable(L, 4))
     {
@@ -5735,9 +5689,10 @@ static int LuaPathRunUsecode(lua_State *L)
     const float toItem = (itemObj && !itemCarried)
         ? chebyshevTo(avatar->m_Pos, itemObj->m_Pos)
         : 1.0e9f;
-    const float alreadyClose = (toDest < toItem) ? toDest : toItem;
+    const float alreadyClose = exact ? toDest : ((toDest < toItem) ? toDest : toItem);
+    const float useRange = exact ? U7Object::kPathRunExactRange : U7Object::kPathRunUseRange;
 
-    if (itemObj && alreadyClose <= U7Object::kPathRunUseRange)
+    if (itemObj && alreadyClose <= useRange)
     {
         avatar->ClearPendingUsecode();
         avatar->m_pathWaypoints.clear();
@@ -5747,7 +5702,7 @@ static int LuaPathRunUsecode(lua_State *L)
         NPCDebugPrint("path_run_usecode: already in use-range (dest=" +
             std::to_string(toDest) + " item=" + std::to_string(toItem) +
             "), Interact(" + std::to_string(eventId) + ") on " + std::to_string(itemId));
-        itemObj->Interact(eventId);
+        itemObj->InteractVia(usecodeOrShape, eventId);
         lua_pushboolean(L, 1);
         return 1;
     }
@@ -5775,13 +5730,13 @@ static int LuaPathRunUsecode(lua_State *L)
 
     // PathfindToDest clears a trivial "already on tile" path — treat as arrived.
     if (avatar->m_pathWaypoints.empty() &&
-        chebyshevTo(avatar->m_Pos, dest) <= U7Object::kPathRunUseRange)
+        chebyshevTo(avatar->m_Pos, dest) <= useRange)
     {
         if (itemObj)
         {
             NPCDebugPrint("path_run_usecode: trivial/empty path but in range, Interact(" +
                 std::to_string(eventId) + ") on " + std::to_string(itemId));
-            itemObj->Interact(eventId);
+            itemObj->InteractVia(usecodeOrShape, eventId);
             lua_pushboolean(L, 1);
             return 1;
         }
@@ -5824,11 +5779,11 @@ static int LuaPathRunUsecode(lua_State *L)
     if (avatar->m_pathWaypoints.empty())
     {
         // No path — use if already near stand point (or world item).
-        if (itemObj && alreadyClose <= U7Object::kPathRunUseRange)
+        if (itemObj && alreadyClose <= useRange)
         {
             NPCDebugPrint("path_run_usecode: no path but in use-range, Interact(" +
                 std::to_string(eventId) + ") on " + std::to_string(itemId));
-            itemObj->Interact(eventId);
+            itemObj->InteractVia(usecodeOrShape, eventId);
             lua_pushboolean(L, 1);
             return 1;
         }
@@ -5843,6 +5798,8 @@ static int LuaPathRunUsecode(lua_State *L)
 
     // Always remember stand point so proximity works for carried usecode items.
     avatar->SetPendingUsecode(itemId, eventId, dest.x, dest.z);
+    avatar->SetPendingUsecodeFunction(usecodeOrShape);
+    avatar->SetPendingUsecodeExact(exact);
     NPCDebugPrint("path_run_usecode: walking to (" +
         std::to_string(dest.x) + "," + std::to_string(dest.y) + "," +
         std::to_string(dest.z) + ") then event " + std::to_string(eventId) +
@@ -6878,6 +6835,17 @@ static int LuaRecallVirtueStone(lua_State *L)
     }
 
     TeleportPartyToPosition(stone->m_virtueX, stone->m_virtueY, stone->m_virtueZ);
+    return 0;
+}
+
+// teleport_party(x, lift, z) - the whole party to a tile, as usecode's
+// move_object(-357, pos) does (Orb of the Moons gates). x/z are tile coords.
+static int LuaTeleportParty(lua_State *L)
+{
+    const float x = static_cast<float>(luaL_checknumber(L, 1));
+    const float lift = static_cast<float>(luaL_checknumber(L, 2));
+    const float z = static_cast<float>(luaL_checknumber(L, 3));
+    TeleportPartyToPosition(floorf(x) + 0.5f, lift, floorf(z) + 0.5f);
     return 0;
 }
 
@@ -7988,6 +7956,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction("set_object_quality", LuaSetObjectQuality);
     g_ScriptingSystem->RegisterScriptFunction("get_object_position", LuaGetObjectPosition);
     g_ScriptingSystem->RegisterScriptFunction("set_object_position", LuaSetObjectPosition);
+    g_ScriptingSystem->RegisterScriptFunction("teleport_party", LuaTeleportParty);
     // NOTE: find_nearby_objects removed - not needed for single door implementation
     g_ScriptingSystem->RegisterScriptFunction("get_npc_property", LuaGetNPCProperty);
     g_ScriptingSystem->RegisterScriptFunction("set_npc_property", LuaSetNPCProperty);

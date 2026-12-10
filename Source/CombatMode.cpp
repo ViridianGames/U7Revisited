@@ -797,9 +797,72 @@ void TurnBasedCombatMode::CollectInitiativeOrder(MainState& main, std::vector<in
 		out.push_back(e.id);
 }
 
+double TurnBasedCombatMode::TurnPeriod(const U7Object* unit) const
+{
+	int dex = GetCombatDexterity(unit);
+	// Incapacitated units report 0; they still take (skipped) turns at a normal pace.
+	if (dex <= 0)
+		dex = 10;
+	return kTurnRoundTime * static_cast<double>(kTurnReferenceDex) / static_cast<double>(dex);
+}
+
+void TurnBasedCombatMode::ScheduleMissingUnits()
+{
+	for (int id : m_initiative)
+	{
+		if (m_nextTurnTime.find(id) != m_nextTurnTime.end())
+			continue;
+		const U7Object* unit = GetObjectFromID(id);
+		// A newcomer waits one full period from now, so it can't jump the queue.
+		m_nextTurnTime[id] = m_turnClock + (unit ? TurnPeriod(unit) : kTurnRoundTime);
+	}
+}
+
+bool TurnBasedCombatMode::SelectNextScheduled(bool countRounds)
+{
+	ScheduleMissingUnits();
+
+	int bestIndex = -1;
+	double bestTime = 0.0;
+	for (int i = 0; i < static_cast<int>(m_initiative.size()); ++i)
+	{
+		const int id = m_initiative[static_cast<size_t>(i)];
+		const U7Object* unit = GetObjectFromID(id);
+		if (!unit || !IsLivingCombatant(unit))
+			continue;
+		const double t = m_nextTurnTime[id];
+		// Ties keep initiative order (higher DEX, then party, then id).
+		if (bestIndex < 0 || t < bestTime - 1e-9)
+		{
+			bestIndex = i;
+			bestTime = t;
+		}
+	}
+	if (bestIndex < 0)
+		return false;
+
+	const double oldClock = m_turnClock;
+	m_turnClock = std::max(m_turnClock, bestTime);
+	if (countRounds)
+	{
+		// Fire fields and other per-round effects tick once per elapsed round.
+		const long long before = static_cast<long long>(std::floor(oldClock / kTurnRoundTime));
+		const long long after = static_cast<long long>(std::floor(m_turnClock / kTurnRoundTime));
+		for (long long r = before; r < after; ++r)
+			AdvanceFireFieldRounds();
+	}
+
+	const int id = m_initiative[static_cast<size_t>(bestIndex)];
+	m_nextTurnTime[id] = m_turnClock + TurnPeriod(GetObjectFromID(id));
+	m_initiativeIndex = bestIndex;
+	return true;
+}
+
 void TurnBasedCombatMode::RebuildInitiative(MainState& main)
 {
 	CollectInitiativeOrder(main, m_initiative);
+	m_nextTurnTime.clear();
+	m_turnClock = 0.0;
 
 	m_initiativeIndex = 0;
 	m_activeUnitId = -1;
@@ -808,6 +871,10 @@ void TurnBasedCombatMode::RebuildInitiative(MainState& main)
 	m_phase = Phase::Planning;
 	m_pendingMoveApCost = 0.0f;
 	ClearReachableTiles();
+
+	// Everyone's first turn is one period in: the fastest goes first.
+	ScheduleMissingUnits();
+	SelectNextScheduled(false);
 }
 
 void TurnBasedCombatMode::SyncInitiativeFromParticipants(MainState& main)
@@ -840,6 +907,7 @@ void TurnBasedCombatMode::SyncInitiativeFromParticipants(MainState& main)
 
 	const int activeId = m_activeUnitId;
 	m_initiative = std::move(fresh);
+	ScheduleMissingUnits();
 
 	if (activeId > 0)
 	{
@@ -1023,23 +1091,12 @@ void TurnBasedCombatMode::AdvanceToNextLiving(MainState& main)
 		return;
 	}
 
-	const int n = static_cast<int>(m_initiative.size());
-	const int start = m_initiativeIndex;
-	for (int step = 0; step < n; ++step)
+	// DEX timeline: whoever's next turn comes up first acts, party and enemies
+	// interleaved. A unit with twice the DEX gets twice as many turns.
+	if (SelectNextScheduled(true))
 	{
-		m_initiativeIndex = (start + 1 + step) % n;
-		const int id = m_initiative[static_cast<size_t>(m_initiativeIndex)];
-		auto it = g_objectList.find(id);
-		if (it == g_objectList.end() || !it->second)
-			continue;
-		if (IsLivingCombatant(it->second.get()))
-		{
-			// Index wrapped back through the list: one full round.
-			if (m_initiativeIndex <= start)
-				AdvanceFireFieldRounds();
-			StartUnitTurn(main);
-			return;
-		}
+		StartUnitTurn(main);
+		return;
 	}
 
 	m_activeUnitId = -1;
@@ -1800,9 +1857,8 @@ bool TurnBasedCombatMode::IsInAttackRange(const U7Object* attacker, const U7Obje
 	if (!attacker || !target)
 		return false;
 	const float range = GetUnitEngageRange(attacker);
-	const float distSqr = Vector2DistanceSqr(
-		{ attacker->m_Pos.x, attacker->m_Pos.z },
-		{ target->m_Pos.x, target->m_Pos.z });
+	// Any part of a large creature's body can be struck, not only its anchor tile.
+	const float distSqr = CombatBodyDistanceSqr(attacker, target);
 	return distSqr <= range * range;
 }
 
@@ -1820,16 +1876,17 @@ bool TurnBasedCombatMode::TryMoveTowardTarget(U7Object* unit, U7Object* target, 
 	if (reach.empty())
 		return false;
 
-	const float tx = target->m_Pos.x;
-	const float tz = target->m_Pos.z;
 	const int startX = static_cast<int>(std::floor(unit->m_Pos.x));
 	const int startZ = static_cast<int>(std::floor(unit->m_Pos.z));
 
 	auto distSqrFromTile = [&](int x, int z) -> float {
 		const float cx = static_cast<float>(x) + 0.5f;
 		const float cz = static_cast<float>(z) + 0.5f;
-		const float dx = cx - tx;
-		const float dz = cz - tz;
+		// Nearest part of the target's body, so large creatures can be reached
+		// from any side.
+		const Vector3 aim = CombatBodyNearestPoint(target, cx, cz);
+		const float dx = cx - aim.x;
+		const float dz = cz - aim.z;
 		return dx * dx + dz * dz;
 	};
 
@@ -1996,6 +2053,13 @@ void TurnBasedCombatMode::UpdateResolvingAttack(MainState& main, U7Object* unit)
 
 	const float dt = g_Engine ? g_Engine->LastFrameInSeconds() : (1.0f / 60.0f);
 	unit->UpdateNpcAnim(dt);
+
+	// One swing per turn. EngageCombatTarget starts a swing whenever the
+	// cooldown has run out and no clip is playing; with high DEX the cooldown
+	// ((31 - DEX) * 0.15 s) is shorter than the swing clip, so it would chain
+	// swings until the resolve timed out. Hold the cooldown once we've swung.
+	if (m_attackSwingStarted && unit->m_cooldownTimer < 1.0f)
+		unit->m_cooldownTimer = 1.0f;
 
 	// Drive one EngageCombatTarget tick: starts swing, applies hit / spawns bolt.
 	unit->EngageCombatTarget();
@@ -2258,6 +2322,17 @@ void TurnBasedCombatMode::SaveState(nlohmann::ordered_json& out) const
 	out["wasCameraLocked"] = m_wasCameraLocked;
 	out["initiative"] = m_initiative;
 	out["initiativeIndex"] = m_initiativeIndex;
+	out["turnClock"] = m_turnClock;
+	{
+		nlohmann::ordered_json times = nlohmann::ordered_json::array();
+		for (int id : m_initiative)
+		{
+			auto it = m_nextTurnTime.find(id);
+			if (it != m_nextTurnTime.end())
+				times.push_back({ id, it->second });
+		}
+		out["nextTurnTimes"] = times;
+	}
 	out["activeUnitId"] = m_activeUnitId;
 	out["apRemaining"] = m_apRemaining;
 	out["apBudget"] = m_apBudget;
@@ -2317,6 +2392,19 @@ void TurnBasedCombatMode::RestoreState(MainState& main, const nlohmann::ordered_
 			}
 		}
 	}
+
+	m_turnClock = in.value("turnClock", 0.0);
+	m_nextTurnTime.clear();
+	if (in.contains("nextTurnTimes") && in["nextTurnTimes"].is_array())
+	{
+		for (const auto& entry : in["nextTurnTimes"])
+		{
+			if (entry.is_array() && entry.size() == 2)
+				m_nextTurnTime[entry[0].get<int>()] = entry[1].get<double>();
+		}
+	}
+	// Saves from before the timeline: everyone gets a fresh slot from now.
+	ScheduleMissingUnits();
 
 	m_activeUnitId = in.value("activeUnitId", -1);
 	if (!GetObjectFromID(m_activeUnitId))
@@ -2422,6 +2510,8 @@ void TurnBasedCombatMode::OnLeave(MainState& main)
 	m_wasCameraLocked = false;
 	m_initiative.clear();
 	m_initiativeIndex = 0;
+	m_nextTurnTime.clear();
+	m_turnClock = 0.0;
 	m_activeUnitId = -1;
 	m_apRemaining = 0.0f;
 	m_apBudget = 0.0f;
