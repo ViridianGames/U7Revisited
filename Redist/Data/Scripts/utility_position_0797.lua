@@ -1,51 +1,23 @@
---- Track original positions for each door to toggle between original and offset
-local doorOriginalPositions = {}
-
---- Updates door frame and adjusts position to simulate hinge rotation.
---- Tracks original positions for each door to toggle between original and offset positions.
---- @param P0 number Unused
---- @param P1 number Z offset for door movement
---- @param P2 number X offset for door movement
---- @param P3 number Frame adjustment value
---- @param P4 number New shape ID to set
---- @param P5 number Object ID of the door
---- @return boolean Always returns true
+--- Usecode Func081D: turn a door piece into its other shape and move it.
+---
+--- Sets frame % 4 to P3, changes the shape to P4, then moves the piece by
+--- (P2, P1) tiles: P2 along x, P1 along U7 y (our z). The offsets are relative,
+--- as in the original: each open call has a matching close call that moves the
+--- piece back, so no position needs remembering.
+--- @param P0 number Unused (the original ignores it too)
+--- @param P1 number Tiles to move along z (U7 y)
+--- @param P2 number Tiles to move along x
+--- @param P3 number New frame % 4
+--- @param P4 number New shape
+--- @param P5 number The door piece
+--- @return boolean Always true
 function utility_position_0797(P0, P1, P2, P3, P4, P5)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007
-
     utility_frame_add_mod4_0796(P3, P5)
     set_object_shape(P5, P4)
 
-    -- Position adjustment to keep door rotating around hinge
-    if true then -- TODO no clue what this was doing? the intrinsic func makes no sense not func_0037(P5) then
-        var_0006 = get_object_position(P5)  -- Get current position {x, y, z}
-
-        -- If we haven't seen this door before, save its original position
-        if not doorOriginalPositions[P5] then
-            doorOriginalPositions[P5] = {var_0006[1], var_0006[2], var_0006[3]}
-        end
-
-        local origPos = doorOriginalPositions[P5]
-
-        -- Check if door is currently at original position
-        local atOriginal = (math.abs(var_0006[1] - origPos[1]) < 0.01 and
-                           math.abs(var_0006[3] - origPos[3]) < 0.01)
-
-        local newX, newY, newZ
-        if atOriginal then
-            -- Door is closed, move it to open position (inverted offsets)
-            newX = origPos[1] - P2
-            newY = origPos[2]
-            newZ = origPos[3] - P1
-        else
-            -- Door is open, move it back to original position
-            newX = origPos[1]
-            newY = origPos[2]
-            newZ = origPos[3]
-        end
-
-        set_object_position(P5, newX, newY, newZ)
+    local pos = get_object_position(P5)
+    if pos then
+        set_object_position(P5, pos[1] + (P2 or 0), pos[2], pos[3] + (P1 or 0))
     end
-
     return true
 end

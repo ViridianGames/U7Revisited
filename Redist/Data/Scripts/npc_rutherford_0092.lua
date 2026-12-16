@@ -13,7 +13,7 @@ function npc_rutherford_0092(eventid, objectref)
     start_conversation()
     switch_talk_to(92)
     var_0000 = get_lord_or_lady()
-    var_0001 = get_schedule(92)
+    var_0001 = get_schedule_time() -- part of the day (0-7)
     var_0002 = get_schedule_type(get_npc_name(92))
     add_answer({"bye", "job", "name"})
     if get_flag(287) then
@@ -86,7 +86,7 @@ function npc_rutherford_0092(eventid, objectref)
                             add_dialogue("\"Thou art carrying too much to take the room key, " .. var_0000 .. "!\"")
                         else
                             add_dialogue("\"Here is thy room key. It is good only until thou dost leave.\"")
-                            var_000C = remove_party_items(359, 359, 644, var_0009)
+                            var_000C = remove_party_items(var_0009, 644, -359, -359)
                         end
                     else
                         add_dialogue("\"Thou dost not have enough gold, eh? That be right bad.\"")

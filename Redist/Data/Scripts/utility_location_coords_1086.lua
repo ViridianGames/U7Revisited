@@ -1,8 +1,7 @@
---- Best guess: Returns the coordinates of a specific location based on predefined arrays, possibly for navigation or teleportation.
+--- Usecode Func093E: true while the Avatar is inside Trinsic's walls
+--- (x 912-1104, z 2064-2352, any lift). The Orb does nothing there until
+--- flag 87. Bounds are engine order {x, lift, z}.
 function utility_location_coords_1086()
-    local var_0000, var_0001
-
-    var_0000 = {0, 2064, 912}
-    var_0001 = {15, 2352, 1104}
-    return utility_array_bounds_check_1017(var_0000, var_0001, get_object_position(-356))
+    local x, y, z = get_npc_position(0)
+    return x >= 912 and x <= 1104 and z >= 2064 and z <= 2352 and y >= 0 and y <= 15
 end

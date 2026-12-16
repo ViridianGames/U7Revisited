@@ -12,14 +12,14 @@ function unlock_door(door)
     local state = utility_frame_mod4_0795(door) -- frame % 4
     if state == 1 then
         if utility_position_0797(7, 0, 0, 0, 845, door) then
-            play_sound_effect(31)
+            play_sound_effect(31, door)
             return true
         end
         utility_msg_door_blocked_0792(door)
         return false
     elseif state == 0 then
         if utility_position_0797(7, 0, 0, 1, 845, door) then
-            play_sound_effect(30)
+            play_sound_effect(30, door)
             return true
         end
         utility_msg_door_blocked_0792(door)
@@ -33,14 +33,14 @@ function lock_door(door)
     local state = utility_frame_mod4_0795(door)
     if state == 1 then
         if utility_position_0797(7, 0, 0, 0, 828, door) then
-            play_sound_effect(31)
+            play_sound_effect(31, door)
             return true
         end
         utility_msg_door_blocked_0792(door)
         return false
     elseif state == 0 then
         if utility_position_0797(7, 0, 0, 1, 828, door) then
-            play_sound_effect(30)
+            play_sound_effect(30, door)
             return true
         end
         utility_msg_door_blocked_0792(door)
@@ -171,7 +171,7 @@ function door_lock_unlock_0790(objectref)
         else
             set_object_frame(objectref, math.max(0, fr - 1))
         end
-        play_sound_effect(28)
+        play_sound_effect(28, objectref)
     else
         flash_mouse(0)
     end

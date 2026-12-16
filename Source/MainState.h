@@ -16,6 +16,9 @@
 #include <cstdint>
 #include "U7Globals.h"
 #include "CombatMode.h"
+#include "PartyFormation.h"
+#include <unordered_map>
+#include <climits>
 
 class ParticleSystem;
 class Gui;
@@ -71,6 +74,15 @@ public:
    void OpenMinimapGump(int npcId);
    void OpenStatsGump(int npcId);
    void OpenLoadSaveGump();
+   // Saving and loading are off in Sandbox mode.
+   bool IsSaveLoadAllowed() const { return m_gameMode != MainStateModes::MAIN_STATE_MODE_SANDBOX; }
+   // False while a cutscene or script holds the game: running scripts are not
+   // saved, so a save made then could leave the event half done for good.
+   bool CanSaveNow(std::string& outReason) const;
+   // Ctrl+Shift+R asks for a save/load round-trip check; it runs at the start
+   // of the next update, outside input handling (the load rebuilds the world).
+   bool m_roundTripCheckPending = false;
+   void RunPendingRoundTripCheck();
 
    // Paperdoll management
    bool HasAnyPaperdollOpen() const;
@@ -171,17 +183,28 @@ public:
 	// NPC list window for debugging/navigation
 	NpcListWindow* m_npcListWindow = nullptr;
 		// Request for scheduled pathfinding (non-blocking enqueue)
-		struct SchedulePathRequest
-		{
+	// NPC walk request (schedule or Lua activity). Planned on the main thread
+	// from the NPC's position at planning time.
+	struct SchedulePathRequest
+	{
 		int npcID = -1;
-		Vector3 start = { 0.0f, 0.0f, 0.0f }; // start position at enqueue time (avoid reading later)
+		int objectId = -1;      // walker (activity walks may be non-npc.dat objects)
+		int serial = 0;         // U7Object::m_pathRequestSerial at enqueue; stale if it moved on
+		bool activity = false;  // Lua activity walk (vs. schedule walk)
+		int requestId = 0;      // id handed to Lua's is_path_ready
+		Vector3 start = { 0.0f, 0.0f, 0.0f };
 		Vector3 dest = { 0.0f, 0.0f, 0.0f };
 	};
 
-	// Result posted back from background worker
+	// Planned walk waiting to be applied to its NPC.
 	struct SchedulePathResult
 	{
 		int npcID = -1;
+		int objectId = -1;
+		int serial = 0;
+		bool activity = false;
+		int requestId = 0;
+		bool partial = false;   // leg ends short of dest; the next leg is planned on arrival
 		std::vector<Vector3> path;
 		bool success = false;
 		Vector3 dest = { 0.0f, 0.0f, 0.0f };
@@ -210,9 +233,6 @@ public:
 	std::mutex m_resultMutex;                   // protects m_scheduleResults
 
 	friend class U7Object;
-
-	// Worker loop entry
-	void PathfindingWorkerLoop();
 
 	// Telemetry: track synchronous FindPath calls observed on main thread
 	std::atomic<uint64_t> m_syncFindPathCalls{0};
@@ -311,6 +331,10 @@ public:
    unsigned int m_selectedObject = 0;
 
    float m_heightCutoff = 16.0f;
+   // Normal mode: the building the Avatar is in (roof group, -1 = none) and the
+   // height above which its upper storeys and roof are not drawn.
+   int m_buildingCutoffGroup = -1;
+   float m_buildingCutoff = 16.0f;
 
    bool m_isPopupShowing = false;  //  If true, the game is paused and a popup is showing
 
@@ -341,7 +365,9 @@ public:
 	bool m_ranIntroScript = false;
 	bool m_introScriptRunning = false;
 
-	// Trinsic fresh start: stay black until initial schedule pathfinds finish, then fade+music.
+	// Trinsic fresh start: red plasma until this time and until schedules settle, then fade+music.
+	// 0 means the wash is not showing.
+	double m_newGamePlasmaUntil = 0;
 	bool m_awaitingInitialScheduleSettle = false;
 	int m_initialScheduleQuietFrames = 0;
 	float m_initialScheduleTimeout = 0.0f;
@@ -359,6 +385,18 @@ public:
 
 	void EnqueueSchedulePathRequest(int npcID, Vector3 start, Vector3 dest);
 
+	// Queue a walk for an NPC (every NPC in the world goes through here). The
+	// queue is planned on the main thread a few milliseconds per frame, so 300
+	// NPCs changing schedule on the hour spread over a few frames instead of
+	// stalling one. continuation = next leg of the same walk (keeps leg and
+	// replan counts). Returns an id for Lua's is_path_ready.
+	int EnqueueNpcPathRequest(U7Object* npc, Vector3 dest, bool activity, bool continuation);
+	bool IsNpcPathRequestDone(int requestId) const;
+	void ProcessNpcPathQueue(double budgetMs);
+	void ApplyNpcPathResults();
+	std::unordered_set<int> m_pendingNpcPathRequestIds;
+	int m_nextNpcPathRequestId = 1;
+
 	// Pathfinding debug visualization
 	bool m_showPathfindingDebug = false;  // F10: Tile-level visualization (shows objects)
 	int m_pathDebugNpcObjectId = -1;   // Sticky: NPC whose path to draw (click to select)
@@ -368,6 +406,11 @@ public:
 
 	// Debug: Allow moving static objects
 	bool m_allowMovingStaticObjects = false;  // F7: hack moving — drag anything, drop anywhere
+	// Hack moving is a Sandbox tool only; Normal games use the original's drag rules.
+	bool HackMoveEnabled() const
+	{
+		return m_allowMovingStaticObjects && m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX;
+	}
 
 	bool m_loadOnEntry = false;
 
@@ -379,10 +422,42 @@ public:
 	// Drop companions' independent A* so they resume formation follow behind the Avatar.
 	void ClearPartyFollowPaths();
 
-	float  m_partyBackSpacing = 2.25f;          // tiles behind Avatar per pyramid row
-	float  m_partySideSpacing = 1.75f;          // lateral unit for pyramid outer half-width
-	float  m_partyFollowStopDistance = 1.5f;    // idle when this close to formation slot
-	float  m_partyFollowWarpDistance = 25.0f;   // teleport if farther than this from Avatar
+	// Party follow: original formation (PartyFormation.h). Followers walk a
+	// path or the Avatar's trail to a checked slot, or stand still; they
+	// never walk blind. Teleports happen only out of sight.
+	float  m_partyFollowWarpDistance = 25.0f;   // off-screen and this far from the Avatar: teleport
+	float  m_partyFollowLostSeconds = 3.0f;     // off-screen and lost this long: teleport
+	float  m_partyFollowGiveUpSeconds = 10.0f;  // lost this long even on screen: teleport
+	int    m_partyFollowReplansPerFrame = 2;    // A* plans for followers per frame
+
+	struct PartyFollowState
+	{
+		Vector3 goal{ 0.0f, 0.0f, 0.0f };
+		bool hasGoal = false;
+		bool settled = false;        // stopped near its spot while the Avatar rests
+		float nextReplanTime = 0.0f;
+		float lostSeconds = 0.0f;
+	};
+	PartyFormation::AvatarTrail m_avatarTrail;
+	PartyFormation::ReachMap m_partyReach;
+	int m_partyFacing = -1;
+
+	// The formation is worked out for an anchor tile and kept until the anchor,
+	// facing or party changes, so followers do not chase spots that shift
+	// while the Avatar stands still.
+	int m_partyAnchorX = INT_MIN;
+	int m_partyAnchorZ = INT_MIN;
+	float m_partyAnchorY = 0.0f;
+	float m_partyAnchorSince = 0.0f;   // time the anchor last changed
+	int m_partyGoalsFacing = -1;
+	std::vector<int> m_partyGoalsMembers;
+	std::vector<PartyFormation::Goal> m_partyGoals;
+	std::unordered_map<int, PartyFollowState> m_partyFollowState;   // by NPC id
+
+	bool IsWorldPosOnScreen(Vector3 pos) const;
+	// A* to the goal, or the Avatar's trail when A* cannot get there.
+	bool PlanPartyFollowerPath(U7Object* member, const Vector3& goal);
+	static void HoldPartyFollower(U7Object* member);
 
 	// Combat mode (peace/sword) — runs inside MainState; no PushState.
 	void EnterCombatMode();
@@ -405,6 +480,11 @@ public:
 	// Used by RealTimePauseCombatMode / TurnBasedCombatMode.
 	void BeginCombatFighting();
 	void PauseCombatForOrders();
+	// Original combat, Avatar stance Manual: the player orders the Avatar.
+	// Any other stance means the fight plays out with no click orders.
+	bool AvatarHasManualOrders() const;
+	// While paused in Manual, keep the Avatar selected so the next click is the order.
+	void SelectAvatarForOriginalOrders();
 	// Pause combat, select the member, and explain why they cannot continue (no ammo, etc.).
 	void NotifyCombatantCannotContinue(U7Object* member, const std::string& reason);
 	void StopCombatUnitActions(U7Object* member);
@@ -531,4 +611,4 @@ private:
 	bool m_helpConsoleLineShown = false;
 };
 
-#endif
+#endif

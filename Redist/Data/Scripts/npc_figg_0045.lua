@@ -12,7 +12,7 @@ function npc_figg_0045(eventid, objectref)
 
     start_conversation()
     switch_talk_to(45)
-    var_0000 = get_schedule(45)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     var_0001 = get_lord_or_lady()
     var_0002 = is_player_wearing_fellowship_medallion()
     var_0003 = utility_distance_under_20_1020(26, 45)
@@ -115,7 +115,7 @@ function npc_figg_0045(eventid, objectref)
             add_dialogue("\"I can do thee a favor as well. Wouldst thou like to buy one of these beautiful apples for the merest pittance of five gold coins?\"")
             var_0006 = ask_yes_no()
             if var_0006 then
-                var_0007 = remove_party_items(359, 359, 644, 5)
+                var_0007 = remove_party_items(5, 644, -359, -359)
                 if var_0007 then
                     var_0008 = add_party_items(true, 16, 359, 377, 1)
                     if var_0008 then

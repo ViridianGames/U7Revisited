@@ -186,6 +186,6 @@ function npc_gargan_0021(eventid, objectref)
             end
         end
     elseif eventid == 0 then
-        func_092E(21)  -- Random dialogue when moving around
+        utility_npc_random_bark_1070(21)  -- Random dialogue when moving around
     end
 end

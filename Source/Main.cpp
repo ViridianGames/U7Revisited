@@ -30,6 +30,7 @@
 #include "LoadSaveState.h"
 #include "AskState.h"
 #include "PatreonVillageState.h"
+#include "PatreonParadeState.h"
 #include "ObjectFinderState.h"
 #include "ShapeData.h"
 #include "GumpManager.h"
@@ -218,6 +219,11 @@ int main(int argv, char** argc)
       {
          g_paletteSamplerLoc = GetShaderLocation(g_paletteShader, "texture1");
       }
+
+      g_flatLitShader = LoadShader("Data/Shaders/flatLit.vs", "Data/Shaders/flatLit.fs");
+      g_flatLitPaletteShader = LoadShader("Data/Shaders/flatLit.vs", "Data/Shaders/flatLitPalette.fs");
+      if (g_flatLitShader.id == 0 || g_flatLitPaletteShader.id == 0)
+         Log("ERROR: Failed to load flatLit shaders; ground flats fall back to one light level");
 
       g_meshIdShader = LoadShader(NULL, "Data/Shaders/meshId.fs");
       g_meshIdAlphaCutoffLoc = GetShaderLocation(g_meshIdShader, "alphaCutoff");
@@ -561,6 +567,10 @@ int main(int argv, char** argc)
       patreonVillageState->Init("engine.cfg");
       g_StateMachine->RegisterState(STATE_PATREONVILLAGESTATE, patreonVillageState, "PATREON_VILLAGE_STATE");
 
+      PatreonParadeState* patreonParadeState = new PatreonParadeState;
+      patreonParadeState->Init("engine.cfg");
+      g_StateMachine->RegisterState(STATE_PATREONPARADESTATE, patreonParadeState, "PATREON_PARADE_STATE");
+
       ObjectFinderState* objectFinderState = new ObjectFinderState;
       objectFinderState->Init("engine.cfg");
       g_StateMachine->RegisterState(STATE_OBJECTFINDERSTATE, objectFinderState, "OBJECT_FINDER_STATE");
@@ -572,6 +582,7 @@ int main(int argv, char** argc)
       {
          g_Engine->Update();
          g_Engine->Draw();
+         SettlePlasmaMoongate();
       }
    }
 
@@ -585,6 +596,7 @@ int main(int argv, char** argc)
    // are still alive, rather than relying on global destruction order.
    if (g_SoundSystem)
       g_SoundSystem->Shutdown();
+   ShutdownPlasmaMoongate();
 
    if (g_Engine)
    {

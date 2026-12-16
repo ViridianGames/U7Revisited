@@ -5,7 +5,7 @@ function npc_denby_0049(eventid, objectref)
     start_conversation()
     if eventid == 1 then
         switch_talk_to(49)
-        var_0000 = get_schedule(49) --- Guess: Checks game state or timer
+        var_0000 = get_schedule_time() -- part of the day (0-7)
         var_0001 = get_schedule_type(49) --- Guess: Gets object state
         add_answer({"bye", "job", "name"})
         if not get_flag(178) then
@@ -36,7 +36,7 @@ function npc_denby_0049(eventid, objectref)
                 if var_0001 == 7 then
                     add_dialogue("\"My fee for training is 75 gold. Does this meet with the approval of thy purse strings?\"")
                     if select_option() then
-                        utility_stat_training_str_dex_int_0885(75, 6, 2) --- Guess: Trains magic-enhanced combat skill
+                        utility_stat_training_str_dex_int_0885(75, {1, 2, 6}) --- Guess: Trains magic-enhanced combat skill
                     else
                         add_dialogue("Denby bows. \"I am sorry my fee is too high for thee. Perhaps at another time thou wilt realize the value of my services.\"")
                     end

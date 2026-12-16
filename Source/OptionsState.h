@@ -81,6 +81,8 @@ public:
 
 	int m_newDrawScale = 1;
 	bool m_openedFromTitle = false;
+	// No Save/Load button from the title screen or in Sandbox mode.
+	bool m_hideSaveLoad = false;
 	OptionsTab m_activeTab = OptionsTab::System;
 
 	std::vector<int> m_systemElementIds;

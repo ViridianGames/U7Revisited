@@ -24,7 +24,8 @@ public:
    virtual void OnEnter();
    virtual void OnExit();
 
-   int SetupCommonGui(Gui* gui);
+   // meshSpin adds the Mesh panel's spin rows under "Rot:".
+   int SetupCommonGui(Gui* gui, bool meshSpin = false);
    void SetupBboardGui();
    void SetupFlatGui();
    void SetupCuboidGui();
@@ -70,7 +71,7 @@ public:
    std::string m_pendingRenameOldName;
    std::string m_pendingRenameNewName;
 
-   std::string m_sideDrawStrings[7];
+   std::string m_sideDrawStrings[8];
    std::string m_sideStrings[6];
 
    int m_luaScriptIndex = 0;
@@ -80,7 +81,15 @@ public:
    std::vector<int> m_scriptSearchResults;         // m_scriptFiles index for each row of the results list
    std::string m_lastScriptSearch;
 
+   // Cuboid face textures under Models/3dmodels. Search paths use "" for the sprite.
+   std::vector<std::string> m_cuboidTextureFiles;
+   std::vector<std::string> m_cuboidTextureSearchPaths;
+   std::string m_lastCuboidTextureSearch;
+
    // DEEP BREATH
+
+   // Elements per mesh spin row (see GE_SPINXCHECKBOX).
+   static constexpr int kSpinRowElements = 5;
 
    enum GuiElements
    {
@@ -229,6 +238,24 @@ public:
       GE_MODELPALETTECYCLECHECKBOX,
       GE_MODELPALETTECYCLETEXTAREA,
 
+      // Mesh spin: one row per axis (X, Y, Z), kSpinRowElements elements each,
+      // in this order: checkbox, label, slower, speed, faster.
+      GE_SPINXCHECKBOX,
+      GE_SPINXTEXTAREA,
+      GE_SPINXSLOWERBUTTON,
+      GE_SPINXSPEEDTEXTAREA,
+      GE_SPINXFASTERBUTTON,
+      GE_SPINYCHECKBOX,
+      GE_SPINYTEXTAREA,
+      GE_SPINYSLOWERBUTTON,
+      GE_SPINYSPEEDTEXTAREA,
+      GE_SPINYFASTERBUTTON,
+      GE_SPINZCHECKBOX,
+      GE_SPINZTEXTAREA,
+      GE_SPINZSLOWERBUTTON,
+      GE_SPINZSPEEDTEXTAREA,
+      GE_SPINZFASTERBUTTON,
+
       GE_JUMPTOINSTANCE,
 
       GE_LUASCRIPTLABEL,
@@ -246,6 +273,14 @@ public:
       GE_CLEARALLSCRIPTSBUTTON,
 
       GE_VIEWANGLESLIDER,
+
+      // Cuboid-only. Drawn on the left of the view, not in the side panel.
+      GE_CUBOIDTEXTURELABEL,
+      GE_PREVCUBOIDTEXTUREBUTTON,
+      GE_CUBOIDTEXTURETEXTAREA,
+      GE_NEXTCUBOIDTEXTUREBUTTON,
+      GE_CUBOIDTEXTURESEARCHINPUT,
+      GE_CUBOIDTEXTURESEARCHLIST,
 
       GE_LASTGUIELEMENT,
 

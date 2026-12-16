@@ -4,10 +4,10 @@ function utility_shop_1100()
 
     save_answers()
     var_0000 = true
-    var_0001 = {140, 120, 90, 70, 50, 30}
+    var_0001 = {30, 50, 70, 90, 120, 140}
     while var_0000 do
         add_dialogue("\"To be interested in which circle?\"")
-        var_0002 = _SelectIndex({"Sixth", "Fifth", "Fourth", "Third", "Second", "First", "none"}) - 1
+        var_0002 = _SelectIndex({"none", "First", "Second", "Third", "Fourth", "Fifth", "Sixth"}) - 1
         if var_0002 == 0 then
             if get_flag(3) then
                 add_dialogue("\"To understand.\"")
@@ -16,23 +16,23 @@ function utility_shop_1100()
             end
             break
         elseif var_0002 == 1 then
-            var_0003 = {"Light", "Locate", "Great Douse", "Great Ignite", "nothing"}
-            var_0004 = {13, 14, 11, 12, 0}
+            var_0003 = {"nothing", "Great Ignite", "Great Douse", "Locate", "Light"}
+            var_0004 = {0, 12, 11, 14, 13}
         elseif var_0002 == 2 then
-            var_0003 = {"Great Light", "Destroy Trap", "Enchant", "Fire Blast", "nothing"}
-            var_0004 = {19, 16, 17, 18, 0}
+            var_0003 = {"nothing", "Fire Blast", "Enchant", "Destroy Trap", "Great Light"}
+            var_0004 = {0, 18, 17, 16, 19}
         elseif var_0002 == 3 then
-            var_0003 = {"Swarm", "Curse", "Poison", "Paralyze", "nothing"}
-            var_0004 = {26, 24, 30, 28, 0}
+            var_0003 = {"nothing", "Paralyze", "Poison", "Curse", "Swarm"}
+            var_0004 = {0, 28, 30, 24, 26}
         elseif var_0002 == 4 then
-            var_0003 = {"Conjure", "Reveal", "Mass Curse", "Lightning", "nothing"}
-            var_0004 = {32, 37, 35, 33, 0}
+            var_0003 = {"nothing", "Lightning", "Mass Curse", "Reveal", "Conjure"}
+            var_0004 = {0, 33, 35, 37, 32}
         elseif var_0002 == 5 then
-            var_0003 = {"Fire Field", "Dispel Field", "Explosion", "Mass Sleep", "nothing"}
-            var_0004 = {46, 42, 43, 47, 0}
+            var_0003 = {"nothing", "Mass Sleep", "Explosion", "Dispel Field", "Fire Field"}
+            var_0004 = {0, 47, 43, 42, 46}
         else
-            var_0003 = {"Tremor", "Flame Strike", "Clone", "Fire Ring", "nothing"}
-            var_0004 = {55, 51, 49, 50, 0}
+            var_0003 = {"nothing", "Fire Ring", "Clone", "Flame Strike", "Tremor"}
+            var_0004 = {0, 50, 49, 51, 55}
         end
         add_dialogue("\"To buy which spell?\"")
         var_0005 = _SelectIndex(var_0003)
@@ -49,7 +49,7 @@ function utility_shop_1100()
             add_dialogue("\"To agree!\"")
         elseif var_0009 == 2 then
             add_dialogue("\"To be without a spellbook, human.\"")
-            var_0000 = false
+            break
         elseif var_0009 == 3 then
             add_dialogue("\"To have not have enough gold for that!\"")
         elseif var_0009 == 4 then

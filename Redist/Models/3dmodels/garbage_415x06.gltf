@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Plane.023",
+			"name":"Plane.049",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,15 +56,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"415garbage",
-			"uri":"415garbage.png"
+			"name":"garbage_415",
+			"uri":"garbage_415.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":153,
+			"count":160,
 			"max":[
 				0.10205285251140594,
 				0.11145205050706863,
@@ -80,13 +80,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":153,
+			"count":160,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":153,
+			"count":160,
 			"type":"VEC2"
 		},
 		{
@@ -99,26 +99,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":1836,
+			"byteLength":1920,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1836,
-			"byteOffset":1836,
+			"byteLength":1920,
+			"byteOffset":1920,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1224,
-			"byteOffset":3672,
+			"byteLength":1280,
+			"byteOffset":3840,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":576,
-			"byteOffset":4896,
+			"byteOffset":5120,
 			"target":34963
 		}
 	],
@@ -130,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":5472,
+			"byteLength":5696,
 			"uri":"garbage_415x06.bin"
 		}
 	]

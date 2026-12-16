@@ -4,7 +4,7 @@ function npc_raymundo_0027(eventid, objectref)
 
     if eventid ~= 1 then
         if eventid == 0 then
-            var_0000 = get_schedule(27)
+            var_0000 = get_schedule_time() -- part of the day (0-7)
             var_0001 = get_schedule_type(get_npc_name(27))
             var_0008 = random2(4, 1)
             if var_0001 == 7 then
@@ -28,7 +28,7 @@ function npc_raymundo_0027(eventid, objectref)
 
     start_conversation()
     switch_talk_to(27)
-    var_0000 = get_schedule(27)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     var_0001 = get_schedule_type(get_npc_name(27))
     add_answer({"bye", "job", "name"})
     if get_flag(104) then
@@ -91,7 +91,7 @@ function npc_raymundo_0027(eventid, objectref)
             add_dialogue("\"The construction of the actual theatre building was paid for by the Royal Mint, but the theatre company relies solely on the support of individuals such as thyself. Wouldst thou like to make a modest contribution of, say, ten gold pieces to our theatre company?\"")
             var_0005 = ask_yes_no()
             if var_0005 then
-                var_0006 = remove_party_items(359, 359, 644, 10)
+                var_0006 = remove_party_items(10, 644, -359, -359)
                 if var_0006 then
                     add_dialogue("\"I thank thee. Thou hast shown thyself to be a true patron of the arts and a person of culture and refinement.\"")
                 else

@@ -32,7 +32,7 @@ function npc_rowena_0144(eventid, objectref)
             utility_music_0983()
             return
         end
-        var_0002 = get_schedule(144) --- Guess: Checks game state
+        var_0002 = get_schedule_time() -- part of the day (0-7)
         var_0003 = get_schedule_type(144) --- Guess: Gets schedule
         if var_0002 == 0 or var_0002 == 1 then
             if var_0003 == 14 then

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v5.1.18",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"sign_360x01"
+			"name":"sign_360x01.001"
 		}
 	],
 	"materials":[
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"ShipwrightSign.010",
+			"name":"ShipwrightSign.007",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,8 +56,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"360sign",
-			"uri":"360sign.png"
+			"name":"sign_360",
+			"uri":"sign_360.png"
 		}
 	],
 	"accessors":[

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Plane.016",
+			"name":"Plane.049",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,8 +56,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"546broken_dish",
-			"uri":"546broken_dish.png"
+			"name":"broken_dish_546",
+			"uri":"broken_dish_546.png"
 		}
 	],
 	"accessors":[

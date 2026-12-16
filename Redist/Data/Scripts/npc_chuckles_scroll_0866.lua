@@ -61,7 +61,7 @@ function npc_chuckles_scroll_0866()
             var_0006 = add_object_to_inventory(359, 797, 1, 1) --- Guess: Adds item to inventory
             if var_0006 then
                 set_flag(111, true)
-                start_quest(50) --- Guess: Starts quest
+                utility_set_party_quest_prop8_1041(50) --- Guess: Starts quest
                 clear_answers() --- Guess: Clears conversation answers
                 add_dialogue("@So long, my friend! Do not forg...@")
             else
@@ -72,7 +72,7 @@ function npc_chuckles_scroll_0866()
             var_0006 = add_object_to_inventory(359, 797, 1, 1) --- Guess: Adds item to inventory
             if var_0006 then
                 set_flag(111, true)
-                start_quest(50) --- Guess: Starts quest
+                utility_set_party_quest_prop8_1041(50) --- Guess: Starts quest
                 clear_answers() --- Guess: Clears conversation answers
                 add_dialogue("@So long, my friend! Do not forg...@")
             else

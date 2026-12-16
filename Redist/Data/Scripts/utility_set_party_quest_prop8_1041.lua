@@ -1,10 +1,7 @@
---- Best guess: Sets a quest-related property (ID 8) for all party members.
----@param value integer The value to set for property 8 (experience)
+--- Best guess: Gives experience to every party member (usecode 0x911).
+---@param value integer Experience reward; like the original, each member gains half of it.
 function utility_set_party_quest_prop8_1041(value)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005
-
-    var_0001 = get_party_members() --- Guess: Gets party members
-    for _, var_0004 in ipairs({2, 3, 4, 1}) do
-        var_0005 = set_npc_property(8, var_0004, value) --- Guess: Sets NPC property
+    for _, npc_id in ipairs(get_party_list2()) do
+        add_npc_experience(npc_id, value)
     end
 end

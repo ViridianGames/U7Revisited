@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,28 +15,16 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"spent_light_997x06"
+			"name":"spent_light_997x06.001"
 		}
 	],
 	"materials":[
-		{
-			"alphaMode":"BLEND",
-			"doubleSided":true,
-			"name":"336Light",
-			"pbrMetallicRoughness":{
-				"baseColorTexture":{
-					"index":0
-				},
-				"metallicFactor":0,
-				"roughnessFactor":0.5
-			}
-		},
 		{
 			"doubleSided":true,
 			"name":"bottle_texture",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
-					"index":1
+					"index":0
 				},
 				"metallicFactor":0,
 				"roughnessFactor":0.5
@@ -45,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"candle_336x06.002",
+			"name":"Candle.003",
 			"primitives":[
 				{
 					"attributes":{
@@ -55,15 +43,6 @@
 					},
 					"indices":3,
 					"material":0
-				},
-				{
-					"attributes":{
-						"POSITION":4,
-						"NORMAL":5,
-						"TEXCOORD_0":6
-					},
-					"indices":7,
-					"material":1
 				}
 			]
 		}
@@ -72,18 +51,9 @@
 		{
 			"sampler":0,
 			"source":0
-		},
-		{
-			"sampler":1,
-			"source":1
 		}
 	],
 	"images":[
-		{
-			"mimeType":"image/png",
-			"name":"336light_source",
-			"uri":"336light_source.png"
-		},
 		{
 			"mimeType":"image/png",
 			"name":"bottle",
@@ -94,119 +64,61 @@
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":240,
+			"count":413,
 			"max":[
-				0.25425004959106445,
-				0.14139489829540253,
-				0.30896618962287903
+				0.1726289987564087,
+				0.14218531548976898,
+				0.1726289987564087
 			],
 			"min":[
-				-0.25424376130104065,
-				0.0024044185411185026,
-				-0.32727769017219543
+				-0.1726289987564087,
+				-1.749497791081467e-08,
+				-0.25936898589134216
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":240,
+			"count":413,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":240,
+			"count":413,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5123,
-			"count":516,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":4,
-			"componentType":5126,
-			"count":158,
-			"max":[
-				0.038626451045274734,
-				0.16189754009246826,
-				0.14422950148582458
-			],
-			"min":[
-				-0.10820455104112625,
-				0.02715330384671688,
-				0.009268497116863728
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":5,
-			"componentType":5126,
-			"count":158,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":6,
-			"componentType":5126,
-			"count":158,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":7,
-			"componentType":5123,
-			"count":228,
+			"count":744,
 			"type":"SCALAR"
 		}
 	],
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":2880,
+			"byteLength":4956,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":2880,
-			"byteOffset":2880,
+			"byteLength":4956,
+			"byteOffset":4956,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1920,
-			"byteOffset":5760,
+			"byteLength":3304,
+			"byteOffset":9912,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1032,
-			"byteOffset":7680,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":1896,
-			"byteOffset":8712,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":1896,
-			"byteOffset":10608,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":1264,
-			"byteOffset":12504,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":456,
-			"byteOffset":13768,
+			"byteLength":1488,
+			"byteOffset":13216,
 			"target":34963
 		}
 	],
@@ -214,15 +126,11 @@
 		{
 			"magFilter":9728,
 			"minFilter":9984
-		},
-		{
-			"magFilter":9729,
-			"minFilter":9987
 		}
 	],
 	"buffers":[
 		{
-			"byteLength":14224,
+			"byteLength":14704,
 			"uri":"spent_light_997x06.bin"
 		}
 	]

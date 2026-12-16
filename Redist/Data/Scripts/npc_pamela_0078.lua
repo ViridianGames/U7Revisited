@@ -63,7 +63,7 @@ function npc_pamela_0078(eventid, objectref)
                         add_dialogue("\"Thou art carrying too much to take the room key!\"")
                     else
                         add_dialogue("\"Here is thy room key. It is good only until thou leavest.\"")
-                        var_0009 = remove_party_items(359, 359, 644, var_0006)
+                        var_0009 = remove_party_items(var_0006, 644, -359, -359)
                     end
                 else
                     add_dialogue("\"Thou dost not have enough gold, eh? Too bad.\"")

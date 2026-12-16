@@ -80,6 +80,7 @@ struct WeaponData
 	bool autohit = false;
 	bool lucky = false; // +3 attack value on the hit roll
 	bool noBlocking = false; // flags0 bit 2. The missile flies through walls.
+	bool explodes = false; // flags0 bit 1.
 	// Exult Weapon_info missile_speed: tiles per animation tick (1–4).
 	unsigned char missileSpeed = 3;
 };
@@ -164,6 +165,7 @@ enum GameStates
 	STATE_ASKEXITSTATE,
 	STATE_ASKSAVESTATE,
 	STATE_PATREONVILLAGESTATE,
+	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
 	STATE_LASTSTATE
 };
@@ -267,6 +269,17 @@ void StartEarthquake(int count);
 bool RealTimeCombatOrdersPaused();
 float SpellClockNow();
 
+// Holds the spell clock still while a save loads and the world rebuilds, so the
+// load's own run time does not count against sleep, dance and spell timers.
+void HoldSpellClock(bool hold);
+struct SpellClockHold
+{
+	SpellClockHold() { HoldSpellClock(true); }
+	~SpellClockHold() { HoldSpellClock(false); }
+	SpellClockHold(const SpellClockHold&) = delete;
+	SpellClockHold& operator=(const SpellClockHold&) = delete;
+};
+
 // Sixth and Seventh Circle timers that must not go through delayed usecode
 // (that path treats a tick as 0.05s). A usecode tick is 0.20s.
 void UpdateSixthCircleEffects();
@@ -342,6 +355,10 @@ struct ObjectData
 	bool m_hasSoundEffect;
 	bool m_rotatable;
 	bool m_isAnimated;
+	// Animation type from the table after the 1024 TFA entries (0-15; 0 = plain
+	// loop). Exult's Animation_info::create_from_tfa turns these into rules.
+	// Only type 11 is used so far: frame 0 rests, frames 1..n-1 loop.
+	int m_tfaAnimType = 0;
 	bool m_isNotWalkable;
 	bool m_isWater;
 	float m_height;
@@ -468,6 +485,11 @@ SpellData* GetSpellData(int spellId);
 void LoadEquipmentSlotsConfig();
 std::vector<EquipmentSlot> GetEquipmentSlotsForShape(int shapeId);
 std::vector<EquipmentSlot> GetEquipmentSlotsFilled(int shapeId); // Returns all slots this item occupies when equipped
+// Brings an older save's hands in line with equip_slots.json: a weapon in the left
+// hand or a shield in the right moves to the other hand when that hand is free, a
+// two-handed item held in one hand takes the free hand, and a one-handed item held
+// in both hands lets go of the left.
+void EnforceHandSlotRules(struct NPCData* npc);
 EquipmentSlot GetEquipmentSlotForShape(int shapeId); // Deprecated: returns first valid slot only
 
 extern std::string g_version;
@@ -718,7 +740,12 @@ void RebuildInterestChunkSet();
 bool IsChunkInInterest(int chunkX, int chunkZ);
 
 /// Height/dungeon visibility for a single object (used by interest update pass).
-void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff);
+// heightCutoff hides anything above it everywhere (Sandbox view floor, dungeon
+// ceiling). buildingGroup/buildingCutoff hide anything above buildingCutoff that
+// stands over a tile of that building (GetViewGroupAt) only: the building the
+// Avatar is in pops its upper storeys, every other building stays whole.
+void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup = -1,
+	float buildingCutoff = 16.0f);
 
 /// Stats from the last RebuildInterestChunkSet / interest update pass (telemetry).
 extern int g_interestCenterCount;
@@ -744,6 +771,12 @@ U7Object* AddObject(int shapenum, int framenum, int id, float x, float y, float 
 void AddObjectToContainer(int objectID, int containerID);
 
 unsigned int GetNextID();
+
+// Party gold is the gold coins (shape 644) the party carries, bags included,
+// as in the original game. Defined in U7LuaFuncs.cpp.
+int GetPartyGold();
+bool RemovePartyGold(int amount);   // all-or-nothing
+int AddPartyGold(int amount);       // returns how many coins fit
 
 void HideObject(int shapenum, int framenum, float x, float y, float z);
 
@@ -828,6 +861,9 @@ void SaveShapeTable();
 
 void DrawConsole();
 
+// BeginMode3D for the game world. With the orthographic camera the near
+// plane sits far behind the camera, so tall buildings near it are not cut off.
+void BeginWorldMode3D(const Camera3D& camera);
 void DrawWorld();  // Draws 3D world and terrain (used by MainState and modal dialogs)
 
 //void AnalyzeGlobalObjectList();
@@ -930,9 +966,9 @@ extern int g_u7GlassBrightnessLoc;
 // Near-solid only; mid-alpha panes (window 438) go to the glass pass.
 constexpr float kU7GlassOpaqueCutoff = 0.98f;
 // Tunables — rebuild/restart after changing.
-constexpr float kU7GlassSaturation = 2.4f;
-constexpr float kU7GlassCoverage = 0.16f; // lower = more translucent
-constexpr float kU7GlassBrightness = 1.45f; // multiplies pane RGB before blend
+constexpr float kU7GlassSaturation = 1.3f; // 1 = authored color
+constexpr float kU7GlassCoverage = 1.0f; // scales authored pane alpha; lower = more translucent
+constexpr float kU7GlassBrightness = 1.1f; // multiplies pane RGB before blend
 
 // Screen-space mesh outline (constant pixel thickness).
 extern Shader g_meshIdShader;       // Flat ID write for outlined custom meshes
@@ -994,6 +1030,11 @@ extern std::array<Color, 256> g_basePalette;
 extern std::array<Color, 256> g_runtimePalette;
 extern Texture2D g_paletteTexture;
 extern Shader g_paletteShader;
+// Ground flats lit per tile from the terrain light map (RGB and palette-index art).
+extern Shader g_flatLitShader;
+extern Shader g_flatLitPaletteShader;
+// Set by U7Object::Draw while it draws a flat that should use the light map.
+extern bool g_flatCellLighting;
 extern int g_paletteSamplerLoc;
 extern bool g_paletteSystemReady;
 
@@ -1077,6 +1118,13 @@ const float MAX_WALKABLE_SURFACE_HEIGHT = 5.0f;
 // Position an attacker should move toward to stand at melee range from a target.
 Vector3 GetStandoffPosition(const Vector3& attackerPos, const Vector3& targetPos, float meleeRange = MELEE_RANGE_TILES);
 
+// Combat reach against a creature's whole body, not just its anchor tile.
+// A body is the creature's bounding box shrunk by half a tile on each side,
+// so a one-tile creature is just its own position. The nearest body point
+// to (x, z), and the squared distance between two bodies.
+Vector3 CombatBodyNearestPoint(const U7Object* target, float x, float z);
+float CombatBodyDistanceSqr(const U7Object* attacker, const U7Object* target);
+
 // flat.obj origin is texture bottom-left: with uniform scale s it covers
 // x in [origin.x, origin.x+s] and z in [origin.z-s, origin.z]. Return an origin
 // so the quad is centered on feetPos.xz (drop shadows, combat selection rings).
@@ -1098,6 +1146,30 @@ inline float CombatGroundMarkerY(float feetY)
 // Call this whenever ANY object changes position or state
 // radius covers multi-tile footprints (metal walls are 4 wide).
 void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
+
+// Instanced fixes to the original's world data: remove objects it holds by
+// mistake, move ones it places wrongly (see the table in U7Globals.cpp). Run
+// after the world is loaded and after a save is loaded.
+void ApplyOriginalDataFixes();
+
+// Paint the Black Gate load plasma, swap buffers, and return.
+// Does not run a game update. status is drawn only when a font is already loaded.
+void PresentBusyFrame(const std::string& status);
+
+// Draw the current plasma into an already open frame. Startup uses this so the
+// console pass between load stages does not cover the wash.
+void DrawBusyWash();
+
+// If a busy frame is up and about a frame has passed, paint it again.
+// A non-empty status replaces the line in the corner. Safe in tight loops.
+// No-ops once EndBusyFrame() runs, so gameplay rebakes do not cover the world.
+void PumpBusyFrame(const std::string& status = {});
+void EndBusyFrame();
+
+// Call after each frame's Draw. The moongate loop stays up while this frame
+// painted the plasma, and stops once a frame does not.
+void SettlePlasmaMoongate();
+void ShutdownPlasmaMoongate();
 
 // After world load: raise shop goods buried in tables under shape 518
 // "glass counter tops" up onto the display surface (idempotent).

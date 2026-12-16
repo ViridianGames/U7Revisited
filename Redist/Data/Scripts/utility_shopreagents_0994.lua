@@ -5,13 +5,13 @@ function utility_shopreagents_0994()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"sulfurous ash", "ginseng", "garlic", "blood moss", "nothing"}
-    var_0002 = {842, 842, 842, 842, 0}
-    var_0003 = {7, 5, 4, 1, 359}
-    var_0004 = {3, 1, 1, 2, 0}
+    var_0001 = {"nothing", "blood moss", "garlic", "ginseng", "sulfurous ash"}
+    var_0002 = {0, 842, 842, 842, 842}
+    var_0003 = {359, 1, 4, 5, 7}
+    var_0004 = {0, 2, 1, 1, 3}
     var_0005 = ""
     var_0006 = 0
-    var_0007 = {" per use", " per use", " per use", " per spell use", ""}
+    var_0007 = {"", " per spell use", " per use", " per use", " per use"}
     var_0008 = 1
     while var_0000 do
         var_0009 = utility_select_option_index_1036(var_0001)
@@ -19,11 +19,11 @@ function utility_shopreagents_0994()
             add_dialogue("\"To be acceptable.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1052(var_0005, var_0004[var_0009], var_0006, var_0001[var_0009], var_0007[var_0009])
+            var_0010 = utility_shop_1052(var_0007[var_0009], var_0004[var_0009], var_0006, var_0001[var_0009], var_0005)
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. ". To agree to this price?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 add_dialogue("\"To want to purchase how many?\"")
                 var_0011 = utility_shop_1016(true, 1, 20, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002[var_0009])
             end

@@ -6,10 +6,10 @@ function utility_shopweapons_0932()
     var_0000 = get_lord_or_lady()
     save_answers()
     var_0001 = true
-    var_0002 = {"magic bow", "triple crossbow", "crossbow", "bow", "nothing"}
-    var_0003 = {606, 647, 598, 597, 0}
+    var_0002 = {"nothing", "bow", "crossbow", "triple crossbow", "magic bow"}
+    var_0003 = {0, 597, 598, 647, 606}
     var_0004 = 359
-    var_0005 = {400, 350, 110, 35, 0}
+    var_0005 = {0, 35, 110, 350, 400}
     var_0006 = "a "
     var_0007 = 0
     var_0008 = ""
@@ -21,11 +21,11 @@ function utility_shopweapons_0932()
             add_dialogue("\"All right.\"")
             var_0001 = false
         else
-            var_0011 = utility_shop_1051(var_0006, var_0002[var_0010], var_0007, var_0005[var_0010], var_0008)
+            var_0011 = utility_shop_1051(var_0008, var_0005[var_0010], var_0007, var_0002[var_0010], var_0006)
             var_0012 = 0
             add_dialogue("^" .. var_0011 .. " Is that agreeable?")
             var_0013 = ask_yes_no()
-            if not var_0013 then
+            if var_0013 then
                 var_0012 = utility_shop_1016(false, 1, 0, var_0005[var_0010], var_0009, var_0004, var_0003[var_0010])
             end
             if var_0012 == 1 then

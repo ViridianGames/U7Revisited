@@ -1,8 +1,11 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
+	"extensionsUsed":[
+		"KHR_materials_specular"
+	],
 	"scene":0,
 	"scenes":[
 		{
@@ -15,7 +18,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"alchemist_aparatus_749x21"
+			"name":"alchemist_aparatus_749x21.001"
 		}
 	],
 	"materials":[
@@ -33,13 +36,22 @@
 		{
 			"alphaMode":"BLEND",
 			"doubleSided":true,
+			"extensions":{
+				"KHR_materials_specular":{
+					"specularColorFactor":[
+						2.0,
+						2.0,
+						2.0
+					]
+				}
+			},
 			"name":"glass",
 			"pbrMetallicRoughness":{
 				"baseColorFactor":[
 					1,
 					1,
 					1,
-					0.29999998211860657
+					0.563636302947998
 				],
 				"baseColorTexture":{
 					"index":1
@@ -51,7 +63,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Icosphere.032",
+			"name":"Icosphere.040",
 			"primitives":[
 				{
 					"attributes":{
@@ -87,20 +99,20 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"749alchemist_aparatus",
-			"uri":"749alchemist_aparatus.png"
+			"name":"alchemist_aparatus_749",
+			"uri":"alchemist_aparatus_749.png"
 		},
 		{
 			"mimeType":"image/png",
-			"name":"887test_tubes",
-			"uri":"887test_tubes.png"
+			"name":"test_tubes_887",
+			"uri":"test_tubes_887.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":230,
+			"count":46,
 			"max":[
 				0.22174623608589172,
 				0.46010562777519226,
@@ -116,13 +128,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":230,
+			"count":46,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":230,
+			"count":46,
 			"type":"VEC2"
 		},
 		{
@@ -134,7 +146,7 @@
 		{
 			"bufferView":4,
 			"componentType":5126,
-			"count":426,
+			"count":172,
 			"max":[
 				0.7840168476104736,
 				1.2401666641235352,
@@ -150,13 +162,13 @@
 		{
 			"bufferView":5,
 			"componentType":5126,
-			"count":426,
+			"count":172,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":6,
 			"componentType":5126,
-			"count":426,
+			"count":172,
 			"type":"VEC2"
 		},
 		{
@@ -169,50 +181,50 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":2760,
+			"byteLength":552,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":2760,
-			"byteOffset":2760,
+			"byteLength":552,
+			"byteOffset":552,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1840,
-			"byteOffset":5520,
+			"byteLength":368,
+			"byteOffset":1104,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":468,
-			"byteOffset":7360,
+			"byteOffset":1472,
 			"target":34963
 		},
 		{
 			"buffer":0,
-			"byteLength":5112,
-			"byteOffset":7828,
+			"byteLength":2064,
+			"byteOffset":1940,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":5112,
-			"byteOffset":12940,
+			"byteLength":2064,
+			"byteOffset":4004,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":3408,
-			"byteOffset":18052,
+			"byteLength":1376,
+			"byteOffset":6068,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":1020,
-			"byteOffset":21460,
+			"byteOffset":7444,
 			"target":34963
 		}
 	],
@@ -224,7 +236,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":22480,
+			"byteLength":8464,
 			"uri":"alchemist_aparatus_749x21.bin"
 		}
 	]

@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Plane.045",
+			"name":"Plane.049",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,8 +56,8 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"415garbage",
-			"uri":"415garbage.png"
+			"name":"garbage_415",
+			"uri":"garbage_415.png"
 		}
 	],
 	"accessors":[

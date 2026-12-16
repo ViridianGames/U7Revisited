@@ -6,19 +6,19 @@ function utility_shopreagents_0956(eventid)
     save_answers()
     var_0001 = true
     if eventid == "Reagents" then
-        var_0002 = {"Black Pearl", "Nightshade", "Mandrake Root", "Ginseng", "Garlic", "Nothing"}
-        var_0003 = {842, 842, 842, 842, 842, 0}
-        var_0004 = {0, 2, 3, 5, 4, 359}
-        var_0005 = {8, 6, 7, 2, 1, 0}
+        var_0002 = {"Nothing", "Garlic", "Ginseng", "Mandrake Root", "Nightshade", "Black Pearl"}
+        var_0003 = {0, 842, 842, 842, 842, 842}
+        var_0004 = {359, 4, 5, 3, 2, 0}
+        var_0005 = {0, 1, 2, 7, 6, 8}
         var_0006 = ""
-        var_0007 = {" each", " for one button", " each", " for one portion", " for one clove", ""}
+        var_0007 = {"", " for one clove", " for one portion", " each", " for one button", " each"}
     else
-        var_0002 = {"black potion", "orange potion", "nothing"}
-        var_0003 = {340, 340, 0}
-        var_0004 = {7, 4, 359}
-        var_0005 = {90, 15, 0}
-        var_0008 = {"a ", "a ", ""}
-        var_0007 = {" for one vial", " for one vial", ""}
+        var_0002 = {"nothing", "orange potion", "black potion"}
+        var_0003 = {0, 340, 340}
+        var_0004 = {359, 4, 7}
+        var_0005 = {0, 15, 90}
+        var_0008 = {"", "a ", "a "}
+        var_0007 = {"", " for one vial", " for one vial"}
     end
     var_0009 = 0
     var_0010 = 1
@@ -30,11 +30,11 @@ function utility_shopreagents_0956(eventid)
             add_dialogue("\"Fine.\"")
             var_0001 = false
         else
-            var_0013 = utility_shop_1051(var_0006 or var_0008[var_0012], var_0002[var_0012], var_0009, var_0005[var_0012], var_0007[var_0012])
+            var_0013 = utility_shop_1051(var_0007[var_0012], var_0005[var_0012], var_0009, var_0002[var_0012], var_0006 or var_0008[var_0012])
             var_0014 = 0
             add_dialogue("\"" .. var_0013 .. " Dost thou like the price?\"")
             var_0015 = ask_yes_no()
-            if not var_0015 then
+            if var_0015 then
                 if eventid == "Reagents" then
                     add_dialogue("\"How many dost thou want?\"")
                     var_0014 = utility_shop_1016(false, 1, 20, var_0005[var_0012], var_0010, var_0004[var_0012], var_0003[var_0012])

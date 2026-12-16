@@ -310,7 +310,7 @@ void GumpStats::Update()
 
 void GumpStats::Draw()
 {
-	// Update GOLD text area
+	// Update GOLD text area: the whole party's coins, shown on the Avatar's panel only
 	int goldTextID = m_serializer->GetElementID("GOLD");
 	if (goldTextID != -1)
 	{
@@ -318,7 +318,10 @@ void GumpStats::Draw()
 		if (goldElement && goldElement->m_Type == GUI_TEXTAREA)
 		{
 			auto goldText = static_cast<GuiTextArea*>(goldElement.get());
-			goldText->m_String = "GOLD: " + std::to_string(g_Player->GetGold());
+			if (m_npcId == 0)
+				goldText->m_String = "GOLD: " + std::to_string(GetPartyGold());
+			else
+				goldText->m_String = "";
 		}
 	}
 

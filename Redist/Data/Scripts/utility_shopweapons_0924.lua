@@ -4,10 +4,10 @@ function utility_shopweapons_0924()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"boomerang", "two-handed axe", "throwing axe", "nothing"}
-    var_0002 = {605, 601, 593, 0}
+    var_0001 = {"nothing", "throwing axe", "two-handed axe", "boomerang"}
+    var_0002 = {0, 593, 601, 605}
     var_0003 = -359
-    var_0004 = {12, 50, 18, 0}
+    var_0004 = {0, 18, 50, 12}
     var_0005 = "a "
     var_0006 = 1
     var_0007 = ""
@@ -23,18 +23,18 @@ function utility_shopweapons_0924()
             var_000B = 0
             add_dialogue("\"^" .. var_000A .. " To be agreeable?\"")
             var_000C = ask_yes_no()
-            if not var_000C then
-                var_000B = utility_shop_1016(false, var_0008, var_0004[var_0009], 0, var_0003, var_0002[var_0009])
-                if var_000B == 1 then
-                    add_dialogue("\"To be agreed.\"")
-                elseif var_000B == 2 then
-                    add_dialogue("\"To be without the ability to carry that much!\"")
-                elseif var_000B == 3 then
-                    add_dialogue("\"To have less than enough gold for that.\"")
-                end
-                add_dialogue("\"To want something else?\"")
-                var_0000 = ask_yes_no()
+            if var_000C then
+                var_000B = utility_shop_1016(false, 1, 0, var_0004[var_0009], var_0008, var_0003, var_0002[var_0009])
             end
+            if var_000B == 1 then
+                add_dialogue("\"To be agreed.\"")
+            elseif var_000B == 2 then
+                add_dialogue("\"To be without the ability to carry that much!\"")
+            elseif var_000B == 3 then
+                add_dialogue("\"To have less than enough gold for that.\"")
+            end
+            add_dialogue("\"To want something else?\"")
+            var_0000 = ask_yes_no()
         end
     end
     restore_answers()

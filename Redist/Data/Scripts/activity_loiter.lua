@@ -45,6 +45,9 @@ function activity_loiter(npc_id)
             local nx, _, nz = get_npc_position(npc_id)
             if nx and math.floor(dest_x) == math.floor(nx) and math.floor(dest_z) == math.floor(nz) then
                 -- Same tile as now; pick another.
+            elseif same_building and not same_building(cx, cz, dest_x, dest_z) then
+                -- Stay in the building (or out in the open) where loitering
+                -- started; don't wander into someone else's house.
             else
                 walk_to_pos(npc_id, dest_x, dest_y, dest_z, 1.5)
                 walked = true

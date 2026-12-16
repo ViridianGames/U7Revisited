@@ -154,6 +154,8 @@ sources = files(
            'Source/NpcListWindow.cpp',
            'Source/ObjectFinderState.cpp',
            'Source/OptionsState.cpp',
+           'Source/PartyFormation.cpp',
+           'Source/RoofMeshes.cpp',
            'Source/PathfindingSystem.cpp',
            'Source/PatreonVillageState.cpp',
            'Source/PerfTelemetry.cpp',

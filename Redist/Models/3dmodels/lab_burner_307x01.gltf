@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"Lab_burner_307x01"
+			"name":"lab_burner_307x01.001"
 		}
 	],
 	"materials":[
@@ -33,14 +33,15 @@
 	],
 	"meshes":[
 		{
-			"name":"lab_burner_307x01",
+			"name":"lab_burner_307x01.001",
 			"primitives":[
 				{
 					"attributes":{
 						"POSITION":0,
-						"TEXCOORD_0":1
+						"NORMAL":1,
+						"TEXCOORD_0":2
 					},
-					"indices":2,
+					"indices":3,
 					"material":0
 				}
 			]
@@ -55,18 +56,18 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"307laboratory_burner",
-			"uri":"307laboratory_burner.png"
+			"name":"laboratory_burner_307",
+			"uri":"laboratory_burner_307.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":124,
+			"count":222,
 			"max":[
-				-0.12147122621536255,
-				0.5576235055923462,
+				-0.12055128812789917,
+				0.5963281989097595,
 				-0.12147122621536255
 			],
 			"min":[
@@ -79,11 +80,17 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":124,
-			"type":"VEC2"
+			"count":222,
+			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
+			"componentType":5126,
+			"count":222,
+			"type":"VEC2"
+		},
+		{
+			"bufferView":3,
 			"componentType":5123,
 			"count":396,
 			"type":"SCALAR"
@@ -92,20 +99,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":1488,
+			"byteLength":2664,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":992,
-			"byteOffset":1488,
+			"byteLength":2664,
+			"byteOffset":2664,
+			"target":34962
+		},
+		{
+			"buffer":0,
+			"byteLength":1776,
+			"byteOffset":5328,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":792,
-			"byteOffset":2480,
+			"byteOffset":7104,
 			"target":34963
 		}
 	],
@@ -117,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":3272,
+			"byteLength":7896,
 			"uri":"lab_burner_307x01.bin"
 		}
 	]

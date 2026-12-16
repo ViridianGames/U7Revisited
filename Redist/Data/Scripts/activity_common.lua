@@ -293,3 +293,68 @@ function try_street_maintenance(actor_id, force)
 
 	return false, stood
 end
+
+--- Closest object of the given shape (or list of shapes) within dist tiles of
+--- the NPC, like Exult's Game_object::find_closest (default range 24). Nil if
+--- none. Never searches the whole world, so a shopkeeper or smith is not sent
+--- across town to some other building's object.
+function find_closest_of_shapes(npc_id, shapes, dist)
+	dist = dist or 24
+	if type(shapes) ~= "table" then
+		shapes = { shapes }
+	end
+	local npc_obj = get_npc_object_id(npc_id)
+	if not npc_obj or npc_obj < 0 then
+		return nil
+	end
+	local best, best_d = nil, 1e9
+	for s = 1, #shapes do
+		local found = find_nearby(npc_obj, shapes[s], dist, 0) or {}
+		for i = 1, #found do
+			local id = found[i]
+			local d = distance_to(npc_id, id)
+			if d and d < best_d then
+				best, best_d = id, d
+			end
+		end
+	end
+	return best
+end
+
+--- Tile (SE corner, U7 convention) an object stands on: integer x, y, z.
+function object_tile(object_id)
+	local pos = get_object_position(object_id)
+	if not pos then
+		return nil
+	end
+	return math.floor(pos.x), pos.y, math.floor(pos.z)
+end
+
+--- One step of Exult's Loiter_schedule::now_what around a fixed centre:
+--- sometimes tend a shutter or lamp, pause 0-2 s, then walk to a random tile
+--- in [centre - dist, centre + dist - 1], staying in the building (or out in
+--- the open) where the centre is. Returns true if it walked.
+function loiter_step(npc_id, cx, cy, cz, dist)
+	if math.random(3) == 1 and try_street_maintenance then
+		try_street_maintenance(npc_id)
+	end
+	if wait then
+		wait(math.random() * 2.0)
+	else
+		coroutine.yield()
+	end
+	for _ = 1, 8 do
+		local dest_x = cx - dist + math.random(0, 2 * dist - 1)
+		local dest_z = cz - dist + math.random(0, 2 * dist - 1)
+		local nx, _, nz = get_npc_position(npc_id)
+		if nx and math.floor(dest_x) == math.floor(nx) and math.floor(dest_z) == math.floor(nz) then
+			-- Same tile as now; pick another.
+		elseif same_building and not same_building(cx, cz, dest_x, dest_z) then
+			-- Stay where loitering started.
+		else
+			walk_to_pos(npc_id, dest_x, cy, dest_z, 1.5)
+			return true
+		end
+	end
+	return false
+end

@@ -7,7 +7,7 @@ function object_schedule_outside_hours_0763(eventid, objectref)
     local FRAME_MAX = 28
     local function say(text)
         pcall(function()
-            if util_apply_value_action_alt_1023 then util_apply_value_action_alt_1023(text) end
+            if util_apply_value_action_alt_1023 then utility_apply_value_action_alt_1023(text) end
         end)
         pcall(function()
             if get_avatar_ref and bark then

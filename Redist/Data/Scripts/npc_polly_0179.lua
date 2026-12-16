@@ -6,7 +6,7 @@ function npc_polly_0179(eventid, objectref)
     if eventid == 1 then
         switch_talk_to(NPC_POLLY)
         var_0000 = get_lord_or_lady()
-        var_0001 = get_schedule(NPC_POLLY)
+        var_0001 = get_schedule_time() -- part of the day (0-7)
         var_0002 = get_schedule_type(get_npc_name(NPC_POLLY))
         add_answer({"bye", "job", "name"})
         -- usecode: thief if already heard of theft (530); remove if solved (536)
@@ -64,7 +64,7 @@ function npc_polly_0179(eventid, objectref)
                         var_0004 = 1
                     end
                     var_0008 = var_0004 * 5
-                    var_0009 = count_objects(359, 644, 359, 357)
+                    var_0009 = count_objects(-357, 644, -359, -359)
                     if var_0009 >= var_0008 then
                         var_000A = add_party_items(true, 359, 255, 641, 1)
                         if var_000A then

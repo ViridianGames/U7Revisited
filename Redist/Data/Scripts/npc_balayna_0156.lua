@@ -13,7 +13,7 @@ function npc_balayna_0156(eventid, objectref)
     switch_talk_to(156)
     var_0000 = get_player_name()
     var_0001 = get_lord_or_lady()
-    var_0002 = get_schedule(156)
+    var_0002 = get_schedule_time() -- part of the day (0-7)
     var_0003 = false
     add_answer({"bye", "Fellowship", "job", "name"})
     if get_flag(526) then

@@ -247,6 +247,12 @@
     <ClCompile Include="Source\Ghost\SpritePickerState.cpp">
       <Filter>Geist</Filter>
     </ClCompile>
+    <ClCompile Include="Source\PartyFormation.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\RoofMeshes.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\PathfindingSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -535,6 +541,12 @@
     </ClInclude>
     <ClInclude Include="Source\Ghost\SpritePickerState.h">
       <Filter>Geist</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\PartyFormation.h">
+      <Filter>Source Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\RoofMeshes.h">
+      <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="Source\PathfindingSystem.h">
       <Filter>Source Files</Filter>

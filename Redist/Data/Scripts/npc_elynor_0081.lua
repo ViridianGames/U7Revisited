@@ -6,8 +6,9 @@ function npc_elynor_0081(eventid, objectref)
     if eventid == 1 then
         switch_talk_to(81)
         var_0000 = is_player_wearing_fellowship_medallion() --- Guess: Checks Fellowship membership
+        var_0001 = utility_party_has_items_1073(1, 359, 981, 1, 357) -- the party carries the Cube
         var_0002 = get_lord_or_lady()
-        var_0003 = get_schedule(81) --- Guess: Checks game state or timer
+        var_0003 = get_schedule_time() -- part of the day (0-7)
         var_0004 = get_schedule_type(81) --- Guess: Gets object state
         if var_0003 == 7 and var_0004 == 28 then
             add_dialogue("\"It is time for the ceremony to begin.\" says Elynor.")
@@ -37,12 +38,11 @@ function npc_elynor_0081(eventid, objectref)
                 add_dialogue("\"I am Elynor.\"")
                 remove_answer("name")
             elseif var_0006 == "job" then
-                if not get_flag(287) then
+                if get_flag(287) then
                     add_dialogue("\"I am the head counselor of the Fellowship branch here in Minoc. We are a society of spiritual seekers, dedicated to achieving our highest potential, advancing worthiness, unity and trust in our brothers.\"")
                     if not get_flag(150) then
                         add_dialogue("\"Perhaps thou wouldst wish to join our Fellowship?\"")
-                        var_0007 = select_option()
-                        if var_0007 then
+                        if ask_yes_no() then
                             add_dialogue("\"This is indeed a great day for The Fellowship! Seek out Batlin in Britain. He is our founder. Such a great honor as the acceptance of the Avatar into The Fellowship should properly be reserved for him alone.\"")
                         else
                             add_dialogue("\"I can see by the look in thine eyes that thou dost lack the courage to take this vital step in thy life. Perhaps one day soon thou shalt be ready.\"")
@@ -54,6 +54,9 @@ function npc_elynor_0081(eventid, objectref)
                     if get_flag(143) and not get_flag(265) and not get_flag(258) and not get_flag(286) then
                         add_dialogue("\"I now recall a message Batlin sent to me. I have been expecting thee. Thou has been sent to deliver our package. Thou mayest relinquish it now.\"")
                         add_answer("deliver")
+                    end
+                    if var_0000 and not get_flag(6) then
+                        add_dialogue("Elynor notices your medallion. \"I do not think thou shouldst be wearing the medallion yet. Thou hast not been properly inducted into The Fellowship! I am afraid I must inform Batlin of thy falsehood!\"")
                     end
                     add_answer({"Fellowship", "Minoc"})
                 else
@@ -81,84 +84,90 @@ function npc_elynor_0081(eventid, objectref)
                     add_answer("Hook")
                 end
             elseif var_0006 == "deliver" then
-                var_0006 = false
-                var_0007 = find_object(359, 1, 798, 357) --- Guess: Checks item status
-                var_0008 = find_object(359, 1, 799, 357) --- Guess: Checks item status
-                var_0009 = 0
-                if not var_0008 then
-                    var_0009 = find_object(359, 8, 797, var_0008) --- Guess: Checks item status
-                elseif not var_0007 then
-                    var_0009 = find_object(359, 8, 797, var_0007) --- Guess: Checks item status
+                -- The sealed box (798) or the opened one (799) Batlin sent, both quality 1;
+                -- its contents are shape 797, quality 8.
+                local sealed = find_object(-357, 798, 1, -359)
+                local opened = find_object(-357, 799, 1, -359)
+                local contents = nil
+                if opened then
+                    contents = find_object(opened, 797, 8, -359)
+                elseif sealed then
+                    contents = find_object(sealed, 797, 8, -359)
                 end
-                if var_0009 then
-                    var_0006 = true
-                end
-                if var_0007 or var_0008 then
+                local intact = contents ~= nil
+                if sealed or opened then
                     add_dialogue("You produce the package and hold it before Elynor. Her eyes shift from you to the package and then back to you.")
                     add_dialogue("\"Surely thou hast been instructed not to open the package. Hast thou opened it nonetheless?\"")
-                    var_0007 = select_option()
-                    if var_0007 then
+                    if ask_yes_no() then
                         add_dialogue("\"Thou knowest well that thou wert instructed to deliver the package unopened. As a Fellowship member, thou dost understand that we must be worthy of the rewards we seek. As thou hast violated Batlin's trust, any payment is forfeited. He will be informed of this indiscretion, and he will not be pleased.\"")
                         add_dialogue("She takes the box from your hands.")
-                        if var_0007 then
+                        if sealed then
                             add_dialogue("\"Nonsense. The package is still perfectly sealed.\" She stares at you suspiciously.")
                             add_dialogue("\"I know not why thou didst choose to claim that it was opened, but thou must learn better to trust thy brother. As the box is still intact, thou wilt receive thy reward, but thine actions will be reported. Be careful, my brother.\"")
-                            var_000A = add_party_items(true, 359, 359, 644, 50) --- Guess: Checks inventory space
-                            if var_000A then
+                            if add_party_items(50, 644, -359, -359, true) then
                                 add_dialogue("She hands you 50 gold coins.")
                                 set_flag(265, true)
-                                utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
-                                remove_item(var_0009) --- Guess: Deducts item
-                                remove_item(var_0007)
+                                utility_set_party_quest_prop8_1041(500)
+                                if contents then
+                                    remove_item(contents)
+                                end
+                                remove_item(sealed)
                             else
                                 add_dialogue("\"Thou cannot carry thy reward! My, thy travels have indeed been successful. Well, then, thou must endure a further test. Return the sealed box to me when thou canst tote the extra gold, and thou wilt be paid what thou dost deserve.\"")
                             end
-                        elseif var_0006 then
-                            add_dialogue("She inspects the inside of the box.")
-                            add_dialogue("\"Ah, good. The contents, at least, are still intact. The guilty one was only a victim of his own curiosity, and not truly a thief.\"")
-                            add_dialogue("She looks you up and down. \"It is quite possible that thou wilt still learn to be a worthy member of our illustrious Membership. We shall see.\"")
-                            remove_item(var_0009) --- Guess: Deducts item
-                            set_flag(258, true)
-                            utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
                         else
-                            add_dialogue("She inspects the inside of the box.")
-                            add_dialogue("\"I see that the contents of the box are missing. Either thou art a thief, or, at the least, not very diligent in thy duty as messenger. One way or the other, " .. var_0002 .. ", the box hath been robbed!\"")
-                            add_dialogue("She looks you up and down. \"Batlin will be informed of this... development.\"")
-                            set_flag(286, true)
-                            utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
-                            remove_item(var_0008)
+                            if intact then
+                                add_dialogue("She inspects the inside of the box.")
+                                add_dialogue("\"Ah, good. The contents, at least, are still intact. The guilty one was only a victim of his own curiosity, and not truly a thief.\"")
+                                add_dialogue("She looks you up and down. \"It is quite possible that thou wilt still learn to be a worthy member of our illustrious Membership. We shall see.\"")
+                                if contents then
+                                    remove_item(contents)
+                                end
+                                set_flag(258, true)
+                                utility_set_party_quest_prop8_1041(500)
+                            else
+                                add_dialogue("She inspects the inside of the box.")
+                                add_dialogue("\"I see that the contents of the box are missing. Either thou art a thief, or, at the least, not very diligent in thy duty as a messenger. One way or the other, " .. var_0002 .. ", the box hath been robbed!\"")
+                                add_dialogue("She looks you up and down. \"Batlin will be informed of this... development.\"")
+                                set_flag(286, true)
+                                utility_set_party_quest_prop8_1041(500)
+                            end
+                            remove_item(opened)
                         end
                     else
-                        if var_0007 then
-                            var_000A = add_party_items(true, 359, 359, 644, 50) --- Guess: Checks inventory space
-                            if var_000A then
+                        if sealed then
+                            if add_party_items(50, 644, -359, -359, true) then
                                 add_dialogue("Elynor takes the package from your hands.")
                                 add_dialogue("\"Thou hast done very well. Now as promised, here is thy payment.\"")
                                 set_flag(265, true)
-                                utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
-                                remove_item(var_0009)
-                                remove_item(var_0007)
+                                utility_set_party_quest_prop8_1041(500)
+                                if contents then
+                                    remove_item(contents)
+                                end
+                                remove_item(sealed)
                             else
                                 add_dialogue("\"Thou cannot carry thy reward! My, thy travels have indeed been successful. Well, then, thou must endure a further test. Return the sealed box to me when thou canst tote the extra gold, and thou wilt be paid what thou dost deserve.\"")
                             end
                         else
                             add_dialogue("Elynor takes the package from you. Examining it, she immediately notices that it has been opened.")
-                            add_dialogue(var_0002 .. "! The box is open! Certainly, one as diligent as thee could not have been robbed?\"")
-                            if var_0006 then
+                            add_dialogue("\"" .. var_0002 .. "! The box is open! Certainly, one as diligent as thee could not have been robbed?\"")
+                            if intact then
                                 add_dialogue("She inspects the inside of the box.")
                                 add_dialogue("\"Ah, good. The contents, at least, are still intact. The guilty one was only a victim of his own curiosity, and not truly a thief.\"")
                                 add_dialogue("She looks you up and down. \"It is quite possible that thou wilt still learn to be a worthy member of our illustrious Membership. We shall see.\"")
                                 add_dialogue("She sniffs. \"This will, of course, be reported to Batlin.\"")
-                                remove_item(var_0009) --- Guess: Deducts item
+                                if contents then
+                                    remove_item(contents)
+                                end
                                 set_flag(258, true)
-                                utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
+                                utility_set_party_quest_prop8_1041(500)
                             else
                                 add_dialogue("Peering inside, she is beset by a fit of anger. \"It would appear thou hast been robbed. Obviously, as thou hast failed in the responsibility entrusted to thee by Batlin, thou shalt not receive any payment.\"")
                                 add_dialogue("\"Batlin will be informed of this indiscretion.\"")
                                 set_flag(286, true)
-                                utility_set_party_quest_prop8_1041(500) --- Guess: Submits item or advances quest
-                                remove_item(var_0008)
+                                utility_set_party_quest_prop8_1041(500)
                             end
+                            remove_item(opened)
                         end
                     end
                 else

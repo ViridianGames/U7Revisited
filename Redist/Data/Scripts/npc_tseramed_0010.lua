@@ -343,7 +343,7 @@ function npc_tseramed_0010(eventid, objectref)
                         local plural = arrow_count > 1 and "s" or ""
                         add_dialogue("\"Use them with care, for even a scratch may put one to sleep!\" he says, handing you " .. arrow_count .. " arrow" .. plural .. ".")
                         if not get_flag(339) then
-                            remove_party_items(359, 359, 947, arrow_count)
+                            remove_party_items(arrow_count, 947, -359, -359)
                         end
                         set_flag(339, true)
                     else

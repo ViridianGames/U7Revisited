@@ -129,8 +129,13 @@ struct NPCData
 	std::vector<std::vector<Texture *> > m_walkTextures;
 	// True when textures came from an upright WalkSheet (no ±45° billboard tilt).
 	bool m_walkTexturesUpright = false;
-	// Full SHAPES.VGA action clips (walk/attack/sit/…). WalkSheets still override walk only.
+	// Full SHAPES.VGA action clips (walk/attack/sit/…), used where no walk sheet covers an action.
 	NpcActionTextures m_actionTextures;
+	// Upright character-sheet art for the actions other than walking (the
+	// sheet's other strips; see LoadCharacterSheet). All sheets draw
+	// at one fixed pixel scale (kSheetPixelsPerTile in DrawWalkBillboard). An action
+	// with no sheet keeps its SHAPES.VGA frames.
+	NpcActionTextures m_sheetActionTextures;
 
 	int m_currentActivity;
 	int m_lastActivity = -1; // Track last activity to detect changes
@@ -156,7 +161,8 @@ struct NPCData
 		return (it != m_equipment.end() && it->second != -1);
 	}
 
-	// Prefer Images/WalkSheets/<sanitized_name>.png when present; else shape frames.
+	// Prefer Images/WalkSheets/<sanitized_name>.png, then the character type's sheet
+	// (Images/WalkSheets/Types, see WalkSheetTypeStem); else shape frames.
 	// Avatar (id 0) uses avatar_male / avatar_female instead of "avatar.png".
 	bool BuildWalkTextures(int shapenum, bool avatarMale = true);
 };
@@ -165,17 +171,33 @@ struct NPCData
 // Layout: 0=SW, 1=W, 2=NW, 3=N, 4=NE, 5=E, 6=SE, 7=S.
 bool FillWalkTextures(std::vector<std::vector<Texture*>>& outTextures, int shapenum);
 
-// Load an external walk sheet PNG into outTextures.
-// Layout: 8 rows × N columns (walk frames). Row order top→bottom:
-// S, SE, E, NE, N, NW, W, SW. Square cells: cellH = height/8,
-// cellW = cellH, frameCount = width/cellW.
-// Returns false if the file is missing or dimensions are invalid.
-bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::string& path);
+// Character sheet: one PNG per character holding every animation it draws
+// upright. 8 rows, top to bottom S, SE, E, NE, N, NW, W, SW (camera-relative);
+// square cells (cell = height / 8), all one size; the animations side by side
+// as column strips. Default strips, left to right (CharacterSheetLayout):
+//   walk 4, ready 1, attack1h 4, attack2h 4, shoot 2, cast 1, kneel 1, sit 1,
+//   up 1, out 1  (20 columns)
+// <sheet>.txt beside the PNG replaces that list, one "<action> <frames>" per
+// line in column order (actions as NpcAnimActionSheetSuffix, plus "walk"), for
+// art with other frame counts or extra strips ("stand" = an idle loop). A sheet
+// with fewer columns uses the strips that fit: 4 columns is a walk on its own.
+// Every strip but walk goes to npc->m_sheetActionTextures. False if the file is
+// missing, invalid, or has no walk strip.
+bool LoadCharacterSheet(NPCData* npc, const std::string& path);
+// The same for any owner (monsters keep their art on the U7Object).
+bool LoadCharacterSheet(const std::string& path, std::vector<std::vector<Texture*>>& walk,
+                        NpcActionTextures& actions);
+
+// Character-type sheet for an NPC shape, from Images/WalkSheets/Types/types.txt
+// ("sage", "peasant_452", ...): the character sheet Types/<stem>.png.
+// nullptr when the shape has no type sheet.
+const std::string* WalkSheetTypeStem(int shapenum);
 
 // Sanitize NPC name → WalkSheet file stem: lowercase, spaces/hyphens → underscores.
 std::string WalkSheetStemFromNpcName(const char* name, size_t maxLen = 16);
 
-// Prefer WalkSheet for this NPC (or avatar_male/female for Avatar), else shape frames.
+// Prefer this NPC's own character sheet (Images/WalkSheets/<name>.png), then its
+// type's (or avatar_male/female for the Avatar), else shape frames.
 bool ApplyNPCWalkTextures(NPCData* npc, int shapenum, bool avatarMale = true);
 
 // Avatar: prefer Images/WalkSheets/avatar_{male|female}.png, else shape 721/989.
@@ -432,7 +454,9 @@ public:
 
 	void SetInitialPos(Vector3 pos);
 
-	virtual void SetPos(Vector3 pos);
+	// updatePathfinding false skips the neighborhood walk-cost refresh.
+	// Bulk world rebuild places everything, then bakes the cost map once.
+	virtual void SetPos(Vector3 pos, bool updatePathfinding = true);
 
 	virtual void SetDest(Vector3 pos);
 
@@ -465,11 +489,16 @@ public:
 	void RestoreAnimModeAfterScript();
 
 	void Interact(int event);
+	// Run usecode function `usecode` (a shape's script, 0-1023) on this object,
+	// as usecode's path_run_usecode does. Falls back to Interact when that
+	// shape has no script or the number is not a shape.
+	void InteractVia(int usecode, int event);
 
 	bool GetIsMoving() { return m_isMoving; }
 
 	float Pick(); //  Returns distance if hit, -1 if no hit
 	float PickXYZ(Vector3 &pos); // Returns distance and hit point in pos.
+	void RefreshLieFlatPickBox(); // Downed / dead: pick box matches the flat art drawn now.
 
 	bool AddObjectToInventory(int objectid);
 
@@ -557,6 +586,12 @@ public:
 	void HostileCombatUpdate();
 	// Party-aligned summons (Team 2, e.g. Swarm): distract hostiles, despawn off-screen.
 	void AlliedMonsterUpdate();
+	// Original combat: this party member moves and attacks from m_attackMode.
+	// The Avatar does too, unless their stance is Manual.
+	bool UsesOriginalStanceCombat() const;
+	void UpdateOriginalCombat();
+	// Pick a foe id from the attack-mode stance. foesAreParty: this unit hunts the party.
+	int SelectAttackModeTarget(bool foesAreParty);
 
 	void NPCInit(NPCData *npcData);
 	void MonsterInit();
@@ -633,7 +668,29 @@ public:
 	int GetSleepFrameForFacing() const;
 	int GetDeathFrameForFacing() const { return GetSleepFrameForFacing(); }
 	void SitOnObject(U7Object* chair);
+	// Lie down in a bed (Exult Sleep_schedule): on the bed, along it, head on
+	// the pillow. Remembers the floor spot to step back to on waking.
 	void LieOnObject(U7Object* bed);
+	// Bed shapes: 696 / 363 run east-west, pillow west; 1011 / 312 run north-south, pillow north.
+	// 696 and 1011: frame 0 bed, 1 cot, 2 stone bed; 3-16 are covers that lie
+	// on a frame-0 bed one lift up, in pairs: odd made up, the next even
+	// turned down (3/4 purple, 5/6 red, 7/8 orange, 9/10 lime, 11/12 blue,
+	// 13/14 checked, 15/16 plaid).
+	static bool IsBedShape(int shape);
+	static bool IsBedCover(const U7Object* obj);
+	// The cover lying on this bed, or nullptr.
+	static U7Object* FindBedCover(const U7Object* bed);
+	// The bed itself for a bed or cover object (a cover gives the bed under it).
+	static U7Object* BedUnder(U7Object* bedOrCover);
+	static bool IsEastWestBed(int shape);
+	// The bed this NPC is asleep in, or nullptr.
+	U7Object* GetSleepingBed() const;
+	// Draw the NPC lying in its bed, fixed to the bed in the world so it stays
+	// lined up as the camera turns. False (draws nothing) when not in a bed.
+	bool DrawSleepingInBed();
+	// Where a sleeper lies on its bed: centre of the body on the mattress, the
+	// turn (0 = head north) and the frame used. False when not in a bed.
+	bool GetSleepingInBedPlacement(Vector3& center, float& yawDegrees, int& frame) const;
 	// After sitting/sleeping, step to a walkable tile so pathfinding isn't trapped
 	// inside the furniture footprint / AABB. If toward is set, prefer a tile that
 	// progresses toward that destination (faster schedule handoff).
@@ -688,6 +745,42 @@ public:
 	int m_moveStuckFrames = 0; // Consecutive frames movement was fully blocked (slide failed)
 	float m_schedulePathRetryAt = 0.0f; // GetTime() gate so failed schedule paths retry without spamming
 	int m_pendingScheduleTime = -1; // schedule slot we're pathing for (commit m_lastSchedule on success)
+
+	// NPC walks (schedules and activities, every NPC in the world). Long walks
+	// come back from the planner in legs; each leg ends where the search budget
+	// ran out and the next one is planned from there.
+	Vector3 m_pathFinalGoal = { 0.0f, 0.0f, 0.0f }; // where the whole walk ends
+	bool m_pathIsPartial = false;   // current waypoints end short of m_pathFinalGoal
+	int m_pathLegs = 0;             // legs planned so far for this walk
+	bool m_pathIsActivity = false;  // Lua activity walk (vs. schedule walk)
+	int m_pathRequestSerial = 0;    // newest queued request; older results are dropped
+	float m_npcBlockedTime = 0.0f;  // seconds waiting on a character in the next tile
+	bool m_npcRepathedForBlock = false;
+	int m_npcRepathCount = 0;       // replans this walk (world changed under the path)
+	int m_heldDoorId = -1;          // door this NPC opened and will close behind itself
+	int m_heldDoorNearest = 999;    // closest the NPC has been to that door (tiles)
+	float m_heldDoorTime = 0.0f;
+	int m_schedulePathFailures = 0; // failed plans for the current schedule slot
+	bool m_scheduleGaveUp = false;  // slot committed without reaching its spot
+
+	// True for NPCs the NPC planner and mover handle (not the Avatar, party,
+	// or hostiles chasing a target in combat).
+	bool UsesNpcPathMovement() const;
+	// Follow m_pathWaypoints tile by tile. Returns false if there is no path.
+	bool UpdateNpcPathMovement();
+	// Close the door this NPC opened once it has walked on.
+	void UpdateHeldDoor();
+	// Open a closed door covering this tile if this NPC can.
+	void OpenDoorOnTile(int worldX, int worldZ);
+	// Plan the rest of the walk again from here (world changed under the path,
+	// or a character is in the way). True if a new path was applied.
+	bool RequestNpcRepath();
+	// Abandon the current NPC walk where it stands.
+	void StopNpcWalk(bool failed);
+	// End of the current waypoints: plan the next leg or finish the walk.
+	void FinishNpcPathLeg();
+	// Stand up / release furniture before walking toward dest.
+	void LeaveFurnitureToward(const Vector3& dest);
 	// Last floor tile that ran CheckContactFieldsAt (caltrops etc.). Sentinel forces first enter.
 	int m_contactFieldLastTx = -9999;
 	int m_contactFieldLastTz = -9999;
@@ -696,6 +789,8 @@ public:
 	bool m_hasPendingUsecode = false;
 	int m_pendingUsecodeObjectId = -1;
 	int m_pendingUsecodeEvent = 7;
+	int m_pendingUsecodeFunction = -1; // usecode to run on arrival (-1: the object's own)
+	bool m_pendingUsecodeExact = false; // walk onto the stand tile (no use-range shortcut)
 	// Stand point we path toward — used for proximity when the usecode item is
 	// carried (inventory items sit at 0,0,0 and must not drive "in range" checks).
 	float m_pendingUsecodeProxX = 0.0f;
@@ -707,6 +802,10 @@ public:
 	void ClearPendingUsecode();
 	void SetPendingUsecode(int objectId, int eventId);
 	void SetPendingUsecode(int objectId, int eventId, float proxX, float proxZ);
+	void SetPendingUsecodeFunction(int usecode) { m_pendingUsecodeFunction = usecode; }
+	void SetPendingUsecodeExact(bool exact) { m_pendingUsecodeExact = exact; }
+	// Stand-tile reach for exact walk-to-use (Orb gates): on the tile, not near it.
+	static constexpr float kPathRunExactRange = 0.75f;
 	void FirePendingUsecodeIfAny();
 	// If within use-range of the pending target (or stand point), cancel path and fire.
 	bool TryCompletePendingUsecodeByProximity(float maxDistXZ = kPathRunUseRange);
@@ -777,6 +876,13 @@ public:
 	// Soft claim while walking to furniture (find_nearest_*), so two NPCs don't
 	// target the same chair. Cleared on sit convert, unstick, or new claim.
 	int m_claimedFurnitureId = -1;
+	// Floor spot the NPC climbed into bed from; it steps back there on waking.
+	// The bed's cover, if it has one, and whether we turned it down (we make
+	// the bed again on waking only then).
+	int m_bedCoverId = -1;
+	bool m_bedCoverTurnedDown = false;
+	Vector3 m_bedFloorPos = { 0, 0, 0 };
+	bool m_hasBedFloorPos = false;
 	bool m_Visible; // This is set to false for objects that are out of range or otherwise not visible
 	bool m_ShouldDraw = true; // This is an override that can be set in a Lua script.
 	// Absolute set_object_frame chose a cel with no pixels. Skip the walksheet until a pictured frame or a pose.
@@ -849,6 +955,9 @@ public:
 	bool m_isLit = true;
 
 	Vector2 m_InventoryPos;
+	// Spellbook (shape 761): the spells it holds, one bit per spell, one byte per
+	// circle (Linear, then First..Eighth), as in U7's IREG and Exult.
+	unsigned char m_spellCircles[9] = {};
 	bool m_isSorted = false;
 	bool m_shouldBeSorted = true;
 
@@ -859,6 +968,11 @@ public:
 	std::vector<std::vector<Texture*>> m_walkTextures;
 	bool m_walkTexturesUpright = false;
 	NpcActionTextures m_actionTextures;
+	// Monster character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
+	NpcActionTextures m_sheetActionTextures;
+	// Monster art: its type's character sheet (Types/types.txt) when there is
+	// one, else the shape's own frames.
+	void BuildMonsterWalkTextures();
 
 	// Non-WalkSheet action playback (attacks are one-shots; walk/ready loop).
 	NpcAnimAction m_npcAnimAction = NpcAnimAction::Stand;
@@ -948,6 +1062,10 @@ public:
 	void StopPoisonTimer();
 	void UpdatePoisonTimer();        // call from NPC/Monster update
 
+	// A good creature hatched by a monster egg fights on team 2. Unlike a spell
+	// summons it is not removed when it leaves the loaded terrain window.
+	bool m_eggAlly = false;
+
 	// Exult Npc_flag_timer for Obj_flags::charmed: 60–120 real seconds.
 	// m_charmHomeTeam is the side to restore. -1 means the side was not switched.
 	float m_charmEndsAt = 0.0f;
@@ -1036,15 +1154,19 @@ public:
 	// and still does not let them act.
 	TurnBasedDanceTick TickTurnBasedDance();
 
-	// Quas Wis. Attack mode 7 runs away from the Avatar and stays until
-	// something else sets the mode. 0 is the ordinary nearest-target mode.
+	// Exult attack mode (AttackMode). Npc.dat supplies party stances. Monsters
+	// roll one from their MONSTERS.DAT category. Quas Wis sets Flee and stores
+	// who they run from; that lasts until something else sets the mode.
 	int m_attackMode = 0;
 	int m_fearOppressorId = 0;
-	bool IsFleeing() const { return m_attackMode == 7; }
+	// npc.dat attack-mode bit 4. Protect stance guards this party member.
+	bool m_combatProtected = false;
+	bool IsFleeing() const;
 	void SetAttackMode(int mode);
 	U7Object* FearOppressor() const;
 	void StartFear(int oppressorId);
 	void UpdateFearFlee();
+	void UpdateFleeFrom(U7Object* from);
 	void CauseFear();
 
 	// Vas Por Ylem. While this is in the future the unit holds still.

@@ -10,8 +10,8 @@ function npc_dell_0018(eventid, objectref)
         var_0002 = get_player_name()
         var_0003 = get_schedule(18) --- Guess: Gets object state
         var_0004 = "Avatar"
-        var_0005 = get_schedule(18) == 16 --- Guess: Checks time for Fellowship meeting
         if var_0000 == 7 then
+            var_0005 = utility_distance_under_20_1020(18, 16) -- the leader (Klog) is near: the meeting is in progress
             if var_0005 then
                 add_dialogue("Dell frowns at you for distracting him during the Fellowship meeting.")
             else
@@ -89,7 +89,7 @@ function npc_dell_0018(eventid, objectref)
             clear_answers()
         end
     elseif eventid == 0 then
-        var_0000 = get_schedule(18) --- Guess: Checks game state or timer
+        var_0000 = get_schedule_time() -- part of the day (0-7)
         var_0003 = get_schedule_type(18) --- Guess: Gets object state
         var_0008 = random(1, 4)
         if var_0003 == 7 then

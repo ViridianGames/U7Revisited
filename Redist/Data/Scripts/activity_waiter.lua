@@ -76,10 +76,12 @@ local function categorize_tables(npc_id)
             local id = found[i]
             local pos = get_object_position(id)
             if pos and same_floor(wy, pos.y) then
-                if as_prep then
-                    add_unique(prep, id)
-                elseif table_has_nearby_chair(id) then
+                -- Exult checks chairs first: a kitchen-table shape (1003/1018)
+                -- with chairs around it is a dining table, not a prep surface.
+                if table_has_nearby_chair(id) then
                     add_unique(eating, id)
+                elseif as_prep then
+                    add_unique(prep, id)
                 elseif shape == COUNTER_SHAPE then
                     add_unique(counters, id)
                 end
@@ -116,11 +118,100 @@ local function remove_from_list(list, value)
     end
 end
 
+-- Any table a diner might sit at (dining shapes plus the kitchen-table shapes
+-- the original's waiter uses as its inn tables).
+local TABLE_SHAPES = {971, 633, 847, 890, 964, 333, 1003, 1018}
+
+-- Direction index (find_direction / direction_from: 0 = north, 2 = east,
+-- 4 = south, 6 = west) to tile step.
+local CARDINAL_STEPS = {
+    [0] = {0, -1},
+    [2] = {1, 0},
+    [4] = {0, 1},
+    [6] = {-1, 0},
+}
+
+-- Original (scheserv.c SetDownServing): the plate goes in front of the seated
+-- diner, on the table top. U7 inns leave a one-tile gap between chair and table
+-- (the seated sprite leans over it), so look one tile out on every side, then
+-- two; the side the diner faces is tried first at each distance. Footprints run
+-- west/north from an object's position (its SE corner).
+-- Returns tile x, top y, tile z, or nil.
+local function find_plate_spot(customer_npc)
+    local cust_obj = get_npc_object_id(customer_npc)
+    local cx, cy, cz = get_npc_position(customer_npc)
+    if not cust_obj or not cx then
+        return nil
+    end
+    local tx = math.floor(cx)
+    local tz = math.floor(cz)
+
+    local tables = {}
+    for i = 1, #TABLE_SHAPES do
+        local found = find_nearby(cust_obj, TABLE_SHAPES[i], 6, 0) or {}
+        for j = 1, #found do
+            tables[#tables + 1] = found[j]
+        end
+    end
+    if #tables == 0 then
+        return nil
+    end
+
+    local facing = direction_from(cust_obj) or 0
+    local first = (math.floor((facing + 1) / 2) * 2) % 8
+    for reach = 1, 2 do
+        for k = 0, 3 do
+            local step = CARDINAL_STEPS[(first + k * 2) % 8]
+            local nx = tx + step[1] * reach
+            local nz = tz + step[2] * reach
+            for i = 1, #tables do
+                local pos = get_object_position(tables[i])
+                if pos then
+                    local w, h, d = get_object_dimensions(tables[i])
+                    w = math.max(1, math.floor(w or 1))
+                    h = h or 1
+                    d = math.max(1, math.floor(d or 1))
+                    local max_x = math.floor(pos.x)
+                    local max_z = math.floor(pos.z)
+                    local min_x = max_x - w + 1
+                    local min_z = max_z - d + 1
+                    local top = pos.y + h
+                    -- Table top must be above the diner's feet and within reach.
+                    if nx >= min_x and nx <= max_x and nz >= min_z and nz <= max_z
+                        and top > cy and top - cy <= 4 then
+                        return nx, top, nz
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function plate_on_tile(x, y, z, near_obj)
+    local plates = find_nearby(near_obj, PLATE_SHAPE, 2, 0) or {}
+    for i = 1, #plates do
+        local pos = get_object_position(plates[i])
+        if pos and math.floor(pos.x) == x and math.floor(pos.z) == z and same_floor(y, pos.y) then
+            return plates[i]
+        end
+    end
+    return nil
+end
+
 local function find_customer_plate(customer_npc)
     local cust_obj = get_npc_object_id(customer_npc)
     if not cust_obj then
         return nil
     end
+
+    -- A plate already on the diner's spot (set dressing or one we served).
+    local sx, sy, sz = find_plate_spot(customer_npc)
+    if sx then
+        return plate_on_tile(sx, sy, sz, cust_obj)
+    end
+
+    -- No table beside them: fall back to Exult's loose check.
     local plates = find_nearby(cust_obj, PLATE_SHAPE, 1, 0) or {}
     local cx, cy, cz = get_npc_position(customer_npc)
     for i = 1, #plates do
@@ -137,69 +228,34 @@ local function valid_object_id(id)
     return type(id) == "number" and id >= 0
 end
 
-local function create_customer_plate(npc_id, customer_npc, eating_tables, created_plates)
-    local cx, cy, cz = get_npc_position(customer_npc)
-    if not cx then
+local function create_customer_plate(npc_id, customer_npc, created_plates)
+    local sx, sy, sz = find_plate_spot(customer_npc)
+    if not sx then
+        debug_npc(npc_id, "no table beside customer " .. tostring(customer_npc) .. " for a plate")
         return nil
     end
 
-    for i = #eating_tables, 1, -1 do
-        if not object_exists(eating_tables[i]) then
-            table.remove(eating_tables, i)
-        end
+    local cust_obj = get_npc_object_id(customer_npc)
+    local existing = plate_on_tile(sx, sy, sz, cust_obj)
+    if existing then
+        return existing
     end
 
-    for i = 1, #eating_tables do
-        local table_id = eating_tables[i]
-        local tpos = get_object_position(table_id)
-        if tpos and distance_to(customer_npc, table_id) <= 2.5 then
-            local w, h, d = get_object_dimensions(table_id)
-            w = w or 1
-            h = h or 1
-            d = d or 1
-
-            -- Place on the table edge nearest the customer (Exult footprint logic, simplified).
-            local spot_x, spot_z = cx, cz
-            local table_min_x = tpos.x
-            local table_max_x = tpos.x + w
-            local table_min_z = tpos.z
-            local table_max_z = tpos.z + d
-
-            if cz >= table_min_z and cz < table_max_z then
-                if cx <= table_min_x then
-                    spot_x = table_min_x + 0.25
-                else
-                    spot_x = table_max_x - 0.25
-                end
-                spot_z = math.max(table_min_z + 0.25, math.min(cz, table_max_z - 0.25))
-            else
-                if cz <= table_min_z then
-                    spot_z = table_min_z + 0.25
-                else
-                    spot_z = table_max_z - 0.25
-                end
-                spot_x = math.max(table_min_x + 0.25, math.min(cx, table_max_x - 0.25))
-            end
-
-            local spot_y = tpos.y + h
-            local plate = create_new_object(PLATE_SHAPE)
-            if not valid_object_id(plate) then
-                debug_npc(npc_id, "create_new_object(plate) failed")
-                return nil
-            end
-            -- Small plates: frames 4 or 5
-            set_object_frame(plate, 4 + math.random(0, 1))
-            if not update_last_created({spot_x, spot_y, spot_z}) then
-                debug_npc(npc_id, "update_last_created(plate) failed for id " .. tostring(plate))
-                destroy_object(plate)
-                return nil
-            end
-            created_plates[#created_plates + 1] = plate
-            debug_npc(npc_id, "placed plate " .. tostring(plate) .. " for customer " .. tostring(customer_npc))
-            return plate
-        end
+    local plate = create_new_object(PLATE_SHAPE)
+    if not valid_object_id(plate) then
+        debug_npc(npc_id, "create_new_object(plate) failed")
+        return nil
     end
-    return nil
+    -- Small plates: frames 4 or 5
+    set_object_frame(plate, 4 + math.random(0, 1))
+    if not update_last_created({sx, sy, sz}) then
+        debug_npc(npc_id, "update_last_created(plate) failed for id " .. tostring(plate))
+        destroy_object(plate)
+        return nil
+    end
+    created_plates[#created_plates + 1] = plate
+    debug_npc(npc_id, "placed plate " .. tostring(plate) .. " for customer " .. tostring(customer_npc))
+    return plate
 end
 
 local function customer_has_food(customer_npc)
@@ -207,7 +263,9 @@ local function customer_has_food(customer_npc)
     if not cust_obj then
         return false
     end
-    local foods = find_nearby(cust_obj, FOOD_SHAPE, 1, 0) or {}
+    -- Same reach the diner eats from (activity_eat_at_inn: 2 tiles); food on
+    -- the table edge sits past the one-tile chair gap.
+    local foods = find_nearby(cust_obj, FOOD_SHAPE, 2, 0) or {}
     return #foods > 0
 end
 
@@ -242,7 +300,7 @@ local function serve_food_to_customer(npc_id, customer_npc, eating_tables, creat
 
     local plate = find_customer_plate(customer_npc)
     if not plate then
-        plate = create_customer_plate(npc_id, customer_npc, eating_tables, created_plates)
+        plate = create_customer_plate(npc_id, customer_npc, created_plates)
     end
     if not plate then
         return food
@@ -366,8 +424,13 @@ function activity_waiter(npc_id)
                 state = "prep_food"
             else
                 customer = table.remove(customers)
-                if get_schedule(customer) ~= EAT_AT_INN then
+                -- Original serves only seated diners (sit frames 10/26); anyone
+                -- still finding a chair is picked up on a later scan.
+                if get_schedule(customer) ~= EAT_AT_INN or not is_sitting(customer) then
                     customer = nil
+                    if #customers == 0 then
+                        npc_wait(1)
+                    end
                 else
                     local cust_obj = get_npc_object_id(customer)
                     if cust_obj and walk_to_object(npc_id, cust_obj, 2.5) then
@@ -403,7 +466,7 @@ function activity_waiter(npc_id)
             end
 
         elseif state == "give_plate" then
-            create_customer_plate(npc_id, customer, eating_tables, created_plates)
+            create_customer_plate(npc_id, customer, created_plates)
             if customer then
                 face_npc(npc_id, customer)
             end

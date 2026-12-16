@@ -214,9 +214,12 @@ set(SOURCES
     Source/NpcListWindow.cpp
     Source/ObjectFinderState.cpp
     Source/OptionsState.cpp
+    Source/PartyFormation.cpp
+    Source/RoofMeshes.cpp
     Source/PathfindingSystem.cpp
     Source/PerfTelemetry.cpp
     Source/PatreonVillageState.cpp
+    Source/PatreonParadeState.cpp
     Source/ShapeData.cpp
     Source/ShapeEditorState.cpp
     Source/Terrain.cpp
@@ -413,6 +416,44 @@ elseif(NOT APPLE)
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/Redist"
     )
 endif()
+
+# NPC path planner tests on a synthetic town (no window, assets or game data).
+add_executable(PathfindingTests
+    Tests/PathfindingTests.cpp
+    ${TEST_SOURCES}
+)
+target_link_libraries(PathfindingTests PRIVATE
+    lua
+    raylib
+)
+target_include_directories(PathfindingTests PRIVATE
+    Source
+    Source/Geist
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+if(WIN32)
+    target_link_libraries(PathfindingTests PRIVATE winmm)
+endif()
+add_test(NAME PathfindingTests COMMAND PathfindingTests)
+
+# Save/load tests on a synthetic world (no window, assets or game data).
+add_executable(SaveTests
+    Tests/SaveTests.cpp
+    ${TEST_SOURCES}
+)
+target_link_libraries(SaveTests PRIVATE
+    lua
+    raylib
+)
+target_include_directories(SaveTests PRIVATE
+    Source
+    Source/Geist
+    ${RAYLIB_EXTERNAL_INCLUDE}
+)
+if(WIN32)
+    target_link_libraries(SaveTests PRIVATE winmm)
+endif()
+add_test(NAME SaveTests COMMAND SaveTests)
 
 # ============================================================================
 # Ghost GUI Editor (Standalone Tool)

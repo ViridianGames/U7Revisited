@@ -6,8 +6,11 @@
 #include "U7Globals.h"
 #include "U7VgaFont.h"
 #include "LoadingState.h"
+#include "GameSerializer.h"
 #include "PathfindingSystem.h"
+#include "RoofMeshes.h"
 #include "WeatherSystem.h"
+#include "CombatState.h"
 
 #include <cstring>
 #include <list>
@@ -215,29 +218,55 @@ void LoadingState::Update()
 
 void LoadingState::Draw()
 {
-	BeginTextureMode(g_guiRenderTarget);
-
-	ClearBackground(BLACK);
-
 	if (m_loadingFailed == true)
 	{
+		BeginTextureMode(g_guiRenderTarget);
+		ClearBackground(BLACK);
 		std::string missingDataText = "Ultima VII files not found.  They should go into the " + g_Engine->m_EngineConfig.GetString("data_path") + " folder.";
 		DrawTextEx(*g_SmallFont, missingDataText.c_str(), Vector2{0, 0}, g_SmallFont->baseSize, 1, WHITE);
 		DrawTextEx(*g_SmallFont, "Press ESC to exit.", Vector2{ 0, g_SmallFont->baseSize * 2.0f }, g_SmallFont->baseSize, 1, WHITE);
-	}
-	else
-	{
-		DrawConsole();
+		EndTextureMode();
+
+		DrawTexturePro(g_guiRenderTarget.texture,
+			{ 0, 0, float(g_guiRenderTarget.texture.width), float(g_guiRenderTarget.texture.height) },
+			{ 0, float(g_Engine->m_ScreenHeight), float(g_Engine->m_ScreenWidth), -float(g_Engine->m_ScreenHeight) },
+			{ 0, 0 }, 0, WHITE);
+		return;
 	}
 
-	EndTextureMode();
-
-	DrawTexturePro(g_guiRenderTarget.texture,
-		{ 0, 0, float(g_guiRenderTarget.texture.width), float(g_guiRenderTarget.texture.height) },
-		{ 0, float(g_Engine->m_ScreenHeight), float(g_Engine->m_ScreenWidth), -float(g_Engine->m_ScreenHeight) },
-		{ 0, 0 }, 0, WHITE);
+	// The load stages run inside Update, which already showed the plasma.
+	// Drawing the console here covered it for one frame between each stage.
+	DrawBusyWash();
 }
 
+
+namespace
+{
+
+// Shows the moongate wash before the work, then logs how long the stage took.
+struct LoadStageTimer
+{
+	const char* m_label;
+	double m_started;
+
+	explicit LoadStageTimer(const char* label)
+		: m_label(label)
+		, m_started(GetTime())
+	{
+		PresentBusyFrame(m_label);
+	}
+
+	~LoadStageTimer()
+	{
+		const int ms = static_cast<int>((GetTime() - m_started) * 1000.0 + 0.5);
+		Log(std::string(m_label) + " took " + std::to_string(ms) + " ms");
+	}
+
+	LoadStageTimer(const LoadStageTimer&) = delete;
+	LoadStageTimer& operator=(const LoadStageTimer&) = delete;
+};
+
+}
 
 void LoadingState::UpdateLoading()
 {
@@ -246,6 +275,7 @@ void LoadingState::UpdateLoading()
 	{
 		if (!m_loadingVersion)
 		{
+			LoadStageTimer stage("Loading version...");
 			AddConsoleString(std::string("Loading version..."));
 			//splitUsecodeDis();
 			LoadVersion();
@@ -255,6 +285,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingChunks)
 		{
+			LoadStageTimer stage("Loading chunks...");
 			AddConsoleString(std::string("Loading chunks..."));
 			LoadChunks();
 			m_loadingChunks = true;
@@ -263,6 +294,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingMap)
 		{
+			LoadStageTimer stage("Loading mapfile...");
 			AddConsoleString(std::string("Loading mapfile..."));
 			LoadMap();
 			m_loadingMap = true;
@@ -271,6 +303,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingObjects)
 		{
+			LoadStageTimer stage("Loading objects...");
 			CreateObjectTable();
 			AddConsoleString(std::string("Loading objects..."));
 			DebugPrint(std::string("Loading objects..."));
@@ -281,6 +314,7 @@ void LoadingState::UpdateLoading()
 
 		if(!m_loadingModels)
 		{
+			LoadStageTimer stage("Loading models...");
 			AddConsoleString(std::string("Loading models..."));
 			LoadModels();
 			m_loadingModels = true;
@@ -289,6 +323,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingShapes)
 		{
+			LoadStageTimer stage("Loading shapes...");
 			AddConsoleString(std::string("Loading shapes..."));
 			CreateShapeTable();
 			m_loadingShapes = true;
@@ -297,6 +332,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingSprites)
 		{
+			LoadStageTimer stage("Loading sprites...");
 			AddConsoleString(std::string("Loading sprites..."));
 			LoadSprites();
 			ExtractGumps();
@@ -310,6 +346,7 @@ void LoadingState::UpdateLoading()
 
 		if(!m_loadingFaces)
 		{
+			LoadStageTimer stage("Loading faces...");
 			AddConsoleString(std::string("Loading faces..."));
 			LoadFaces();
 			m_loadingFaces = true;
@@ -318,6 +355,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_makingMap)
 		{
+			LoadStageTimer stage("Making map...");
 			AddConsoleString(std::string("Making map..."));
 			MakeMap();
 			m_makingMap = true;
@@ -326,6 +364,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingIFIX)
 		{
+			LoadStageTimer stage("Loading IFIX...");
 			LoadIFIX();
 			AddConsoleString(std::string("Loading IFIX..."));
 			DebugPrint(std::string("Loading IFIX..."));
@@ -336,6 +375,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingInitialGameState)
 		{
+			LoadStageTimer stage("Loading Initial Game State...");
 			LoadInitialGameState();
 			AddConsoleString(std::string("Loading Initial Game State..."));
 			DebugPrint(std::string("Loading Initial Game State..."));
@@ -348,6 +388,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingRoofs)
 		{
+			LoadStageTimer stage("Loading Roofs (flat tiles only)...");
 			// Flat roof tiles only for now. Morph/GLB roofs (roofload.csv, roof_*.glb,
 			// baked Images/roof composites) are disabled — they UV-skewed iso art and
 			// hid the underlying tiles. We'll fix z-fighting/gaps/clipping on flats first.
@@ -361,6 +402,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingNPCSchedules)
 		{
+			LoadStageTimer stage("Loading NPC Schedules...");
 			AddConsoleString(std::string("Loading NPC Schedules..."));
 			LoadNPCSchedules();
 			m_loadingNPCSchedules = true;
@@ -369,6 +411,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingSpells)
 		{
+			LoadStageTimer stage("Loading spell data...");
 			AddConsoleString(std::string("Loading spell data..."));
 			LoadSpellData();
 			m_loadingSpells = true;
@@ -377,6 +420,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_loadingMonsters)
 		{
+			LoadStageTimer stage("Loading monsters...");
 			AddConsoleString(std::string("Loading monsters..."));
 			LoadMonsterData();
 			m_loadingMonsters = true;
@@ -385,6 +429,7 @@ void LoadingState::UpdateLoading()
 
 		if (!m_buildingPathfindingGrid)
 		{
+			LoadStageTimer stage("Initializing pathfinding system...");
 			AddConsoleString(std::string("Initializing pathfinding system..."));
 			AddConsoleString(std::string("Pathfinding thread pool initialized with 4 workers"));
 
@@ -406,9 +451,22 @@ void LoadingState::UpdateLoading()
 	}
 	else
 	{
+		EndBusyFrame();
 		return;
 	}
 
+	// 3D roofs from the roof tiles (needs the view groups built above).
+	{
+		LoadStageTimer stage("Building roofs...");
+		RoofMeshes::Build();
+	}
+
+	EndBusyFrame();
+	// Drop the original data's known stray objects before the pristine copy.
+	ApplyOriginalDataFixes();
+	// The world as a fresh start has it: a load resets to this first, so
+	// loading in the same session matches loading after a restart.
+	GameSerializer::CapturePristineWorld();
 	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }
 
@@ -551,6 +609,7 @@ void LoadingState::LoadIFIX()
 	{
 		for (int superchunkx = 0; superchunkx < 12; ++superchunkx)
 		{
+			PumpBusyFrame();
 			std::stringstream ss;
 			int thissuperchunk = superchunkx + (superchunky * 12);
 			if (thissuperchunk < 16)
@@ -886,6 +945,7 @@ void LoadingState::LoadFaces()
 
 	for (int thisShape = 0; thisShape < shapeEntryMap.size(); ++thisShape)
 	{
+		PumpBusyFrame();
 		//  The next 874 entries (150-1023) are objects.
 
 		//  Read the shape data.
@@ -1024,6 +1084,7 @@ void LoadingState::MakeMap()
 	{
 		for (int j = 0; j < 192; ++j)
 		{
+			PumpBusyFrame();
 			int chunkid = g_chunkTypeMap[i][j];
 			for (int k = 0; k < 16; ++k)
 			{
@@ -1233,7 +1294,14 @@ void LoadingState::ParseIREGFile(stringstream& ireg, int superchunkx, int superc
 			const float lift1 = readLift(entryBuffer[9]);
 			const int objectId = GetNextID();
 			U7Object* newObject = AddObject(shape, frame, objectId, actualx, lift1, actualy);
-			// Full circle/bookmark parse can come later; object must exist in-world.
+			// Spells: circles 0-4 in bytes 4-8, circles 5-8 in bytes 10-13 (Exult read_ireg_objects).
+			if (newObject)
+			{
+				for (int i = 0; i < 5; ++i)
+					newObject->m_spellCircles[i] = entryBuffer[4 + i];
+				for (int i = 0; i < 4; ++i)
+					newObject->m_spellCircles[5 + i] = entryBuffer[10 + i];
+			}
 			if (bargeParent)
 			{
 				attachBargeMember(bargeParent, newObject, objectId);
@@ -1666,6 +1734,7 @@ void LoadingState::CreateShapeTable()
 
 	for (int thisShape = 150; thisShape < 1024; ++thisShape)
 	{
+		PumpBusyFrame();
 		//  The next 874 entries (150-1023) are objects.
 
 		//  Read the shape data.
@@ -1914,6 +1983,7 @@ void LoadingState::LoadSprites()
 	// Process each sprite shape (same format as SHAPES.VGA)
 	for (int thisSprite = 0; thisSprite < spriteEntryMap.size() && thisSprite < 32; ++thisSprite)
 	{
+		PumpBusyFrame();
 		if (spriteEntryMap[thisSprite].offset == 0 && spriteEntryMap[thisSprite].length == 0)
 		{
 			continue; // Empty entry
@@ -2303,6 +2373,7 @@ void LoadingState::LoadModels()
 
 	for (const auto& entry : directory_iterator(directoryPath))
 	{
+		PumpBusyFrame();
         if (entry.is_regular_file())
 		{
             std::string ext = entry.path().extension().string();
@@ -2466,16 +2537,25 @@ void LoadingState::CreateObjectTable()
 		// shapeType — that field is only 0–15, so a "< 150" clear wiped walls
 		// and made pathfinding treat them as air while movement still collided.
 
-		// Secret doors (828 closed / 845 open) look like walls in TFA and often
-		// lack the door bit — force it so double-click + pathfinding treat them
-		// like normal doors when opened/closed via set_object_shape.
-		if (i == 828 || i == 845)
+		// Secret walls 845/828 have no door bit in TFA and are solid, as in the
+		// original: one footprint fills the doorway and the other lies beside it,
+		// so the lever's shape swap is what opens the way. Flagging them as doors
+		// made every frame walk-through, since unlocked doors are pathable.
+	}
+
+	// After the 1024 entries, TFA.DAT holds a 4-bit animation type per shape:
+	// low nibble for the even shape, high nibble for the odd one.
+	{
+		unsigned char animTypes[512] = {};
+		tfafile.read((char*)animTypes, sizeof(animTypes));
+		for (int i = 0; i < 1024; ++i)
 		{
-			g_objectDataTable[i].m_isDoor = true;
+			const unsigned char b = animTypes[i / 2];
+			g_objectDataTable[i].m_tfaAnimType = (i % 2) ? (b >> 4) : (b & 0x0F);
 		}
 	}
 
-	// Door flags are parsed from TFA data (bit 5 of byte 1); 828/845 forced above.
+	// Door flags are parsed from TFA data (bit 5 of byte 1).
 
 	wgtvolfile.close();
 	tfafile.close();
@@ -2646,7 +2726,7 @@ void LoadingState::LoadInitialGameState()
 					thisNPC.magic = 0;
 					initialMana = 0;
 				}
-				(void)scheduleType; // current schedule; activity comes from schedule.dat / acty
+				// Kept for restore below. Exult restore_schedule uses this byte, not schedule.dat.
 
 				thisNPC.id = ReadU8(subFiles);
 				thisNPC.id = i;
@@ -2679,7 +2759,9 @@ void LoadingState::LoadInitialGameState()
 
 				subFiles.read(thisNPC.name, 16);
 
-				// Build 8-direction walk textures. Prefer Images/WalkSheets/<name>.png when present.
+				// Build 8-direction walk textures: the NPC's own or its type's character
+				// sheet when there is one, else its shape frames. Keep the plasma moving.
+				PumpBusyFrame();
 				const bool avatarMale = !g_Player || g_Player->GetIsMale();
 				bool _is8Way = thisNPC.BuildWalkTextures(shapenum, avatarMale);
 				if (!_is8Way)
@@ -2699,8 +2781,10 @@ void LoadingState::LoadInitialGameState()
 					g_NPCData[thisNPC.id]->m_equipment[static_cast<EquipmentSlot>(slot)] = -1;
 				}
 
-				// Initialize activity tracking (-1 = no activity)
-				g_NPCData[thisNPC.id]->m_currentActivity = -1;
+				// npc.dat schedule_type is the activity already in progress.
+				// Wait (15) is a plot hold: schedule.dat must not relocate him.
+				g_NPCData[thisNPC.id]->m_currentActivity =
+					(scheduleType <= 31) ? (int)scheduleType : -1;
 				g_NPCData[thisNPC.id]->m_lastActivity = -1;
 
 				g_objectList[nextID].get()->NPCInit(g_NPCData[thisNPC.id].get());
@@ -2880,20 +2964,17 @@ void LoadingState::LoadInitialGameState()
 							int shape = shapeData & 0x3ff;
 							int frame = (shapeData >> 10) & 0x1f;
 
-							unsigned char z = ReadU8(subFiles);
-							float lift1 = 0;
-							if (z != 0)
-							{
-								lift1 = z >> 4;
-							}
-
-							unsigned char quality = ReadU8(subFiles);
-
-							// Skip the 6 extra container-specific bytes (volume, flags, etc.)
-							for (int i = 0; i < 6; ++i)
-							{
-								ReadU8(subFiles);
-							}
+							// Bytes 4-11 use the 12-byte IREG layout, as the world loader
+							// reads it (Exult read_ireg_objects): 4-5 type, 7 quality,
+							// 9 lift in the high nibble. Byte 5 was read as the quality,
+							// so Batlin's sealed box (quality 1) came in as 4 and Elynor
+							// never recognised it.
+							unsigned char extra[8];
+							for (int i = 0; i < 8; ++i)
+								extra[i] = ReadU8(subFiles);
+							const unsigned char z = extra[5];
+							const float lift1 = static_cast<float>(z >> 4);
+							const unsigned char quality = extra[3];
 
 							// Create the container object
 							int containerId = GetNextID();
@@ -2955,104 +3036,20 @@ void LoadingState::LoadInitialGameState()
 				}
 			}
 
-			// Give Avatar (NPC ID 0) a spellbook in their belt slot
-			auto avatarIt = g_NPCData.find(0);
-			if (avatarIt != g_NPCData.end() && avatarIt->second)
+			// The Avatar starts without a spellbook, as in the original (INITGAME has
+			// none and no usecode creates one). Sandbox mode adds a full one.
+			// Earlier builds created that spellbook here. The map's objects are
+			// numbered after this point and saves find them by id, so the id it
+			// took stays used, or every save would land on the wrong objects.
+			GetNextID();
+
+			// INITGAME keeps some companions' weapons in their packs (the Avatar's
+			// dagger, Iolo's crossbow, Tseramed's arrows), but the original starts
+			// them readied. Ready the best carried weapon and its ammo, as Exult does.
 			{
-				NPCData* avatarNPC = avatarIt->second.get();
-				U7Object* avatarObject = g_objectList[avatarNPC->m_objectID].get();
-
-				if (avatarObject)
-				{
-					// Create spellbook (shape 761)
-					unsigned int spellbookID = GetNextID();
-					AddObject(761, 0, spellbookID, avatarObject->m_Pos.x, avatarObject->m_Pos.y, avatarObject->m_Pos.z);
-
-					// Add to Avatar's inventory
-					AddObjectToContainer(spellbookID, avatarNPC->m_objectID);
-
-					// Equip in belt slot
-					avatarNPC->SetEquippedItem(EquipmentSlot::SLOT_BELT, spellbookID);
-
-					Log("Gave Avatar spellbook (shape 761, id=" + std::to_string(spellbookID) + ") equipped in SLOT_BELT");
-				}
-			}
-
-			// Iolo (NPC 1): INITGAME keeps his crossbow + bolts inside the backpack, but the
-			// original game starts him with them readied. Root-level auto-equip only covers
-			// clothes, so pull those shapes out of nested containers and equip them.
-			{
-				constexpr int kIoloNpcId = 1;
-				constexpr int kShapeCrossbow = 598;
-				constexpr int kShapeBolts = 723;
-
-				auto findShapeRecursive = [&](auto&& self, U7Object* container, int shape) -> U7Object* {
-					if (!container)
-						return nullptr;
-					for (int childId : container->m_inventory)
-					{
-						U7Object* child = GetObjectFromID(childId);
-						if (!child)
-							continue;
-						if (child->m_ObjectType == shape)
-							return child;
-						if (child->m_isContainer)
-						{
-							if (U7Object* found = self(self, child, shape))
-								return found;
-						}
-					}
-					return nullptr;
-				};
-
-				auto equipFromInventory = [&](NPCData* npc, int shape, EquipmentSlot primarySlot) {
-					if (!npc || npc->GetEquippedItem(primarySlot) != -1)
-						return;
-
-					U7Object* npcObj = GetObjectFromID(npc->m_objectID);
-					U7Object* item = findShapeRecursive(findShapeRecursive, npcObj, shape);
-					if (!item)
-						return;
-
-					std::vector<EquipmentSlot> fillSlots = GetEquipmentSlotsFilled(shape);
-					if (!fillSlots.empty())
-					{
-						for (EquipmentSlot fillSlot : fillSlots)
-						{
-							if (npc->GetEquippedItem(fillSlot) != -1)
-								return; // required fill occupied; leave item in backpack
-						}
-					}
-
-					// Leave the backpack (or other nest) before assigning equipment slots.
-					if (item->m_containingObjectId >= 0)
-					{
-						if (U7Object* parent = GetObjectFromID(item->m_containingObjectId))
-							parent->RemoveObjectFromInventory(item->m_ID);
-					}
-
-					if (!fillSlots.empty())
-					{
-						for (EquipmentSlot fillSlot : fillSlots)
-							npc->SetEquippedItem(fillSlot, item->m_ID);
-					}
-					else
-					{
-						npc->SetEquippedItem(primarySlot, item->m_ID);
-					}
-
-					Log("Iolo: equipped shape " + std::to_string(shape) +
-						" (id=" + std::to_string(item->m_ID) + ") to slot " +
-						std::to_string(static_cast<int>(primarySlot)));
-				};
-
-				auto ioloIt = g_NPCData.find(kIoloNpcId);
-				if (ioloIt != g_NPCData.end() && ioloIt->second)
-				{
-					NPCData* iolo = ioloIt->second.get();
-					equipFromInventory(iolo, kShapeCrossbow, EquipmentSlot::SLOT_RIGHT_HAND);
-					equipFromInventory(iolo, kShapeBolts, EquipmentSlot::SLOT_AMMO);
-				}
+				const int kCompanionNpcIds[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 10 };
+				for (int npcId : kCompanionNpcIds)
+					ReadyBestWeapon(npcId);
 			}
 
 			stringstream npcData;

@@ -432,29 +432,8 @@ void MainState::Init(const string& configfile)
 
 	SetupGame();
 
-	// Start background pathfinding worker (small pool)
-	{
-		std::lock_guard<std::mutex> lk(m_scheduleMutex);
-		m_pathfinderRunning = true;
-	}
-	// Determine worker count: prefer (hardware_concurrency - 1) clamped to [1,4]
-	{
-		unsigned int hw = std::thread::hardware_concurrency();
-		int workerCount = 2; // 2 default
-		if (hw == 0)
-		{
-			workerCount = 2;
-		}
-		else if (hw > 2)
-		{
-			workerCount = std::min(4u, hw - 1u);
-		}
-		// Start worker threads
-		for (int i = 0; i < workerCount; ++i)
-		{
-			m_pathfinderThreads.emplace_back(&MainState::PathfindingWorkerLoop, this);
-		}
-	}
+	// NPC walks are planned on the main thread (ProcessNpcPathQueue), with a
+	// per-frame time budget. No pathfinding worker threads.
 }
 
 void MainState::OnEnter()
@@ -516,6 +495,9 @@ void MainState::OnEnter()
 		g_lastScheduleTimeCheck = -1;
 		if (m_loadOnEntry)
 		{
+			// A new-game plasma hold does not belong on the load-from-save path.
+			m_newGamePlasmaUntil = 0.0;
+			EndBusyFrame();
 			// Load-from-save: ensure Iolo is in the party (save may already list him).
 			g_Player->AddPartyMember(1);
 			m_loadOnEntry = false;
@@ -531,8 +513,8 @@ void MainState::OnEnter()
 			m_fadeTime = 1.0f;
 			m_currentFadeAlpha = 255;
 		}
-		// Fresh Trinsic start: enter black (title already faded out), set up the
-		// intro camera/cast while still black, wait for schedule settle, then fade+music.
+		// Fresh Trinsic start: the title hands off on the red plasma. Set up the
+		// intro camera and cast under that wash, wait out schedules, then fade+music.
 		else
 		{
 			// Do NOT AddPartyMember(1) here — party follow would pull Iolo to the
@@ -645,6 +627,23 @@ void MainState::GiveSandboxReagentBag()
 	g_Player->SetMagic(kSandboxMana);
 	AddConsoleString("Sandbox: Avatar mana " + std::to_string(kSandboxMana));
 
+	// A spellbook holding every spell, in the belt. Normal games start without one.
+	if (avatarNpc->GetEquippedItem(EquipmentSlot::SLOT_BELT) == -1)
+	{
+		constexpr int kSpellbookShape = 761;
+		const unsigned int bookId = GetNextID();
+		U7Object* book = AddObject(kSpellbookShape, 0, static_cast<int>(bookId),
+			avatar->m_Pos.x, avatar->m_Pos.y, avatar->m_Pos.z);
+		if (book)
+		{
+			for (unsigned char& circle : book->m_spellCircles)
+				circle = 0xff;
+			AddObjectToContainer(static_cast<int>(bookId), avatarNpc->m_objectID);
+			avatarNpc->SetEquippedItem(EquipmentSlot::SLOT_BELT, static_cast<int>(bookId));
+			AddConsoleString("Sandbox: spellbook with every spell");
+		}
+	}
+
 	const int backpackId = avatarNpc->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK);
 	U7Object* backpack = GetObjectFromID(backpackId);
 	if (!backpack)
@@ -681,31 +680,13 @@ void MainState::GiveSandboxReagentBag()
 	Log("GiveSandboxReagentBag: bag id=" + std::to_string(bagId) +
 		" in backpack id=" + std::to_string(backpackId));
 
-	// ~200 gold for buying weapons/armor. Vendors use party gold; coin stacks
-	// also go in the backpack (shapeType 3 qty max 127, so two stacks of 100).
-	constexpr int kGoldShape = 644;
-	constexpr int kGoldPerStack = 100;
-	constexpr int kGoldStacks = 2;
-	constexpr int kGoldTotal = kGoldPerStack * kGoldStacks;
+	// 200 gold coins for buying weapons/armor. Party gold is the coins carried.
+	constexpr int kGoldTotal = 200;
+	const int goldGiven = AddPartyGold(kGoldTotal);
 
-	g_Player->AddGold(kGoldTotal);
-
-	for (int i = 0; i < kGoldStacks; ++i)
-	{
-		const unsigned int goldId = GetNextID();
-		U7Object* coins = AddObject(kGoldShape, 0, static_cast<int>(goldId),
-			avatar->m_Pos.x, avatar->m_Pos.y, avatar->m_Pos.z);
-		if (!coins)
-			continue;
-		coins->m_Quality = kGoldPerStack & 0x7f;
-		AddObjectToContainer(static_cast<int>(goldId), backpackId);
-	}
-
-	AddConsoleString("Sandbox: +" + std::to_string(kGoldTotal) +
-		" gold (party) and " + std::to_string(kGoldStacks) + "x" +
-		std::to_string(kGoldPerStack) + " coins in backpack");
-	Log("GiveSandboxReagentBag: +" + std::to_string(kGoldTotal) +
-		" party gold (now " + std::to_string(g_Player->GetGold()) + ")");
+	AddConsoleString("Sandbox: +" + std::to_string(goldGiven) + " gold coins in backpack");
+	Log("GiveSandboxReagentBag: +" + std::to_string(goldGiven) +
+		" gold (party now has " + std::to_string(GetPartyGold()) + ")");
 }
 
 void MainState::OnExit()
@@ -988,8 +969,345 @@ void MainState::HandleEscapeKey()
 	}
 }
 
+namespace
+{
+	// World shells. DrawSphere only: an additive rlgl pass in this same spot
+	// left the world framebuffer black.
+	constexpr int kFireworkSlots = 8;
+	constexpr int kFireworkSparks = 24;
+	constexpr float kFireworkFuseSeconds = 3.0f;
+
+	struct FireworkSpark
+	{
+		Vector3 pos{ 0.0f, 0.0f, 0.0f };
+		Vector3 vel{ 0.0f, 0.0f, 0.0f };
+		float life = 0.0f;
+		float duration = 1.0f;
+	};
+
+	struct FireworkShell
+	{
+		bool active = false;
+		bool launched = false;
+		bool bursting = false;
+		bool highBurst = false;
+		Vector3 pos{ 0.0f, 0.0f, 0.0f };
+		Vector3 vel{ 0.0f, 0.0f, 0.0f };
+		Vector3 burstPos{ 0.0f, 0.0f, 0.0f };
+		float fuse = 0.0f;
+		float age = 0.0f;
+		float riseTime = 0.7f;
+		float apex = 5.0f;
+		float burstAge = 0.0f;
+		float burstTime = 1.0f;
+		Color color{ 255, 40, 40, 255 };
+		FireworkSpark sparks[kFireworkSparks]{};
+	};
+
+	FireworkShell g_fireworkShells[kFireworkSlots]{};
+	int g_fireworkColorIndex = 0;
+
+	const Color kFireworkColors[3] = {
+		{ 255, 40, 40, 255 },
+		{ 255, 214, 32, 255 },
+		{ 48, 110, 255, 255 },
+	};
+	const char* kFireworkColorNames[3] = { "Red", "Yellow", "Blue" };
+
+	float FireworkRand()
+	{
+		return static_cast<float>(GetRandomValue(0, 10000)) / 10000.0f;
+	}
+
+	// Ortho fovy is the full view height in world units. World-up is about
+	// 0.82 of screen-up on the diagonal camera. Spend most of that height
+	// and leave the top for the starburst.
+	float FireworkIsoApex()
+	{
+		const float halfH = (g_camera.projection == CAMERA_ORTHOGRAPHIC)
+			? std::max(6.0f, g_camera.fovy * 0.5f)
+			: 8.0f;
+		const float toTop = (halfH + 1.1f) / 0.82f;
+		const float safe = toTop - 3.2f;
+		return std::clamp(safe * 0.85f, 6.0f, 18.0f);
+	}
+
+	Vector3 FireworkGroundPoint(bool& ok)
+	{
+		ok = false;
+		float planeY = g_camera.target.y;
+		Vector3 feet = g_camera.target;
+		if (g_Player)
+		{
+			if (U7Object* avatar = g_Player->GetAvatarObject())
+			{
+				planeY = avatar->m_Pos.y;
+				feet = avatar->m_Pos;
+				feet.y = planeY;
+			}
+		}
+
+		Vector3 dir = Vector3Subtract(g_camera.target, g_camera.position);
+		if (Vector3LengthSqr(dir) < 0.0001f)
+		{
+			dir = Vector3{ 0.0f, -1.0f, 0.0f };
+		}
+		dir = Vector3Normalize(dir);
+
+		Vector3 hit = feet;
+		bool hitGround = false;
+		if (fabsf(dir.y) > 0.05f)
+		{
+			const float t = (planeY - g_camera.position.y) / dir.y;
+			if (t > 0.25f && t < 120.0f)
+			{
+				hit = Vector3Add(g_camera.position, Vector3Scale(dir, t));
+				hit.y = planeY;
+				hitGround = true;
+			}
+		}
+
+		// Looking level or up: the view ray never meets the stand plane.
+		if (!hitGround)
+		{
+			Vector3 flat{ dir.x, 0.0f, dir.z };
+			if (Vector3LengthSqr(flat) < 0.0001f)
+			{
+				flat = Vector3{ 0.0f, 0.0f, 1.0f };
+			}
+			flat = Vector3Normalize(flat);
+			hit = Vector3Add(feet, Vector3Scale(flat, g_firstPersonEnabled ? 10.0f : 0.0f));
+			hit.y = planeY;
+		}
+
+		if (!g_firstPersonEnabled)
+		{
+			// Sit in front of the look-at so the shell is not inside the Avatar.
+			Vector3 toCam{
+				g_camera.position.x - hit.x,
+				0.0f,
+				g_camera.position.z - hit.z
+			};
+			if (Vector3LengthSqr(toCam) > 0.01f)
+			{
+				toCam = Vector3Normalize(toCam);
+				hit = Vector3Add(hit, Vector3Scale(toCam, 2.0f));
+			}
+		}
+
+		if (hit.x < 1.0f || hit.z < 1.0f || hit.x >= 3071.0f || hit.z >= 3071.0f)
+		{
+			return hit;
+		}
+		hit.y = planeY + 0.05f;
+		ok = true;
+		return hit;
+	}
+
+	void PlaceTestFirework()
+	{
+		bool ok = false;
+		const Vector3 ground = FireworkGroundPoint(ok);
+		if (!ok)
+		{
+			AddConsoleString("Firework missed the ground.");
+			return;
+		}
+
+		FireworkShell* slot = nullptr;
+		for (FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				slot = &shell;
+				break;
+			}
+		}
+		if (!slot)
+		{
+			slot = &g_fireworkShells[0];
+		}
+
+		const int colorIndex = g_fireworkColorIndex % 3;
+		g_fireworkColorIndex = (g_fireworkColorIndex + 1) % 3;
+
+		*slot = FireworkShell{};
+		slot->active = true;
+		slot->pos = ground;
+		slot->fuse = kFireworkFuseSeconds;
+		slot->color = kFireworkColors[colorIndex];
+		AddConsoleString(std::string(kFireworkColorNames[colorIndex]) + " firework set. Goes off in 3 seconds.");
+	}
+
+	void UpdateTestFireworks(float dt)
+	{
+		if (dt < 0.0f)
+		{
+			dt = 0.0f;
+		}
+
+		for (FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				continue;
+			}
+
+			if (!shell.launched)
+			{
+				shell.fuse -= dt;
+				if (shell.fuse > 0.0f)
+				{
+					continue;
+				}
+				shell.launched = true;
+				shell.highBurst = g_firstPersonEnabled;
+				shell.apex = shell.highBurst ? 32.0f : FireworkIsoApex();
+				shell.riseTime = shell.highBurst ? 1.25f : std::clamp(shell.apex / 11.0f, 0.75f, 1.15f);
+				shell.age = 0.0f;
+				const float drift = 0.2f + 0.45f * FireworkRand();
+				const float ang = FireworkRand() * 2.0f * PI;
+				shell.vel = Vector3{
+					std::cos(ang) * drift,
+					shell.apex / shell.riseTime,
+					std::sin(ang) * drift
+				};
+			}
+
+			if (!shell.bursting)
+			{
+				shell.age += dt;
+				shell.pos = Vector3Add(shell.pos, Vector3Scale(shell.vel, dt));
+				if (shell.age >= shell.riseTime)
+				{
+					shell.bursting = true;
+					shell.burstPos = shell.pos;
+					shell.burstAge = 0.0f;
+					const float scale = shell.highBurst ? 12.0f : 2.6f;
+					float longest = 0.85f;
+					for (int i = 0; i < kFireworkSparks; ++i)
+					{
+						FireworkSpark& spark = shell.sparks[i];
+						const float z = FireworkRand() * 2.0f - 1.0f;
+						const float az = FireworkRand() * 2.0f * PI;
+						const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+						const Vector3 dir{ ring * std::cos(az), z, ring * std::sin(az) };
+						const bool longRay = (i % 2) == 0;
+						const float speed = longRay
+							? scale * (0.70f + 0.40f * FireworkRand())
+							: scale * (0.32f + 0.28f * FireworkRand());
+						spark.pos = shell.pos;
+						spark.vel = Vector3Scale(dir, speed);
+						spark.duration = 0.80f + 0.35f * FireworkRand();
+						spark.life = spark.duration;
+						longest = std::max(longest, spark.duration);
+					}
+					shell.burstTime = longest + 0.05f;
+				}
+				continue;
+			}
+
+			shell.burstAge += dt;
+			const float gravity = shell.highBurst ? 9.0f : 1.6f;
+			for (FireworkSpark& spark : shell.sparks)
+			{
+				if (spark.life <= 0.0f)
+				{
+					continue;
+				}
+				spark.life -= dt;
+				if (spark.life < 0.0f)
+				{
+					spark.life = 0.0f;
+				}
+				spark.vel.y -= gravity * dt;
+				spark.pos = Vector3Add(spark.pos, Vector3Scale(spark.vel, dt));
+			}
+			if (shell.burstAge >= shell.burstTime)
+			{
+				shell.active = false;
+			}
+		}
+	}
+
+	void DrawTestFireworks()
+	{
+		for (const FireworkShell& shell : g_fireworkShells)
+		{
+			if (!shell.active)
+			{
+				continue;
+			}
+
+			if (!shell.launched)
+			{
+				DrawCube(
+					Vector3{ shell.pos.x, shell.pos.y + 0.12f, shell.pos.z },
+					0.46f, 0.24f, 0.46f,
+					Color{ 36, 36, 44, 255 });
+				DrawSphereEx(
+					Vector3{ shell.pos.x, shell.pos.y + 0.40f, shell.pos.z },
+					0.22f, 6, 8, shell.color);
+				continue;
+			}
+
+			if (!shell.bursting)
+			{
+				for (int i = 4; i >= 1; --i)
+				{
+					const float fade = 1.0f - static_cast<float>(i) / 5.0f;
+					const Vector3 p = Vector3Subtract(shell.pos, Vector3Scale(shell.vel, 0.045f * static_cast<float>(i)));
+					DrawSphereEx(p, 0.10f + 0.08f * fade, 5, 6, shell.color);
+				}
+				DrawSphereEx(shell.pos, shell.highBurst ? 0.45f : 0.28f, 6, 8, shell.color);
+				continue;
+			}
+
+			if (shell.burstAge < 0.14f)
+			{
+				DrawSphereEx(shell.burstPos, shell.highBurst ? 0.9f : 0.40f, 6, 8, Color{ 255, 255, 240, 255 });
+			}
+			const float sparkR = shell.highBurst ? 0.38f : 0.16f;
+			for (const FireworkSpark& spark : shell.sparks)
+			{
+				if (spark.life <= 0.0f || spark.duration <= 0.0f)
+				{
+					continue;
+				}
+				const float u = spark.life / spark.duration;
+				if (u < 0.15f)
+				{
+					continue;
+				}
+				DrawSphereEx(spark.pos, sparkR * (0.55f + 0.45f * u), 5, 6, shell.color);
+			}
+		}
+	}
+}
+
 void MainState::HandleDebugKeys()
 {
+	// Ctrl+Shift+R: save/load round-trip check (Saves/roundtrip_report.txt).
+	if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) &&
+		(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) && IsKeyPressed(KEY_R))
+	{
+		std::string reason;
+		if (!IsSaveLoadAllowed())
+		{
+			AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+		}
+		else if (!CanSaveNow(reason))
+		{
+			AddConsoleString("Round-trip check: can't save right now - " + reason, YELLOW);
+		}
+		else
+		{
+			AddConsoleString("Round-trip check: saving and loading back...", WHITE);
+			m_roundTripCheckPending = true;
+		}
+		return;
+	}
+
 	if (IsKeyPressed(KEY_F1))
 		g_StateMachine->PushState(STATE_SHAPEEDITORSTATE, false);
 
@@ -1015,7 +1333,7 @@ void MainState::HandleDebugKeys()
 		}
 	}
 
-	if (IsKeyPressed(KEY_F7))
+	if (IsKeyPressed(KEY_F7) && m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX)
 	{
 		m_allowMovingStaticObjects = !m_allowMovingStaticObjects;
 		AddConsoleString(m_allowMovingStaticObjects
@@ -1060,6 +1378,13 @@ void MainState::HandleDebugKeys()
 	{
 		g_LuaDebug = !g_LuaDebug;
 		AddConsoleString(g_LuaDebug ? "Lua debug mode ENABLED" : "Lua debug mode DISABLED");
+	}
+
+	// Drop a shell on the ground under the camera. It launches after the fuse.
+	// F9 is the engine's bounding-box toggle.
+	if (IsKeyPressed(KEY_F2))
+	{
+		PlaceTestFirework();
 	}
 
 	if (IsKeyPressed(KEY_F10))
@@ -1297,6 +1622,28 @@ void MainState::HandleGameKeys()
 	}
 }
 
+// What can be picked up and dragged in the world without hack moving, as in
+// U7 and Exult: things with a weight (WGTVOL), and dead bodies. Not living
+// NPCs, scenery, fixtures such as doors, or eggs.
+static bool CanDragInWorld(const U7Object* obj)
+{
+	if (!obj)
+		return false;
+	switch (obj->m_UnitType)
+	{
+		case U7Object::UnitTypes::UNIT_TYPE_NPC:
+		case U7Object::UnitTypes::UNIT_TYPE_MONSTER:
+			return obj->IsDeathStatus();
+		case U7Object::UnitTypes::UNIT_TYPE_STATIC:
+		case U7Object::UnitTypes::UNIT_TYPE_EGG:
+			return false;
+		default:
+			break;
+	}
+	const int shape = obj->m_ObjectType;
+	return shape >= 0 && shape < 1024 && g_isObjectMoveable[shape] != 0;
+}
+
 void MainState::HandleObjectDrag()
 {
 	if (!g_InputSystem->IsLButtonDown())
@@ -1332,8 +1679,7 @@ void MainState::HandleObjectDrag()
 			g_selectedFrame = g_objectUnderMousePointer->m_shapeData->m_frame;
 		}
 
-		if (!m_allowMovingStaticObjects &&
-			g_objectUnderMousePointer->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_STATIC)
+		if (!HackMoveEnabled() && !CanDragInWorld(g_objectUnderMousePointer))
 		{
 			m_worldDragPressIgnored = true;
 			return;
@@ -2659,20 +3005,229 @@ void MainState::DrawObjectInfoTooltip()
 
 void MainState::EnqueueSchedulePathRequest(int npcID, Vector3 start, Vector3 dest)
 {
-	SchedulePathRequest req;
-	req.npcID = npcID;
-	req.start = start;
-	req.dest = dest;
+	(void)start;  // planned from wherever the NPC stands when its turn comes
+	auto itNpc = g_NPCData.find(npcID);
+	if (itNpc == g_NPCData.end() || !itNpc->second)
+		return;
+	U7Object* npc = GetObjectFromID(itNpc->second->m_objectID);
+	if (npc)
+		EnqueueNpcPathRequest(npc, dest, /*activity=*/false, /*continuation=*/false);
+}
 
+int MainState::EnqueueNpcPathRequest(U7Object* npc, Vector3 dest, bool activity, bool continuation)
+{
+	if (!npc)
+		return 0;
+
+	const int requestId = m_nextNpcPathRequestId++;
+	if (m_nextNpcPathRequestId <= 0)
+		m_nextNpcPathRequestId = 1;
+
+	if (!continuation)
+	{
+		npc->m_pathLegs = 0;
+		npc->m_npcRepathCount = 0;
+		npc->LeaveFurnitureToward(dest);
+	}
+	npc->m_pathFinalGoal = dest;
+	npc->m_pathIsActivity = activity;
+	npc->m_pathIsPartial = false;
+	npc->m_pathWaypoints.clear();
+	npc->m_currentWaypointIndex = 0;
+	npc->m_isMoving = false;
+	npc->m_pathfindingPending = true;
+	if (activity)
+		npc->m_isSchedulePath = false;
+	// Any older request for this NPC is now stale.
+	++npc->m_pathRequestSerial;
+
+	SchedulePathRequest req;
+	req.npcID = npc->m_NPCID;
+	req.objectId = npc->m_ID;
+	req.serial = npc->m_pathRequestSerial;
+	req.activity = activity;
+	req.requestId = requestId;
+	req.start = npc->GetPos();
+	req.dest = dest;
 	{
 		std::lock_guard<std::mutex> lk(m_scheduleMutex);
 		m_schedulePathQueue.push_back(std::move(req));
 	}
-	m_scheduleCv.notify_one();
+	m_pendingNpcPathRequestIds.insert(requestId);
+	return requestId;
+}
+
+bool MainState::IsNpcPathRequestDone(int requestId) const
+{
+	return m_pendingNpcPathRequestIds.find(requestId) == m_pendingNpcPathRequestIds.end();
+}
+
+void MainState::ProcessNpcPathQueue(double budgetMs)
+{
+	const double t0 = GetTime();
+	int processed = 0;
+
+	for (;;)
+	{
+		// Always plan at least one request per frame so the queue drains.
+		if (processed > 0 && (GetTime() - t0) * 1000.0 >= budgetMs)
+			break;
+
+		SchedulePathRequest req;
+		{
+			std::lock_guard<std::mutex> lk(m_scheduleMutex);
+			if (m_schedulePathQueue.empty())
+				break;
+			req = std::move(m_schedulePathQueue.front());
+			m_schedulePathQueue.pop_front();
+		}
+
+		SchedulePathResult result;
+		result.npcID = req.npcID;
+		result.objectId = req.objectId;
+		result.serial = req.serial;
+		result.activity = req.activity;
+		result.requestId = req.requestId;
+		result.dest = req.dest;
+
+		U7Object* npc = GetObjectFromID(req.objectId);
+		const bool current = npc && !npc->GetIsDead() && npc->m_pathRequestSerial == req.serial;
+		if (current && g_pathfindingSystem)
+		{
+			// Plan from where the NPC stands now, not where it stood when queued.
+			bool partial = false;
+			result.path = g_pathfindingSystem->FindNpcPath(npc->GetPos(), req.dest, npc, partial);
+			result.success = !result.path.empty();
+			result.partial = partial;
+			++processed;
+
+			if (!result.success)
+			{
+				const auto& d = g_pathfindingSystem->m_lastPathDiag;
+				result.closestDist = d.closestDistToGoal;
+				result.closestX = d.closestX;
+				result.closestZ = d.closestZ;
+				result.startX = d.startX;
+				result.startZ = d.startZ;
+				result.goalX = d.goalX;
+				result.goalZ = d.goalZ;
+				std::ostringstream ss;
+				ss << "start=(" << d.startX << "," << d.startZ << ")"
+				   << " goal=(" << d.goalX << "," << d.goalZ << ") walkable=" << (d.goalWalkable ? "Y" : "N")
+				   << " nodes=" << d.nodesExplored << "/" << d.nodeBudget
+				   << (d.hitNodeBudget ? " BUDGET" : "")
+				   << " closest=" << d.closestDistToGoal << " @(" << d.closestX << "," << d.closestZ << ")";
+				result.failReason = ss.str();
+			}
+		}
+
+		std::lock_guard<std::mutex> lk(m_resultMutex);
+		m_scheduleResults.push_back(std::move(result));
+	}
+}
+
+void MainState::ApplyNpcPathResults()
+{
+	for (;;)
+	{
+		SchedulePathResult res;
+		{
+			std::lock_guard<std::mutex> lk(m_resultMutex);
+			if (m_scheduleResults.empty())
+				break;
+			res = std::move(m_scheduleResults.front());
+			m_scheduleResults.pop_front();
+		}
+		++m_resultsAppliedThisSecond; // telemetry
+		m_pendingNpcPathRequestIds.erase(res.requestId);
+
+		U7Object* npc = GetObjectFromID(res.objectId);
+		// Superseded by a newer request (schedule change, new activity walk).
+		if (!npc || npc->m_pathRequestSerial != res.serial)
+			continue;
+
+		if (res.success)
+		{
+			npc->ApplyPathWaypoints(std::move(res.path));
+			npc->m_pathIsPartial = res.partial && !npc->m_pathWaypoints.empty();
+			npc->m_pathIsActivity = res.activity;
+			++npc->m_pathLegs;
+			if (!res.activity)
+				npc->m_isSchedulePath = !npc->m_pathWaypoints.empty();
+			if (g_pathfindingSystem && g_pathfindingSystem->GetFrozenSearchObjectId() == npc->m_ID)
+				g_pathfindingSystem->ClearFrozenSearchGraph();
+
+			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+				std::to_string(res.npcID) + " walking to (" +
+				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
+				") waypoints=" + std::to_string(npc->m_pathWaypoints.size()) +
+				(npc->m_pathIsPartial ? " (leg " + std::to_string(npc->m_pathLegs) + ")" : ""));
+		}
+		else
+		{
+			// No way there: stand still. Schedule walks retry (NPCUpdate) and
+			// give up after a few failures; activity walks report back to Lua.
+			if (!res.activity)
+				++npc->m_schedulePathFailures;
+			npc->StopNpcWalk(false);
+			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+				std::to_string(res.npcID) + " has no path to (" +
+				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) + ")" +
+				(res.failReason.empty() ? "" : (" | " + res.failReason)));
+		}
+	}
+}
+
+// Original roof cut (Exult Map_chunk::is_roof + set_above_main_actor): the roof
+// is the lowest thing over the Avatar's tile from 4 lifts above his feet
+// upward, and it and everything above it are not drawn. Under open sky
+// everything is drawn. Returns the cutoff for ApplyObjectDrawVisibility
+// (objects with a base above it are hidden).
+static float FindRoofCutoff(U7Object* avatar)
+{
+	constexpr float kNoRoof = 16.0f;
+	if (!avatar || !g_pathfindingSystem)
+		return kNoRoof;
+
+	const int tx = static_cast<int>(floorf(avatar->m_Pos.x));
+	const int tz = static_cast<int>(floorf(avatar->m_Pos.z));
+	const float roofBand = floorf(avatar->m_Pos.y + 0.001f) + 4.0f;
+	float roof = 1e9f;
+	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
+	{
+		U7Object* o = ov.obj;
+		if (!o || o == avatar || o->m_isContained || o->GetIsDead())
+			continue;
+		const float top = PathfindingSystem::GetObjectSurfaceY(o);
+		if (top <= roofBand)
+			continue;
+		roof = std::min(roof, std::max(o->m_Pos.y, roofBand));
+	}
+	return roof < 1e8f ? roof - 0.001f : kNoRoof;
+}
+
+void MainState::RunPendingRoundTripCheck()
+{
+	m_roundTripCheckPending = false;
+
+	// Same clean-up as a load from the Save/Load screen: nothing may still point
+	// at objects the load replaces.
+	if (g_gumpManager)
+		g_gumpManager->CloseAllGumps();
+	ClearBarks();
+	g_objectUnderMousePointer = nullptr;
+	g_doubleClickedObject = nullptr;
+
+	std::string summary;
+	const int differences = GameSerializer::RunRoundTripCheck(summary);
+	AddConsoleString(summary, differences == 0 ? GREEN : (differences < 0 ? RED : YELLOW));
 }
 
 void MainState::Update()
 {
+	if (m_roundTripCheckPending)
+		RunPendingRoundTripCheck();
+
 	// Decrement error cursor frame counter
 	if (m_errorCursorFramesRemaining > 0)
 	{
@@ -2702,14 +3257,6 @@ void MainState::Update()
 		m_sandboxHelpScreen->m_Active = false;
 	}
 
-	int camTileX = (int)g_camera.target.x;
-	int camTileZ = (int)g_camera.target.z;
-	if (camTileX < 0) camTileX = 0;
-	if (camTileX >= 3072) camTileX = 3071;
-	if (camTileZ < 0) camTileZ = 0;
-	if (camTileZ >= 3072) camTileZ = 3071;
-	unsigned short currentTargetTile = g_World[camTileZ][camTileX];
-	currentTargetTile = currentTargetTile & 0x3ff; // We just need the shape, not the frame.
 	U7Object* avatarForCutoff = (g_Player ? g_Player->GetAvatarObject() : nullptr);
 
 	// Dungeon view: avatar under a mountain-top ceiling (Exult in_dungeon + skip_above).
@@ -2735,21 +3282,29 @@ void MainState::Update()
 			// Skip drawing at and above the mountain ceiling (tops + surface world above).
 			// Slightly under ceiling so y == ceiling (mountain tops) fail the y > cutoff test.
 			m_heightCutoff = dungeonCeilingY - 0.001f;
-		}
-		else if (currentTargetTile == 0 || currentTargetTile == 5 || currentTargetTile == 17 || currentTargetTile == 18 ||
-			currentTargetTile == 21 || currentTargetTile == 23 || currentTargetTile == 27 || currentTargetTile == 47 ||
-			// Cavefloors 49-63 (only shape 5 was listed before)
-			(currentTargetTile >= 49 && currentTargetTile <= 63) ||
-			currentTargetTile >= 149)
-		{
-			float avatarY = avatarForCutoff ? avatarForCutoff->m_Pos.y : 0.0f;
-			if (avatarY < 3.5f) m_heightCutoff = 4.0f;
-			else if (avatarY < 11.0f) m_heightCutoff = 10.0f;
-			else m_heightCutoff = 16.0f;
+			m_buildingCutoffGroup = -1;
+			m_buildingCutoff = 16.0f;
 		}
 		else
 		{
+			// Only the building the Avatar is in loses its upper storeys and roof
+			// (every tile of it, across chunks; see GetViewGroupAt); everything
+			// else is drawn whole. First person keeps buildings whole.
 			m_heightCutoff = 16.0f;
+			m_buildingCutoffGroup = -1;
+			m_buildingCutoff = 16.0f;
+			if (!g_firstPersonEnabled && g_pathfindingSystem)
+			{
+				const int ax = static_cast<int>(floorf(avatarForCutoff->m_Pos.x));
+				const int az = static_cast<int>(floorf(avatarForCutoff->m_Pos.z));
+				const int group = g_pathfindingSystem->GetViewGroupAt(ax, az);
+				const float cutoff = FindRoofCutoff(avatarForCutoff);
+				if (group >= 0 && cutoff < 16.0f)
+				{
+					m_buildingCutoffGroup = group;
+					m_buildingCutoff = cutoff;
+				}
+			}
 		}
 	}
 
@@ -2785,193 +3340,13 @@ void MainState::Update()
 		m_numberofDrawnObjects = 0;
 		m_numberofObjectsPassingFirstCheck = 0;
 
-		// Apply any completed paths from the background worker
+		// NPC walks: plan queued requests on the main thread (no worker thread
+		// reading the world while it changes), then hand results to their NPCs.
+		// While the screen is still black at game start there is time to spare.
+		if (!m_paused)
 		{
-			// Measure time spent applying results this frame (helps identify main-thread stall)
-			float applyStart = GetTime();
-			std::lock_guard<std::mutex> resLock(m_resultMutex);
-
-			int processed = 0;
-
-			// Adaptive budget: reduce work if frame time is high to avoid visible stalls.
-			float frameTime = g_Engine->LastFrameInSeconds(); // current frame delta
-			int budget = m_schedulePathBudgetPerFrame; // baseline
-			if (frameTime > 0.033f)            // worse than ~30 FPS
-				budget = 1;
-			else if (frameTime > 0.020f)       // between ~30-50 FPS
-				budget = std::max(1, m_schedulePathBudgetPerFrame / 3);
-			else                                // ~60 FPS or better
-				budget = m_schedulePathBudgetPerFrame;
-
-			// Always allow at least one result per frame
-			budget = std::max(1, budget);
-
-			while (!m_scheduleResults.empty() && processed < budget)
-			{
-				auto res = std::move(m_scheduleResults.front());
-				m_scheduleResults.pop_front();
-				++processed;
-				++m_resultsAppliedThisSecond; // telemetry
-
-				// Validate NPC & object
-				auto itNpc = g_NPCData.find(res.npcID);
-				if (itNpc == g_NPCData.end() || !itNpc->second) continue;
-				int objId = itNpc->second->m_objectID;
-				auto itObj = g_objectList.find(objId);
-				if (itObj == g_objectList.end() || !itObj->second) continue;
-				U7Object* npcObj = itObj->second.get();
-
-				if (res.success && !res.path.empty())
-				{
-					// Stand up / leave chair before applying the path so they don't
-					// spend a beat colliding with furniture on the seat tile.
-					// (Often already cleared when the schedule path was enqueued.)
-					const bool wasPosed = npcObj->IsSittingPose() || npcObj->IsSleepingPose();
-					if (wasPosed || npcObj->GetFurnitureObjectId() >= 0)
-						npcObj->ClearOverrideFrame(&res.dest);
-
-					// Assign waypoints computed by worker. If they were still seated
-					// when this result arrived, the worker path started from the seat
-					// — repath from the new stand tile so the first step is clean.
-					if (wasPosed && g_pathfindingSystem)
-					{
-						npcObj->m_pathWaypoints = g_pathfindingSystem->FindFastPath(
-							npcObj->GetPos(), res.dest, npcObj, PathCallerTag::ScheduleFast);
-						if (npcObj->m_pathWaypoints.empty())
-							npcObj->m_pathWaypoints = std::move(res.path);
-					}
-					else
-					{
-						npcObj->m_pathWaypoints = std::move(res.path);
-					}
-					npcObj->m_pathfindingPending = false;
-					npcObj->m_isSchedulePath = true;
-					if (g_pathfindingSystem && g_pathfindingSystem->GetFrozenSearchObjectId() == objId)
-						g_pathfindingSystem->ClearFrozenSearchGraph();
-					// Commit schedule slot only on success so failures can retry.
-					if (npcObj->m_pendingScheduleTime >= 0)
-						npcObj->m_lastSchedule = npcObj->m_pendingScheduleTime;
-					npcObj->m_pendingScheduleTime = -1;
-
-					// Determine starting index (mirror PathfindToDest logic)
-					if (npcObj->m_pathWaypoints.size() > 1)
-						npcObj->m_currentWaypointIndex = 1;
-					else
-						npcObj->m_currentWaypointIndex = 0;
-
-					// Skip waypoints that match current XZ (common after unstick).
-					while (npcObj->m_currentWaypointIndex < static_cast<int>(npcObj->m_pathWaypoints.size()) &&
-						(int)npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex].x == (int)npcObj->m_Pos.x &&
-						(int)npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex].z == (int)npcObj->m_Pos.z)
-					{
-						npcObj->m_currentWaypointIndex++;
-					}
-
-					if (npcObj->m_currentWaypointIndex >= 0 && npcObj->m_currentWaypointIndex < static_cast<int>(npcObj->m_pathWaypoints.size()))
-					{
-						npcObj->SetDest(npcObj->m_pathWaypoints[npcObj->m_currentWaypointIndex]);
-						npcObj->m_isMoving = true;
-					}
-
-					NPCDebugPrint("Schedule: NPC " + std::to_string(res.npcID) + " assigned path to (" +
-						std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
-						") len=" + std::to_string(npcObj->m_pathWaypoints.size()) + " (background)");
-				}
-				else
-				{
-					// No path found: stay put and retry (do not commit m_lastSchedule).
-					npcObj->m_pathWaypoints.clear();
-					npcObj->m_currentWaypointIndex = 0;
-					npcObj->m_isMoving = false;
-					npcObj->m_isSchedulePath = false;
-					npcObj->m_pathfindingPending = false;
-					npcObj->SetDest(npcObj->m_Pos);
-					// F10: freeze A* visited graph when this is the sticky-selected unit.
-					// Only capture once so schedule retries don't thrash/realloc the overlay.
-					if (g_pathfindingSystem && m_showPathfindingDebug &&
-						m_pathDebugNpcObjectId == objId && !res.visitedKeys.empty() &&
-						!(g_pathfindingSystem->GetFrozenSearchObjectId() == objId &&
-						  g_pathfindingSystem->HasFrozenSearchGraph()))
-					{
-						g_pathfindingSystem->FreezeFailedSearchGraph(objId, res.visitedKeys,
-							res.startX, res.startZ,
-							res.goalX, res.goalZ, res.closestX, res.closestZ);
-						AddConsoleString("Path debug: froze A* visited graph (" +
-							std::to_string(res.visitedKeys.size()) + " nodes) for id " +
-							std::to_string(objId) + " closest=(" +
-							std::to_string(res.closestX) + "," + std::to_string(res.closestZ) +
-							") goal=(" + std::to_string(res.goalX) + "," +
-							std::to_string(res.goalZ) + ")", ORANGE);
-					}
-					NPCDebugPrint("Schedule: NPC " + std::to_string(res.npcID) + " had no path to (" +
-						std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
-						") — staying put, will retry"
-						+ (res.failReason.empty() ? "" : (" | " + res.failReason)));
-
-					// Near-miss: dump walkability + overlapping objects along closest→goal.
-					if (res.closestDist <= 16.0f && g_pathfindingSystem)
-					{
-												NPCDebugPrint("PathApproachStrip npc=" + std::to_string(res.npcID) +
-							" from closest=(" + std::to_string(res.closestX) + "," + std::to_string(res.closestZ) +
-							") to goal=(" + std::to_string(res.goalX) + "," + std::to_string(res.goalZ) + ")");
-
-						int x0 = res.closestX, z0 = res.closestZ;
-						int x1 = res.goalX, z1 = res.goalZ;
-						const int dx = abs(x1 - x0), dz = abs(z1 - z0);
-						const int sx = x0 < x1 ? 1 : -1;
-						const int sz = z0 < z1 ? 1 : -1;
-						int err = dx - dz;
-						int x = x0, z = z0;
-						int guard = 0;
-						while (guard++ < 64)
-						{
-							const bool cacheOk = g_pathfindingSystem->GetCachedGroundWalkable(x, z);
-							const bool liveOk = g_pathfindingSystem->EvaluateTileWalkable(x, z, 0.0f);
-							std::ostringstream line;
-							line << "  tile=(" << x << "," << z << ") cache=" << (cacheOk ? "Y" : "N")
-								 << " live=" << (liveOk ? "Y" : "N");
-							auto ov = g_pathfindingSystem->GetOverlappingObjects(x, z);
-							if (ov.empty())
-								line << " objs=(none)";
-							else
-							{
-								line << " objs=";
-								for (size_t i = 0; i < ov.size(); ++i)
-								{
-									U7Object* o = ov[i].obj;
-									if (!o || !o->m_objectData)
-										continue;
-									if (i) line << "; ";
-									const int shape = o->m_shapeData ? o->m_shapeData->m_shape : -1;
-									line << "'" << o->m_objectData->m_name << "'#" << shape
-										 << " fr=" << o->m_Frame
-										 << " door=" << (o->m_objectData->m_isDoor ? 1 : 0)
-										 << " solid=" << (o->m_objectData->m_isNotWalkable ? 1 : 0)
-										 << " pos=(" << (int)floorf(o->m_Pos.x) << "," << (int)floorf(o->m_Pos.z) << ")"
-										 << " " << (int)o->m_objectData->m_width << "x" << (int)o->m_objectData->m_depth
-										 << "h" << (int)o->m_objectData->m_height;
-								}
-							}
-							NPCDebugPrint(line.str());
-
-							if (x == x1 && z == z1)
-								break;
-							const int e2 = 2 * err;
-							if (e2 > -dz) { err -= dz; x += sx; }
-							if (e2 < dx) { err += dx; z += sz; }
-						}
-					}
-				}
-			}
-
-			float applyEnd = GetTime();
-			float applyMs = (applyEnd - applyStart) * 1000.0f;
-			// Optionally log heavy apply cost (only if > 10ms to avoid noise)
-			if (applyMs > 10.0f)
-			{
-				DebugPrint("MAIN: apply-results took " + std::to_string(applyMs) + " ms, processed=" + std::to_string(processed));
-			}
-			// leave remainder for next frame if any
+			ProcessNpcPathQueue(m_awaitingInitialScheduleSettle ? 40.0 : 4.0);
+			ApplyNpcPathResults();
 		}
 
 		// Interest spheres (Option A): only sim-tick objects near players / camera.
@@ -3029,10 +3404,35 @@ void MainState::Update()
 				}
 			}
 
+			// Every NPC in the world is simulated every frame, near a player or not:
+			// schedules and walks keep running everywhere (and multiplayer needs
+			// the whole world live). NPCs already listed above are skipped below.
+			for (const auto& [npcId, npcData] : g_NPCData)
+			{
+				(void)npcId;
+				if (!npcData || npcData->m_objectID < 0)
+				{
+					continue;
+				}
+				U7Object* npc = GetObjectFromID(npcData->m_objectID);
+				if (!npc || npc->m_isContained || npc->GetIsDead())
+				{
+					continue;
+				}
+				interestSnapshot.push_back(npc);
+			}
+
 			for (U7Object* object : interestSnapshot)
 			{
 				// Object may have been destroyed mid-pass (rare); skip null/dead.
 				if (!object || object->GetIsDead())
+				{
+					continue;
+				}
+
+				// Already updated this frame (an NPC in an interest chunk is listed twice).
+				if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC &&
+					object->m_lastInterestUpdateFrame == g_CurrentUpdate)
 				{
 					continue;
 				}
@@ -3054,7 +3454,7 @@ void MainState::Update()
 				{
 					continue;
 				}
-				ApplyObjectDrawVisibility(object, m_heightCutoff);
+				ApplyObjectDrawVisibility(object, m_heightCutoff, m_buildingCutoffGroup, m_buildingCutoff);
 				++g_interestObjectsUpdated;
 			}
 		}
@@ -3181,6 +3581,11 @@ void MainState::Update()
 		}
 	}
 
+	if (g_Engine)
+	{
+		UpdateTestFireworks(g_Engine->LastFrameInSeconds());
+	}
+
 	if (m_showObjects)
 	{
 		UpdatePoolAmbientSounds();
@@ -3275,15 +3680,25 @@ void MainState::Update()
 
 		constexpr int kQuietFramesNeeded = 3;
 		constexpr float kTimeoutSec = 5.0f;
-		if (m_initialScheduleQuietFrames >= kQuietFramesNeeded
-			|| m_initialScheduleTimeout >= kTimeoutSec)
+		const bool scheduleReady = m_initialScheduleQuietFrames >= kQuietFramesNeeded
+			|| m_initialScheduleTimeout >= kTimeoutSec;
+		// Keep the wash up for at least three seconds, and longer if schedules
+		// are still settling, so the world does not pop in early.
+		const bool plasmaReady = m_newGamePlasmaUntil <= 0.0 || GetTime() >= m_newGamePlasmaUntil;
+		if (scheduleReady && plasmaReady)
 		{
 			m_awaitingInitialScheduleSettle = false;
+			m_newGamePlasmaUntil = 0.0;
+			EndBusyFrame();
 			m_fadeState = FadeState::FADE_IN;
 			m_fadeDuration = 1.5f;
 			m_fadeTime = 1.5f;
 			m_currentFadeAlpha = 255;
 			g_SoundSystem->PlayMusic(BuildU7MusicPath(35));
+		}
+		else if (m_newGamePlasmaUntil > 0.0)
+		{
+			PumpBusyFrame();
 		}
 	}
 
@@ -3326,93 +3741,6 @@ void MainState::Update()
 	// }
 
 	UpdateObjectInfoTooltip();
-}
-
-void MainState::PathfindingWorkerLoop()
-{
-	// Worker loop: wait for requests, compute path using PathfindingSystem, post results.
-	while (true)
-	{
-		SchedulePathRequest req;
-		bool haveRequest = false;
-		{
-			std::unique_lock<std::mutex> lk(m_scheduleMutex);
-			m_scheduleCv.wait(lk, [&]() { return !m_schedulePathQueue.empty() || !m_pathfinderRunning; });
-
-			if (!m_pathfinderRunning && m_schedulePathQueue.empty())
-				return; // shutdown requested and no work left
-
-			if (!m_schedulePathQueue.empty())
-			{
-				req = std::move(m_schedulePathQueue.front());
-				m_schedulePathQueue.pop_front();
-				haveRequest = true;
-			}
-		}
-
-		if (!haveRequest)
-			continue;
-
-		// Compute path off the main thread.
-		std::vector<Vector3> path;
-		bool success = false;
-		try
-		{
-			if (g_pathfindingSystem)
-			{
-				U7Object* agent = nullptr;
-				auto itNpc = g_NPCData.find(req.npcID);
-				if (itNpc != g_NPCData.end() && itNpc->second)
-				{
-					auto itObj = g_objectList.find(itNpc->second->m_objectID);
-					if (itObj != g_objectList.end() && itObj->second)
-						agent = itObj->second.get();
-				}
-
-				// Exult Fast A* for schedule destinations (tight max_cost, current floor).
-				path = g_pathfindingSystem->FindFastPath(req.start, req.dest, agent,
-					PathCallerTag::ScheduleFast);
-				success = !path.empty();
-			}
-		}
-		catch (...)
-		{
-			success = false;
-			path.clear();
-		}
-
-		SchedulePathResult result;
-		result.npcID = req.npcID;
-		result.path = std::move(path);
-		result.success = success;
-		result.dest = req.dest;
-		if (!success && g_pathfindingSystem)
-		{
-			const auto& d = g_pathfindingSystem->m_lastPathDiag;
-			result.closestDist = d.closestDistToGoal;
-			result.closestX = d.closestX;
-			result.closestZ = d.closestZ;
-			result.startX = d.startX;
-			result.startZ = d.startZ;
-			result.goalX = d.goalX;
-			result.goalZ = d.goalZ;
-			result.visitedKeys = g_pathfindingSystem->CopyVisitedKeys();
-			std::ostringstream ss;
-			ss << "start=(" << d.startX << "," << d.startZ << ") walkable=" << (d.startWalkable ? "Y" : "N")
-			   << " goal=(" << d.goalX << "," << d.goalZ << ") walkable=" << (d.goalWalkable ? "Y" : "N")
-			   << " manhattan=" << d.manhattan
-			   << " nodes=" << d.nodesExplored << "/" << d.nodeBudget
-			   << (d.hitNodeBudget ? " BUDGET" : "")
-			   << " closest=" << d.closestDistToGoal << " @(" << d.closestX << "," << d.closestZ << ")"
-			   << " visited=" << result.visitedKeys.size();
-			result.failReason = ss.str();
-		}
-
-		{
-			std::lock_guard<std::mutex> lk(m_resultMutex);
-			m_scheduleResults.push_back(std::move(result));
-		}
-	}
 }
 
 void MainState::OpenGump(int id)
@@ -3545,14 +3873,47 @@ void MainState::OpenStatsGump(int npcId)
 	g_gumpManager->AddGump(statsGump);
 }
 
+bool MainState::CanSaveNow(std::string& outReason) const
+{
+	if (m_introScriptRunning)
+	{
+		outReason = "the opening is still playing";
+		return false;
+	}
+	if (!g_allowInput)
+	{
+		outReason = "a scene is playing";
+		return false;
+	}
+	if (g_Player && g_Player->GetAvatarObject() && g_Player->GetAvatarObject()->IsInUsecodeScript())
+	{
+		outReason = "the Avatar is busy";
+		return false;
+	}
+	outReason.clear();
+	return true;
+}
+
 void MainState::OpenLoadSaveGump()
 {
+	if (!IsSaveLoadAllowed())
+	{
+		AddConsoleString("Saving and loading are disabled in Sandbox mode.", YELLOW);
+		return;
+	}
 	Log("MainState::OpenLoadSaveGump - Pushing load/save state");
 	g_StateMachine->PushState(STATE_LOADSAVESTATE);
 }
 
 void MainState::Draw()
 {
+	// New-game moongate. The world fade-in starts once this hold ends.
+	if (m_newGamePlasmaUntil > 0.0)
+	{
+		DrawBusyWash();
+		return;
+	}
+
 	// Legacy stencil outlines need the default framebuffer (RenderTextures often
 	// lack a working stencil). Screen-space / pixelated modes use a world RT.
 	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
@@ -3562,7 +3923,7 @@ void MainState::Draw()
 	// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
 	ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
 
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 
 	// FP-only sky fill + high cloud billboards behind terrain (Weather 07).
 	if (g_WeatherSystem)
@@ -3609,7 +3970,7 @@ void MainState::Draw()
 			// Prefer the Avatar's floor so indoor drops don't jump onto roofs /
 			// upper stories (same idea as click-to-walk surface selection).
 			// F7 hack moving: ignore floor band so you can place on any story.
-			const bool hackMove = m_allowMovingStaticObjects;
+			const bool hackMove = HackMoveEnabled();
 			U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
 			float preferY = 0.0f;
 			if (avatar)
@@ -4166,6 +4527,8 @@ void MainState::Draw()
 
 	DrawGroundSpellTargetMarker();
 
+	DrawTestFireworks();
+
 	EndMode3D();
 
 	if (worldToRT)
@@ -4494,6 +4857,7 @@ void MainState::SetupGame()
 
 void MainState::RebuildWorldFromLoadedData()
 {
+	const double rebuildStart = GetTime();
 	Log("MainState::RebuildWorldFromLoadedData - Rebuilding world after load");
 
 	// ---- OnLoadReset: clear transient runtime state ----
@@ -4506,6 +4870,19 @@ void MainState::RebuildWorldFromLoadedData()
 		std::lock_guard<std::mutex> lk(m_scheduleMutex);
 		m_schedulePathQueue.clear();
 	}
+	{
+		std::lock_guard<std::mutex> lk(m_resultMutex);
+		m_scheduleResults.clear();
+	}
+	m_pendingNpcPathRequestIds.clear();
+	// Party follow starts over around the loaded Avatar.
+	m_partyFollowState.clear();
+	m_avatarTrail.Clear();
+	m_partyFacing = -1;
+	m_partyAnchorX = INT_MIN;
+	m_partyAnchorZ = INT_MIN;
+	m_partyGoalsMembers.clear();
+	m_partyGoals.clear();
 	// Pending NPC path flags were cleared on objects during LoadFromJson; double-clear paths.
 	for (auto& [id, obj] : g_objectList)
 	{
@@ -4539,10 +4916,22 @@ void MainState::RebuildWorldFromLoadedData()
 	// BUT skip contained objects (they're in inventories, not in the world).
 	// SetPos refreshes bbox/center and re-registers via UpdateObjectChunk (which also
 	// ensures membership when the chunk index did not change — critical after a full clear).
+	// Pathfinding is off here: one SetPos used to refresh a 9x9 around every wall,
+	// which is a full rebake done thousands of times. Bake the walk map once below.
+	int worldTotal = 0;
+	for (const auto& [id, obj] : g_objectList)
+	{
+		if (obj && !obj->m_isContained)
+			++worldTotal;
+	}
+
 	int staticCount = 0;
 	int dynamicCount = 0;
 	int containedCount = 0;
 	int npcCount = 0;
+	int placed = 0;
+	const double placeStart = GetTime();
+	PresentBusyFrame("Placing objects... 0 / " + std::to_string(worldTotal));
 	for (auto& [id, obj] : g_objectList)
 	{
 		if (obj != nullptr)
@@ -4560,24 +4949,35 @@ void MainState::RebuildWorldFromLoadedData()
 				else
 					dynamicCount++;
 
-				obj->SetPos(obj->m_Pos);
+				obj->SetPos(obj->m_Pos, false);
+				++placed;
+				if ((placed & 63) == 0)
+				{
+					PumpBusyFrame("Placing objects... " + std::to_string(placed) + " / " + std::to_string(worldTotal));
+				}
 			}
 		}
 	}
+	const int placeMs = static_cast<int>((GetTime() - placeStart) * 1000.0 + 0.5);
 	Log("MainState::RebuildWorldFromLoadedData - Assigned to chunks: " + std::to_string(staticCount) + " static, " + std::to_string(dynamicCount) + " objects, " + std::to_string(npcCount) + " NPCs, " + std::to_string(containedCount) + " contained (skipped)");
 
 	RestackGlassCounterDisplays();
 
+	int walkMs = 0;
+	int roofMs = 0;
 	// Rebuild roof groups / interior map against the restored object list.
+	// One ground-cost bake covers doors and crates that moved since the map build.
 	if (g_pathfindingSystem)
 	{
+		PresentBusyFrame("Building walk map...");
+		const double walkStart = GetTime();
+		g_pathfindingSystem->PopulateGroundCostMap();
+		walkMs = static_cast<int>((GetTime() - walkStart) * 1000.0 + 0.5);
+
+		PresentBusyFrame("Building roofs...");
+		const double roofStart = GetTime();
 		g_pathfindingSystem->BuildChunkBuildingData();
-		// Refresh walkability around avatar (doors/items may have moved vs pristine world).
-		if (g_Player && g_Player->GetAvatarObject())
-		{
-			const Vector3& p = g_Player->GetAvatarObject()->GetPos();
-			NotifyPathfindingGridUpdate((int)p.x, (int)p.z, 8);
-		}
+		roofMs = static_cast<int>((GetTime() - roofStart) * 1000.0 + 0.5);
 	}
 
 	// Camera: if session restore did not set a target, snap to avatar.
@@ -4633,7 +5033,12 @@ void MainState::RebuildWorldFromLoadedData()
 		" total (" + std::to_string(finalStatic) + " static, " + std::to_string(finalObjects) +
 		" objects, " + std::to_string(finalNpcs) + " NPCs)");
 
+	const int rebuildMs = static_cast<int>((GetTime() - rebuildStart) * 1000.0 + 0.5);
+	Log("Save rebuild took " + std::to_string(rebuildMs) + " ms (place " + std::to_string(placeMs)
+		+ " ms, walk map " + std::to_string(walkMs) + " ms, roofs " + std::to_string(roofMs) + " ms)");
+
 	Log("MainState::RebuildWorldFromLoadedData - Complete");
+	EndBusyFrame();
 }
 
 void MainState::SetStatsPanelMode(StatsPanelMode mode)
@@ -5895,6 +6300,19 @@ void MainState::HandleCombatOrderKeys()
 	// Turn-Based uses Space to end turn; Hold/Automatic are RTwP-only.
 	if (m_combatMode && m_combatMode->GetStyle() == CombatStyle::TurnBased)
 		return;
+	// Manual is the only original stance the player orders. Any other stance
+	// plays out, so drop the selection. A spell being aimed keeps its caster.
+	if (m_combatMode && m_combatMode->GetStyle() == CombatStyle::Original)
+	{
+		if (!AvatarHasManualOrders())
+		{
+			if (!IsCombatSpellTargeting())
+				m_combatSelectedPartyMemberObjectId = -1;
+			return;
+		}
+		if (!IsCombatSpellTargeting())
+			SelectAvatarForOriginalOrders();
+	}
 	if (g_gumpManager && !g_gumpManager->m_GumpList.empty())
 		return;
 
@@ -6103,11 +6521,10 @@ void MainState::WriteSessionCombat(nlohmann::ordered_json& session) const
 	combat["paused"] = m_combatPaused;
 	combat["selectedPartyMember"] = m_combatSelectedPartyMemberObjectId;
 	combat["participants"] = m_combatParticipants;
-	combat["forceEnrolled"] = nlohmann::ordered_json::array();
-	for (int id : m_combatForceEnrolledIds)
-	{
-		combat["forceEnrolled"].push_back(id);
-	}
+	// Sorted, because the set's order changes from one run to the next.
+	std::vector<int> forceEnrolled(m_combatForceEnrolledIds.begin(), m_combatForceEnrolledIds.end());
+	std::sort(forceEnrolled.begin(), forceEnrolled.end());
+	combat["forceEnrolled"] = forceEnrolled;
 	if (m_combatSpellTargetingSpellId >= 0)
 	{
 		combat["spellTargetingSpellId"] = m_combatSpellTargetingSpellId;
@@ -6196,6 +6613,13 @@ void MainState::RestoreCombatEncounter(const nlohmann::ordered_json& combat)
 	{
 		const nlohmann::ordered_json mode = combat.contains("mode") ? combat["mode"] : nlohmann::ordered_json::object();
 		m_combatMode->RestoreState(*this, mode);
+	}
+	if (style == CombatStyle::Original && m_combatPaused && m_combatSpellTargetingSpellId < 0)
+	{
+		if (AvatarHasManualOrders())
+			SelectAvatarForOriginalOrders();
+		else
+			m_combatSelectedPartyMemberObjectId = -1;
 	}
 
 	if (g_combatCursor)
@@ -6305,6 +6729,8 @@ void MainState::EnterCombatMode()
 			auto itNpc = g_NPCData.find(pid);
 			if (itNpc == g_NPCData.end() || !itNpc->second)
 				continue;
+			// Exult readies the best carried weapon when an NPC enters combat.
+			ReadyBestWeapon(pid);
 			EnsureCombatParticipant(itNpc->second->m_objectID);
 		}
 	}
@@ -6377,9 +6803,42 @@ void MainState::BeginCombatFighting()
 	FireQueuedCombatSpells();
 }
 
+bool MainState::AvatarHasManualOrders() const
+{
+	if (!m_combatMode || m_combatMode->GetStyle() != CombatStyle::Original)
+		return false;
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	return avatar && avatar->m_attackMode == static_cast<int>(AttackMode::Manual);
+}
+
+void MainState::SelectAvatarForOriginalOrders()
+{
+	if (!AvatarHasManualOrders())
+		return;
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar)
+		return;
+	m_combatSelectedPartyMemberObjectId = static_cast<int>(avatar->m_ID);
+}
+
 void MainState::PauseCombatForOrders()
 {
 	m_combatPaused = true;
+	if (m_combatMode && m_combatMode->GetStyle() == CombatStyle::Original)
+	{
+		AddCombatConsoleString("Combat paused.", YELLOW);
+		if (AvatarHasManualOrders())
+		{
+			SelectAvatarForOriginalOrders();
+			AddCombatConsoleString("Press Space to fight. Companions use their combat mode. You control the Avatar.", WHITE);
+		}
+		else
+		{
+			m_combatSelectedPartyMemberObjectId = -1;
+			AddCombatConsoleString("Press Space to fight. Everyone fights on their own.", WHITE);
+		}
+		return;
+	}
 	AddCombatConsoleString("Combat paused.", YELLOW);
 	AddCombatConsoleString("Click a party member, then click an enemy or the ground to assign orders.", WHITE);
 	AddCombatConsoleString("H: Hold   A: Automatic   Spellbook: cast on any target.", WHITE);
@@ -6804,12 +7263,46 @@ void MainState::HandleCombatOrdersClick()
 
 	if (clicked && IsCombatPartyMemberObject(clicked))
 	{
+		const bool original = m_combatMode && m_combatMode->GetStyle() == CombatStyle::Original;
+		const bool orderingAvatar = clicked->m_NPCID == 0 && AvatarHasManualOrders();
+		if (original && !orderingAvatar)
+		{
+			const std::string name = clicked->m_name.empty() ? "Companion" : clicked->m_name;
+			AddCombatConsoleString(
+				name + " fights on their own (" + AttackModeName(clicked->m_attackMode) + ").",
+				SKYBLUE);
+			return;
+		}
 		m_combatSelectedPartyMemberObjectId = clicked->m_ID;
-		AddCombatConsoleString(
-			"Selected " + clicked->m_name + " (" + DescribeCombatOrder(clicked)
-			+ ") — enemy/ground, or H Hold / A Automatic.",
-			SKYBLUE);
+		if (original)
+		{
+			AddCombatConsoleString(
+				"Selected " + clicked->m_name + " — click an enemy or the ground.",
+				SKYBLUE);
+		}
+		else
+		{
+			AddCombatConsoleString(
+				"Selected " + clicked->m_name + " (" + DescribeCombatOrder(clicked)
+				+ ") — enemy/ground, or H Hold / A Automatic.",
+				SKYBLUE);
+		}
 		return;
+	}
+
+	if (m_combatMode && m_combatMode->GetStyle() == CombatStyle::Original)
+	{
+		if (!AvatarHasManualOrders())
+		{
+			if (clicked && IsCombatEnemyObject(clicked))
+			{
+				AddCombatConsoleString(
+					"The party fights on its own. Set the Avatar to manual to give orders.",
+					SKYBLUE);
+			}
+			return;
+		}
+		SelectAvatarForOriginalOrders();
 	}
 
 	if (m_combatSelectedPartyMemberObjectId < 0)
@@ -6897,174 +7390,274 @@ void MainState::ClearPartyFollowPaths()
 		member->m_isSchedulePath = false;
 		member->ClearPendingUsecode();
 	}
+	// Followers re-plan from scratch on the next update.
+	m_partyFollowState.clear();
+}
+
+bool MainState::IsWorldPosOnScreen(Vector3 pos) const
+{
+	const Vector2 s = GetWorldToScreen(Vector3{ pos.x, pos.y + 1.0f, pos.z }, g_camera);
+	return s.x >= 0.0f && s.y >= 0.0f &&
+		s.x <= (float)GetScreenWidth() && s.y <= (float)GetScreenHeight();
+}
+
+void MainState::HoldPartyFollower(U7Object* member)
+{
+	member->m_pathWaypoints.clear();
+	member->m_currentWaypointIndex = 0;
+	member->SetDest(member->GetPos());
+	member->m_isMoving = false;
+}
+
+bool MainState::PlanPartyFollowerPath(U7Object* member, const Vector3& goal)
+{
+	const Vector3 pos = member->GetPos();
+	auto xzDist = [](const Vector3& a, const Vector3& b)
+	{
+		return sqrtf((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+	};
+
+	// 1. A* to the slot. Accept it only if it really ends there; a near miss
+	//    on the wrong side of a rail or a river is how followers used to end
+	//    up walking into bridges.
+	auto path = g_pathfindingSystem->FindPath(pos, goal, member, true, PathCallerTag::AvatarParty);
+	if (!path.empty() && xzDist(path.back(), goal) <= 1.5f && fabsf(path.back().y - goal.y) <= 1.1f)
+	{
+		member->m_isSchedulePath = false;
+		member->ApplyPathWaypoints(std::move(path));
+		return true;
+	}
+
+	// 2. The Avatar's own trail: every point on it is a tile he stood on, at
+	//    the height he stood at, so it crosses bridges and gaps A* missed.
+	const auto& trail = m_avatarTrail.Points();
+	const int from = m_avatarTrail.FindNear(pos, 1.5f, 1.1f);
+	const int to = m_avatarTrail.FindNear(goal, 3.0f, 1.1f);
+	if (from < 0 || to < 0 || from == to)
+		return false;
+
+	std::vector<Vector3> waypoints;
+	waypoints.push_back(pos);
+	const int stepDir = from < to ? 1 : -1;
+	for (int i = from; ; i += stepDir)
+	{
+		waypoints.push_back(trail[i]);
+		if (i == to)
+			break;
+	}
+	if (xzDist(trail[to], goal) > 0.1f)
+		waypoints.push_back(goal);
+	member->m_isSchedulePath = false;
+	member->ApplyPathWaypoints(std::move(waypoints));
+	return !member->m_pathWaypoints.empty();
 }
 
 void MainState::MaybeUpdatePartyFollowing()
 {
-	// Continuous formation steering: each frame, retarget Dest toward a slot
-	// behind the Avatar so followers keep walking while you move (no arrive-and-stop).
-	if (!g_Player || !IsCameraLockedToAvatar() || !g_allowInput)
+	// Original party follow (partymov.c): the Avatar leads, rows of 2, 3 and 2
+	// behind, turned in quarter turns. Each follower walks a path (or the
+	// Avatar's trail) to a slot that has been checked as reachable, or stands
+	// still. Nobody walks straight at a slot that has not been checked.
+	if (!g_Player || !IsCameraLockedToAvatar() || !g_allowInput || !g_pathfindingSystem)
 		return;
 
 	U7Object* avatar = g_Player->GetAvatarObject();
-	if (!avatar) return;
+	if (!avatar)
+		return;
 
-	Vector3 avatarPos = avatar->GetPos();
+	const Vector3 avatarPos = avatar->GetPos();
+	const float now = (float)GetTime();
+	const float dt = g_Engine->LastFrameInSeconds();
 
-	Vector3 dir = avatar->m_Direction;
-	dir.y = 0.0f;
-	if (Vector3Length(dir) < 0.0001f)
+	// Anchor tile with a little hysteresis: the Avatar moves freely, and one
+	// stopped on a tile edge must not flip the whole formation back and forth.
 	{
-		Vector3 camForward = Vector3Subtract(g_camera.target, g_camera.position);
-		camForward.y = 0.0f;
-		if (Vector3Length(camForward) > 0.0001f)
-			dir = Vector3Normalize(camForward);
-		else
-			dir = Vector3{ 0.0f, 0.0f, 1.0f };
-	}
-	dir = Vector3Normalize(dir);
-	// Right relative to facing (XZ): fan companions left/right behind the Avatar.
-	Vector3 right = Vector3{ dir.z, 0.0f, -dir.x };
-
-	// Pyramid behind Avatar (companion slots only): 2, then 3, then 4, then 5...
-	// Each deeper row is wider: outer half-width = 1 + 0.5*row so the trio
-	// spreads past Iolo/Spark and the quartet past the trio.
-	auto pyramidSlot = [](int companionSlot, int& outRow, int& outIndexInRow, int& outRowWidth)
-	{
-		int remaining = companionSlot;
-		int row = 0;
-		int width = 2;
-		while (remaining >= width)
+		const float cx = m_partyAnchorX + 0.5f;
+		const float cz = m_partyAnchorZ + 0.5f;
+		const bool keep = m_partyAnchorX != INT_MIN &&
+			fabsf(avatarPos.x - cx) < 0.75f && fabsf(avatarPos.z - cz) < 0.75f &&
+			fabsf(avatarPos.y - m_partyAnchorY) < 0.5f;
+		if (!keep)
 		{
-			remaining -= width;
-			++row;
-			++width; // 2, 3, 4, 5...
+			m_partyAnchorX = (int)floorf(avatarPos.x);
+			m_partyAnchorZ = (int)floorf(avatarPos.z);
+			m_partyAnchorY = avatarPos.y;
+			m_partyAnchorSince = now;
 		}
-		outRow = row;
-		outIndexInRow = remaining;
-		outRowWidth = width;
-	};
+	}
+	const int ax = m_partyAnchorX;
+	const int az = m_partyAnchorZ;
+	// Resting: the Avatar has not left his tile for a moment.
+	const bool avatarResting = now - m_partyAnchorSince > 0.4f && !avatar->m_isMoving;
 
-	const auto& party = g_Player->GetPartyMemberIds();
-	int companionSlot = 0;
-	for (int npcId : party)
+	m_avatarTrail.Record(avatarPos);
+
+	// Facing comes from where the Avatar has been walking, not his exact
+	// facing, so a small turn does not swing every slot into a wall.
+	if (m_partyFacing < 0)
+	{
+		m_partyFacing = PartyFormation::UpdateFacing(-1,
+			PartyFormation::HeadingFromDelta(avatar->m_Direction.x * 4.0f, avatar->m_Direction.z * 4.0f));
+	}
+	m_partyFacing = PartyFormation::UpdateFacing(m_partyFacing, m_avatarTrail.RecentHeading(3));
+
+	// Formation members in party order. Downed and sleeping members drop out
+	// of the formation, as in the original, and the rest close up.
+	std::vector<U7Object*> following;
+	for (int npcId : g_Player->GetPartyMemberIds())
 	{
 		if (npcId == 0)
 			continue;
-
 		auto itNpc = g_NPCData.find(npcId);
 		if (itNpc == g_NPCData.end() || !itNpc->second)
 			continue;
-		int objId = itNpc->second->m_objectID;
-		auto itObj = g_objectList.find(objId);
+		auto itObj = g_objectList.find(itNpc->second->m_objectID);
 		if (itObj == g_objectList.end() || !itObj->second)
 			continue;
 		U7Object* member = itObj->second.get();
-		if (member->IsDeathStatus() || member->GetIsDead())
+		if (member == avatar || member->IsDeathStatus() || member->GetIsDead())
 			continue;
-
-		// Down / asleep companions stay in formation slots but do not walk.
 		if (member->IsKnockedOut() || (member->m_flags & kObjFlagAsleep) != 0)
-		{
-			++companionSlot;
 			continue;
-		}
+		following.push_back(member);
+	}
+	if (following.empty())
+		return;
+	const int partySize = std::min(1 + (int)following.size(), PartyFormation::kMaxPartySize);
+
+	// Work the formation out again only when the anchor tile, facing or party
+	// changes. While the Avatar stands still the spots stay put.
+	std::vector<int> memberIds;
+	for (U7Object* member : following)
+		memberIds.push_back(member->m_NPCID);
+	const bool formationChanged = !m_partyReach.IsBuiltAt(ax, az, m_partyAnchorY) ||
+		m_partyGoalsFacing != m_partyFacing || m_partyGoalsMembers != memberIds;
+	if (formationChanged)
+	{
+		m_partyReach.Build(*g_pathfindingSystem, ax, az, m_partyAnchorY, 8, avatar);
+		m_partyGoals = PartyFormation::AssignGoals(*g_pathfindingSystem, m_partyReach, m_avatarTrail,
+			ax, az, m_partyFacing, partySize);
+		m_partyGoalsFacing = m_partyFacing;
+		m_partyGoalsMembers = memberIds;
+		for (auto& entry : m_partyFollowState)
+			entry.second.settled = false;
+	}
+	const auto& goals = m_partyGoals;
+
+	int replansLeft = m_partyFollowReplansPerFrame;
+	for (int k = 0; k < (int)following.size(); ++k)
+	{
+		U7Object* member = following[k];
+		PartyFollowState& st = m_partyFollowState[member->m_NPCID];
 
 		// Same pose-script lock as the Avatar. Formation must not pull them
 		// out of a stumble or cast. Other Lua scripts do not set this.
 		if (member->IsInUsecodeScript())
 		{
-			member->m_pathWaypoints.clear();
-			member->m_currentWaypointIndex = 0;
 			member->m_pathfindingPending = false;
-			member->SetDest(member->GetPos());
-			member->m_isMoving = false;
-			++companionSlot;
+			HoldPartyFollower(member);
 			continue;
 		}
 
 		// Manual combat orders own the actor; do not yank them into formation.
-		if (HasManualCombatOrder(member))
+		if (HasManualCombatOrder(member) || member->m_pathfindingPending)
+			continue;
+
+		const Vector3 pos = member->GetPos();
+		const float distAvatar = sqrtf((pos.x - avatarPos.x) * (pos.x - avatarPos.x) +
+			(pos.z - avatarPos.z) * (pos.z - avatarPos.z));
+		const bool onScreen = IsWorldPosOnScreen(pos);
+		const PartyFormation::Goal goal = (k + 1 < (int)goals.size()) ? goals[k + 1] : PartyFormation::Goal{};
+
+		if (!goal.valid)
 		{
-			++companionSlot;
+			// Nowhere checked to stand near the Avatar right now (crowded
+			// ledge, mid-teleport). Wait rather than walk at nothing.
+			HoldPartyFollower(member);
+			st.lostSeconds += dt;
 			continue;
 		}
 
-		if (member->m_pathfindingPending)
-		{
-			++companionSlot;
-			continue;
-		}
-
-		int row = 0;
-		int indexInRow = 0;
-		int rowWidth = 2;
-		pyramidSlot(companionSlot, row, indexInRow, rowWidth);
-
-		const float back = m_partyBackSpacing * (1.0f + float(row));
-		float sideFactor = 0.0f;
-		if (rowWidth > 1)
-		{
-			const float outer = 1.0f + 0.5f * float(row); // 1, 1.5, 2, ...
-			sideFactor = -outer + (2.0f * outer) * float(indexInRow) / float(rowWidth - 1);
-		}
-		const float side = m_partySideSpacing * sideFactor;
-
-		Vector3 desired = Vector3Add(
-			Vector3Subtract(avatarPos, Vector3Scale(dir, back)),
-			Vector3Scale(right, side));
-		// Keep current feet height; UpdateMovement / ValidateMove resolve climbs.
-		desired.y = avatar->GetPos().y;
-
-		Vector3 memberPos = member->GetPos();
-		Vector3 toSlot = Vector3Subtract(memberPos, desired);
-		toSlot.y = 0.0f;
-		const float distSlot = Vector3Length(toSlot);
-
-		Vector3 toAvatar = Vector3Subtract(memberPos, avatarPos);
-		toAvatar.y = 0.0f;
-		const float distAvatar = Vector3Length(toAvatar);
-
-		if (distAvatar > m_partyFollowWarpDistance)
-		{
-			desired.x = floorf(desired.x) + 0.5f;
-			desired.z = floorf(desired.z) + 0.5f;
-			member->m_pathWaypoints.clear();
-			member->m_currentWaypointIndex = 0;
-			member->SetPos(desired);
-			member->SetDest(desired);
-			member->m_isMoving = false;
-			++companionSlot;
-			continue;
-		}
-
-		if (distSlot <= m_partyFollowStopDistance)
+		// The original only teleports followers the player cannot see.
+		const bool farBehind = distAvatar > m_partyFollowWarpDistance;
+		const bool lostLong = st.lostSeconds > m_partyFollowLostSeconds;
+		if ((!onScreen && (farBehind || lostLong)) || st.lostSeconds > m_partyFollowGiveUpSeconds)
 		{
 			member->m_pathWaypoints.clear();
 			member->m_currentWaypointIndex = 0;
-			member->SetDest(memberPos);
+			member->SetPos(goal.pos);
+			member->SetDest(goal.pos);
 			member->m_isMoving = false;
-			++companionSlot;
+			st = PartyFollowState{};
 			continue;
 		}
 
-		// Mid A* catch-up around an obstacle: let it finish unless badly stuck.
-		if (!member->m_pathWaypoints.empty())
+		const float goalDist = sqrtf((pos.x - goal.pos.x) * (pos.x - goal.pos.x) +
+			(pos.z - goal.pos.z) * (pos.z - goal.pos.z));
+		const bool sameLevel = fabsf(pos.y - goal.pos.y) < 0.6f;
+
+		// Settled followers stay put until the formation changes (the Avatar
+		// moves on). They do not shuffle to perfect their spot.
+		if (st.settled)
 		{
-			if (member->m_moveStuckFrames >= 28)
-				member->PathfindToDest(desired);
-			++companionSlot;
+			if (member->m_pathWaypoints.empty())
+				HoldPartyFollower(member);
+			st.lostSeconds = 0.0f;
 			continue;
 		}
 
-		// Soft steer toward the live formation slot (party followers may crow-fly).
-		member->PathfindToDest(desired);
-		member->m_isMoving = true;
+		// Arrived: within about a tile's width of the spot. A follower that
+		// stops a hair short, over a tile edge, is not sent back for it.
+		const bool arrived = sameLevel && goalDist <= 0.75f;
 
-		if (member->m_moveStuckFrames >= 20)
-			member->SetDest(desired);
+		// With the Avatar resting, a follower close to its spot that has
+		// nowhere left to go (path done, or blocked by a friend) stops there.
+		const bool closeEnough = avatarResting && sameLevel &&
+			((member->m_pathWaypoints.empty() && goalDist <= 1.5f) ||
+			 (member->m_moveStuckFrames >= 15 && goalDist <= 2.5f));
 
-		++companionSlot;
+		if (arrived || closeEnough)
+		{
+			if (member->m_pathWaypoints.empty() || closeEnough)
+				HoldPartyFollower(member);
+			st.goal = goal.pos;
+			st.hasGoal = true;
+			st.lostSeconds = 0.0f;
+			if (avatarResting)
+				st.settled = true;
+			continue;
+		}
+
+		// Keep walking the current path unless the slot has moved off its end
+		// or the follower is stuck.
+		bool needPlan = member->m_pathWaypoints.empty() || !st.hasGoal;
+		if (!needPlan)
+		{
+			const Vector3& end = member->m_pathWaypoints.back();
+			const float drift = sqrtf((end.x - goal.pos.x) * (end.x - goal.pos.x) +
+				(end.z - goal.pos.z) * (end.z - goal.pos.z));
+			needPlan = drift >= 1.5f || fabsf(end.y - goal.pos.y) > 1.1f || member->m_moveStuckFrames >= 15;
+		}
+
+		if (needPlan && replansLeft > 0 && now >= st.nextReplanTime)
+		{
+			--replansLeft;
+			st.nextReplanTime = now + 0.25f;
+			st.goal = goal.pos;
+			st.hasGoal = true;
+			if (!PlanPartyFollowerPath(member, goal.pos))
+				HoldPartyFollower(member);
+		}
+		else if (needPlan && member->m_pathWaypoints.empty())
+		{
+			// Waiting for a planning slot: stand rather than walk blind.
+			HoldPartyFollower(member);
+		}
+
+		if (member->m_pathWaypoints.empty())
+			st.lostSeconds += dt;
+		else
+			st.lostSeconds = 0.0f;
 	}
 }
 
@@ -7133,7 +7726,7 @@ void MainState::BuildSandboxHelpGUI()
 
 	textY += 48;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
 								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 

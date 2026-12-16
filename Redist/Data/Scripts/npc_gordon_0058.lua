@@ -4,7 +4,7 @@ function npc_gordon_0058(eventid, objectref)
 
     if eventid ~= 1 then
         if eventid == 0 then
-            var_0002 = get_schedule(58)
+            var_0002 = get_schedule_time() -- part of the day (0-7)
             var_0003 = get_schedule_type(get_npc_name(58))
             var_0009 = random2(4, 1)
             if var_0003 == 7 then
@@ -30,7 +30,7 @@ function npc_gordon_0058(eventid, objectref)
     switch_talk_to(58)
     var_0000 = get_lord_or_lady()
     var_0001 = is_player_wearing_fellowship_medallion()
-    var_0002 = get_schedule(58)
+    var_0002 = get_schedule_time() -- part of the day (0-7)
     var_0003 = get_schedule_type(get_npc_name(58))
     if var_0002 == 7 then
         var_0004 = utility_distance_under_20_1020(26, 58)
@@ -68,7 +68,7 @@ function npc_gordon_0058(eventid, objectref)
                 add_dialogue("\"I have the best fish and chips thou shalt taste in all of Britannia. My price is only 8 gold coins per serving. Wouldst thou like to have some?\"")
                 var_0005 = ask_yes_no()
                 if var_0005 then
-                    var_0006 = remove_party_items(359, 359, 644, 8)
+                    var_0006 = remove_party_items(8, 644, -359, -359)
                     if var_0006 then
                         var_0007 = add_party_items(true, 30, 359, 377, 1)
                         if var_0007 then

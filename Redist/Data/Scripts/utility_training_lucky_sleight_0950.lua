@@ -27,7 +27,8 @@ function utility_training_lucky_sleight_0950(training_cost, max_stat_value)
     var_0006 = remove_party_items(true, 359, 359, 644, training_cost)
     add_dialogue("You pay " .. training_cost .. " gold, and the training session begins.")
     add_dialogue("Lucky produces a deck of cards, three sea shells and a rock, and a pair of dice. In turn, the pirate takes each item and begins to show various methods of utilizing them. He shows how to deal cards from the bottom of the deck, and how to do a false shuffle. With the shells and rock, he shows lightning-fast maneuvers which hide the rock under one of the shells, the one it couldn't possibly be under. Finally, he shows how to use saliva to weight the dice so that they always turn up lucky.")
-    if var_0002 == 356 then
+    -- The picker returns -356 for the Avatar (original 0x8B6: v02 == -356).
+    if var_0002 == -356 then
         var_0007 = utility_party_has_items_1073(0, 359, 955, 1, 357)
         if var_0007 then
             var_0008 = "happily hands you back your Ankh, which had "

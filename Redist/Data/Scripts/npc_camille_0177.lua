@@ -68,7 +68,7 @@ function npc_camille_0177(eventid, objectref)
                             add_dialogue("\"I am sure thou wilt love them.\"")
                         else
                             add_dialogue("\"Thou must first lighten thy load. Then I can give thee some delicious carrots.\"")
-                            var_0006 = add_party_items(true, 359, 644, 359, var_0003)
+                            var_0006 = add_party_items(true, 359, 359, 644, var_0003)
                         end
                     else
                         add_dialogue("\"I am sorry, Avatar.\" She shakes her head sadly. \"Thou dost not have the gold to be able to taste them.\"")
@@ -89,7 +89,7 @@ function npc_camille_0177(eventid, objectref)
                 add_dialogue("\"That reminds me. This package needs to be taken to the mill today. If thou canst deliver it for me, Thurston will pay thee for it. Wilt thou?\"")
                 var_0008 = ask_yes_no()
                 if var_0008 then
-                    var_0009 = add_party_items(true, 359, 677, 359, 1)
+                    var_0009 = add_party_items(true, 359, 359, 677, 1)
                     if var_0009 then
                         add_dialogue("\"Be sure and take this to Thurston, the mill owner. He shall pay thee for thy trouble.\"")
                         set_flag(FLAG_CAMILLE_GAVE_WHEAT, true)

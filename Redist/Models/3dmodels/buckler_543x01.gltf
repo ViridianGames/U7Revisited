@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"buckler_543x01"
+			"name":"buckler_543x01.001"
 		}
 	],
 	"materials":[
@@ -33,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"Plane.001",
+			"name":"Plane.003",
 			"primitives":[
 				{
 					"attributes":{
@@ -56,69 +56,69 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"543buckler",
-			"uri":"543buckler.png"
+			"name":"buckler_543",
+			"uri":"buckler_543.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":376,
+			"count":279,
 			"max":[
 				0.1207762062549591,
-				1.9983879327774048,
-				1.0005172491073608
+				1.732509732246399,
+				0.8658702969551086
 			],
 			"min":[
-				-0.1240471601486206,
-				-0.0016120672225952148,
-				-0.9994827508926392
+				-0.10232353210449219,
+				0.0003668665885925293,
+				-0.8663769960403442
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":376,
+			"count":279,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":376,
+			"count":279,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5123,
-			"count":708,
+			"count":426,
 			"type":"SCALAR"
 		}
 	],
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":4512,
+			"byteLength":3348,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":4512,
-			"byteOffset":4512,
+			"byteLength":3348,
+			"byteOffset":3348,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":3008,
-			"byteOffset":9024,
+			"byteLength":2232,
+			"byteOffset":6696,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1416,
-			"byteOffset":12032,
+			"byteLength":852,
+			"byteOffset":8928,
 			"target":34963
 		}
 	],
@@ -130,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":13448,
+			"byteLength":9780,
 			"uri":"buckler_543x01.bin"
 		}
 	]

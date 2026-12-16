@@ -262,6 +262,19 @@ void Gump::Update()
 						g_mainState->OpenMinimapGump(0);
 					return;
 				}
+				// A container with its own usecode (Batlin's sealed box 798 unseals
+				// itself) runs it, as a world double-click does; only plain
+				// containers open here.
+				else if (object->m_isContainer && object->m_shapeData
+					&& object->m_shapeData->m_luaScript != "default"
+					&& !object->m_shapeData->m_luaScript.empty())
+				{
+					Log("Container - Double-click on scripted container shape " +
+						std::to_string(object->m_ObjectType) +
+						" id=" + std::to_string(object->m_ID) + ", Interact(1)");
+					object->Interact(1);
+					return;
+				}
 				// Bags/crates/etc. use script "default" — Interact is a no-op.
 				// Mirror world double-click / use_object: open unlocked containers.
 				else if (object->m_isContainer)

@@ -63,15 +63,15 @@ function utility_human_healer_services_0926(resurrect_cost, cure_poison_cost, he
         if var_0000 then
             add_dialogue("\"Since I am travelling in thy group, I shall waive my fee.\"")
             if var_0007 == "heal" then
-                _Heal(var_0009, var_0014)
+                utility_heal_wounds_1053(var_0009, var_0014)
                 set_flag(41, true)
                 set_timer(10)
             elseif var_0007 == "cure poison" then
-                _CurePoison(var_0009, var_0014)
+                utility_cure_poison_1054(var_0009, var_0014)
                 set_flag(41, true)
                 set_timer(10)
             elseif var_0007 == "resurrect" then
-                _Resurrect(var_0009, var_0016)
+                utility_resurrect_1055(var_0009, var_0016)
                 set_flag(41, true)
                 set_timer(10)
             end
@@ -82,11 +82,11 @@ function utility_human_healer_services_0926(resurrect_cost, cure_poison_cost, he
                 var_0017 = count_objects(-359, -359, 644, -357)
                 if var_0017 >= var_0009 then
                     if var_0007 == "heal" then
-                        _Heal(var_0009, var_0014)
+                        utility_heal_wounds_1053(var_0009, var_0014)
                     elseif var_0007 == "cure poison" then
-                        _CurePoison(var_0009, var_0014)
+                        utility_cure_poison_1054(var_0009, var_0014)
                     elseif var_0007 == "resurrect" then
-                        _Resurrect(var_0009, var_0016)
+                        utility_resurrect_1055(var_0009, var_0016)
                     end
                 else
                     add_dialogue("\"Thou dost not have that much gold! Mayhaps thou couldst return with more and purchase the service then.\"")

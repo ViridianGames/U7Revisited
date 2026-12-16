@@ -3,6 +3,7 @@
 #include <string>
 #include <utility>
 #include <algorithm>
+#include <cmath>
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -27,11 +28,78 @@ namespace
 		return shape == 222 || shape == 232 || shape == 248;
 	}
 
+	// Bed covers (696/1011 frames 3-16) are cut out of a texture whose alpha is
+	// only 0 or 255. Drawn with the default shader, the empty texels still write
+	// depth and blend, so the cover hides or tints whatever is drawn behind it
+	// (the sleeper, the bed). Draw them as alpha cutouts instead.
+	bool IsBedCoverMesh(int shape, int frame)
+	{
+		return (shape == 696 || shape == 1011) && frame >= 3 && frame <= 16;
+	}
+
 	// Yaw about the mast axis in the cloth glTF (StaticBone / base mesh XZ
 	// center ≈ origin) — NOT FlagBone00, which is the cloth–pole seam and
 	// made the pivot sit at the fabric join instead of the hinge center.
 	constexpr Vector3 kFlagHingeCenterXZ = { 0.0f, 0.0f, 0.0f };
 	constexpr float kFlagPostSearchRadius = 3.0f; // tiles — pair cloth to mast 713
+
+	// ModTexture does not unload its CPU image. Drop it before replacing the owner.
+	void ReleaseModTextureImage(ModTexture* texture)
+	{
+		if (texture == nullptr || texture->m_Image.data == nullptr)
+		{
+			return;
+		}
+		UnloadImage(texture->m_Image);
+		texture->m_Image = { 0 };
+		texture->m_OriginalImage = { 0 };
+	}
+
+	// World-only caltrops (756/0). Inventory keeps the VGA metal sprite.
+	// Opaque texels become one neutral gray; unencoded holes stay clear.
+	// Full light is visible if you look for it. Dark cells scale that gray and its alpha down.
+	constexpr int kCaltropShape = 756;
+	constexpr int kCaltropFrame = 0;
+	constexpr int kCaltropGray = 160;
+	constexpr int kCaltropAlpha = 112;
+
+	Texture2D CaltropWorldTexture(const Image& src)
+	{
+		static Texture2D cached = { 0 };
+		if (cached.id > 0)
+			return cached;
+		if (src.data == nullptr || src.width <= 0 || src.height <= 0)
+			return cached;
+
+		Image ghost = GenImageColor(src.width, src.height, Color{ 0, 0, 0, 0 });
+		Color* pixels = LoadImageColors(src);
+		if (pixels != nullptr)
+		{
+			const int count = src.width * src.height;
+			for (int i = 0; i < count; ++i)
+			{
+				if (pixels[i].a < 128)
+					continue;
+				ImageDrawPixel(&ghost, i % src.width, i / src.width, WHITE);
+			}
+			UnloadImageColors(pixels);
+		}
+		cached = LoadTextureFromImage(ghost);
+		SetTextureFilter(cached, TEXTURE_FILTER_POINT);
+		UnloadImage(ghost);
+		return cached;
+	}
+
+	Color CaltropWorldTint(Color light)
+	{
+		const int luma = (static_cast<int>(light.r) + static_cast<int>(light.g) + static_cast<int>(light.b)) / 3;
+		const int gray = (kCaltropGray * luma) / 255;
+		int alpha = (static_cast<int>(light.a) * kCaltropAlpha * luma) / (255 * 255);
+		if (alpha > 255)
+			alpha = 255;
+		const unsigned char g = static_cast<unsigned char>(gray);
+		return Color{ g, g, g, static_cast<unsigned char>(alpha) };
+	}
 
 	// Local hinge after LoadingState Decenter(): DrawModelEx rotates about local
 	// origin (= AABB XZ center). Point is in authored space — subtract Decenter.
@@ -54,6 +122,37 @@ namespace
 		hinge.y *= scale.y;
 		hinge.z *= scale.z;
 		return hinge;
+	}
+
+	// 8 pixels per tile. Top is width x depth, front is width x height, right is height x depth.
+	void SetFaceRectToFootprint(Rectangle& rect, int shape, int face)
+	{
+		if (shape < 0 || shape >= static_cast<int>(g_objectDataTable.size()))
+			return;
+		const ObjectData& objectData = g_objectDataTable[static_cast<size_t>(shape)];
+		const float w = objectData.m_width * 8.0f;
+		const float h = objectData.m_height * 8.0f;
+		const float d = objectData.m_depth * 8.0f;
+		if (face == 0)
+			rect = Rectangle{ 0.0f, 0.0f, w, d };
+		else if (face == 1)
+			rect = Rectangle{ 0.0f, 0.0f, w, h };
+		else
+			rect = Rectangle{ 0.0f, 0.0f, h, d };
+	}
+
+	// Atlas is twice the packed faces so hidden UVs (0.75–1) stay in cleared texels.
+	void CuboidAtlasPixelSize(const Rectangle& top, const Rectangle& front, const Rectangle& right, int& outW, int& outH)
+	{
+		const int topW = std::max(1, static_cast<int>(top.width));
+		const int topH = std::max(1, static_cast<int>(top.height));
+		const int frontH = std::max(1, static_cast<int>(front.height));
+		const int rightW = std::max(1, static_cast<int>(right.width));
+		const int rightH = std::max(1, static_cast<int>(right.height));
+		const int packedW = topW + 1 + rightW;
+		const int packedH = std::max(topH + 1 + frontH, rightH);
+		outW = packedW * 2;
+		outH = packedH * 2;
 	}
 
 	// Nearest flag mast (shape 713) in neighboring chunks; nullptr if none in range.
@@ -138,8 +237,10 @@ ShapeData::ShapeData()
 	m_meshOutline = true;
 	m_useShapePointer = false;
 	m_luaScript = "default";
+	m_cuboidTexturePath = "";
 	m_texture = nullptr;
 	m_cuboidTexture = nullptr;
+	m_cuboidSourceTexture = nullptr;
 }
 
 void ShapeData::Init(int shape, int frame, bool shouldreset)
@@ -155,11 +256,10 @@ void ShapeData::Init(int shape, int frame, bool shouldreset)
 	}
 	else
 	{
-		Image image = GenImageColor(m_texture->m_Image.width * 2, m_texture->m_Image.height * 2, Color{ 0, 0, 0, 0 });
+		LoadCuboidSource();
+		RebuildCuboidAtlas();
 
-		m_cuboidTexture = std::make_unique<ModTexture>(image);
-
-		m_isValid = true;
+		m_isValid = (m_cuboidTexture != nullptr);
 
 		ObjectData* objectData = &g_objectDataTable[m_shape];
 
@@ -318,12 +418,19 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	// Lift flats above coplanar wall-tops/floors. The old y*1.01 lift was only
 	// ~0.04 at roof height and still lost depth tests along alpha-tested edges
 	// in locked isometric view (see-through cracks that shift while orbiting).
+	// Ground-level flats (surf, delta, paths) sit almost on the terrain. The
+	// flats pass draws with polygon offset and no depth write, so a hair of lift
+	// is enough, and the old 0.14 lift showed as parallax against the ground
+	// tiles when the camera turned.
 	float y = objectPos.y;
 	if (y <= 0.0f)
 	{
-		y = 0.02f; // avoid z-fighting with terrain
+		y = 0.01f;
 	}
-	y += 0.12f;
+	else
+	{
+		y += 0.12f;
+	}
 	y += m_TweakPos.y;
 
 	if (!m_hasHotspot)
@@ -337,14 +444,16 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	}
 
 	// Hotspot-stable upper-left: same xleft/yabove => same texture top-left in world XZ.
-	// Anchor matches the legacy flat offset of +1 tile (no extra 1-pixel world nudge).
-	// Frame canvas size is still W1+W2+1 / H1+H2+1 from SHAPES.VGA (standard U7); that +1
-	// is the hotspot pixel itself, not an extra drawn column we should shift in world space.
+	// The hotspot pixel is the last pixel of the object's tile, so it spans
+	// [tile + 7/8, tile + 1) and the canvas's left edge lies xleft + 1 pixels
+	// before tile + 1. Using xleft alone drew every flat one pixel east and
+	// south of the ground tiles (an 8x8 tile came out at [x + 1/8, x + 9/8)).
+	// This matches the legacy size-based anchor for full-canvas frames.
 	constexpr float kPx = 1.0f / 8.0f;
 	const float hotWorldX = objectPos.x + m_TweakPos.x + 1.0f;
 	const float hotWorldZ = objectPos.z + m_TweakPos.z + 1.0f;
-	const float topLeftX = hotWorldX - static_cast<float>(m_xleft) * kPx;
-	const float topLeftZ = hotWorldZ - static_cast<float>(m_yabove) * kPx;
+	const float topLeftX = hotWorldX - static_cast<float>(m_xleft + 1) * kPx;
+	const float topLeftZ = hotWorldZ - static_cast<float>(m_yabove + 1) * kPx;
 
 	return Vector3{
 		topLeftX,
@@ -462,8 +571,19 @@ void ShapeData::Serialize(ofstream& outStream)
 	outStream << m_pointerShape << " ";
 	outStream << m_pointerFrame << " ";
 	outStream << m_luaScript << " ";
-	// Optional trailing field (older shapetable.dat lines omit this; default true).
+	// Optional trailing fields (older shapetable.dat lines omit these).
+	// modelPaletteCycle defaults true. The cuboid texture path is written only when set,
+	// so a full save does not add a token to every line.
 	outStream << (m_modelPaletteCycle ? 1 : 0) << " ";
+	if (!m_cuboidTexturePath.empty())
+	{
+		std::replace(m_cuboidTexturePath.begin(), m_cuboidTexturePath.end(), '\\', '/');
+		outStream << m_cuboidTexturePath << " ";
+	}
+	// Optional mesh spin, only when an axis is on or a speed has been changed.
+	const std::string spin = SpinToken();
+	if (!spin.empty())
+		outStream << spin << " ";
 	outStream << endl;
 
 	outStream.flush();
@@ -533,24 +653,130 @@ void ShapeData::Deserialize(ifstream& inStream)
 
 	inStream >> m_luaScript;
 
-	// Optional: model palette cycle (default true for pre-flag shapetable lines).
+	// Optional trailing tokens: model palette cycle (default true), an optional
+	// cuboid texture path, and an optional "spin:" token.
 	m_modelPaletteCycle = true;
+	m_cuboidTexturePath.clear();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		m_spinEnabled[axis] = false;
+		m_spinSpeed[axis] = kDefaultSpinSpeed;
+	}
 	{
 		std::string trailing;
 		std::getline(inStream, trailing);
 		std::istringstream rest(trailing);
-		int flag = 1;
-		if (rest >> flag)
+		std::string token;
+		bool first = true;
+		while (rest >> token)
 		{
-			m_modelPaletteCycle = (flag != 0);
+			if (token.rfind("spin:", 0) == 0)
+				ParseSpinToken(token);
+			else if (first && token.find_first_not_of("-0123456789") == std::string::npos)
+				m_modelPaletteCycle = (std::atoi(token.c_str()) != 0);
+			else if (m_cuboidTexturePath.empty())
+			{
+				std::replace(token.begin(), token.end(), '\\', '/');
+				m_cuboidTexturePath = token;
+			}
+			first = false;
 		}
 	}
 
 	Init(m_shape, m_frame, false);
 }
 
+bool ShapeData::HasSpin() const
+{
+	return m_spinEnabled[0] || m_spinEnabled[1] || m_spinEnabled[2];
+}
+
+Matrix ShapeData::GetSpinMatrix(const Model& model)
+{
+	// Pivot on the center of the mesh's own vertices, so a tilted spin turns in
+	// place instead of swinging around the model's origin.
+	if (m_spinCenterModel != &model)
+	{
+		BoundingBox box = { { 0, 0, 0 }, { 0, 0, 0 } };
+		for (int i = 0; i < model.meshCount; ++i)
+		{
+			const BoundingBox meshBox = GetMeshBoundingBox(model.meshes[i]);
+			if (i == 0)
+				box = meshBox;
+			else
+			{
+				box.min = Vector3Min(box.min, meshBox.min);
+				box.max = Vector3Max(box.max, meshBox.max);
+			}
+		}
+		m_spinCenter = Vector3Scale(Vector3Add(box.min, box.max), 0.5f);
+		m_spinCenterModel = &model;
+	}
+
+	// Every object of this shape turns in step, from the same clock.
+	const double seconds = GetTime();
+	const Vector3 axes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+	Matrix spin = MatrixIdentity();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (!m_spinEnabled[axis])
+			continue;
+		const float degrees = static_cast<float>(std::fmod(m_spinSpeed[axis] * seconds, 360.0));
+		spin = MatrixMultiply(spin, MatrixRotate(axes[axis], degrees * DEG2RAD));
+	}
+
+	const Matrix toCenter = MatrixTranslate(-m_spinCenter.x, -m_spinCenter.y, -m_spinCenter.z);
+	const Matrix fromCenter = MatrixTranslate(m_spinCenter.x, m_spinCenter.y, m_spinCenter.z);
+	return MatrixMultiply(MatrixMultiply(toCenter, spin), fromCenter);
+}
+
+std::string ShapeData::SpinToken() const
+{
+	bool changed = HasSpin();
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (m_spinSpeed[axis] != kDefaultSpinSpeed)
+			changed = true;
+	}
+	if (!changed)
+		return "";
+
+	std::ostringstream out;
+	out << "spin:";
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (axis > 0)
+			out << ",";
+		out << (m_spinEnabled[axis] ? 1 : 0) << "," << m_spinSpeed[axis];
+	}
+	return out.str();
+}
+
+void ShapeData::ParseSpinToken(const std::string& token)
+{
+	std::string values = token.substr(5);
+	std::replace(values.begin(), values.end(), ',', ' ');
+	std::istringstream in(values);
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		int enabled = 0;
+		float speed = kDefaultSpinSpeed;
+		if (!(in >> enabled >> speed))
+			break;
+		m_spinEnabled[axis] = (enabled != 0);
+		m_spinSpeed[axis] = speed;
+	}
+}
+
 void ShapeData::ResetTopTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_topTextureRect, m_shape, 0);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
 
 	m_topTextureRect.x = 0;
@@ -563,33 +789,167 @@ void ShapeData::ResetTopTextureRect()
 
 void ShapeData::ResetFrontTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_frontTextureRect, m_shape, 1);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
+	ModTexture* source = GetCuboidSource();
+	if (source == nullptr)
+	{
+		return;
+	}
 
 	m_frontTextureRect.x = 0;
 	m_frontTextureRect.y = objectData->m_depth * 8;
 	m_frontTextureRect.width = objectData->m_width * 8;
-	m_frontTextureRect.height = m_texture->height - objectData->m_depth * 8;
+	m_frontTextureRect.height = source->height - objectData->m_depth * 8;
 
 	SafeAndSane();
 }
 
 void ShapeData::ResetRightTextureRect()
 {
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_rightTextureRect, m_shape, 2);
+		SafeAndSane();
+		return;
+	}
+
 	ObjectData* objectData = &g_objectDataTable[m_shape];
+	ModTexture* source = GetCuboidSource();
+	if (source == nullptr)
+	{
+		return;
+	}
 
 	m_rightTextureRect.x = objectData->m_width * 8;
 	m_rightTextureRect.y = 0;
-	m_rightTextureRect.width = m_texture->width - objectData->m_width * 8;
+	m_rightTextureRect.width = source->width - objectData->m_width * 8;
 	m_rightTextureRect.height = objectData->m_depth * 8;
 
 	SafeAndSane();
 }
 
+ModTexture* ShapeData::GetCuboidSource()
+{
+	if (m_cuboidSourceTexture != nullptr
+		&& m_cuboidSourceTexture->m_Image.data != nullptr
+		&& m_cuboidSourceTexture->width > 0
+		&& m_cuboidSourceTexture->height > 0)
+	{
+		return m_cuboidSourceTexture.get();
+	}
+	return m_texture.get();
+}
+
+Texture* ShapeData::GetCuboidSourceTexture()
+{
+	ModTexture* source = GetCuboidSource();
+	if (source == nullptr)
+	{
+		return nullptr;
+	}
+	return &source->m_Texture;
+}
+
+bool ShapeData::LoadCuboidSource()
+{
+	if (m_cuboidSourceTexture)
+	{
+		ReleaseModTextureImage(m_cuboidSourceTexture.get());
+		m_cuboidSourceTexture.reset();
+	}
+
+	if (m_cuboidTexturePath.empty())
+	{
+		return true;
+	}
+
+	if (!FileExists(m_cuboidTexturePath.c_str()))
+	{
+		Log("Cuboid texture not found: " + m_cuboidTexturePath);
+		return false;
+	}
+
+	Image image = LoadImage(m_cuboidTexturePath.c_str());
+	if (image.data == nullptr || image.width <= 0 || image.height <= 0)
+	{
+		if (image.data != nullptr)
+		{
+			UnloadImage(image);
+		}
+		Log("Cuboid texture failed to load: " + m_cuboidTexturePath);
+		return false;
+	}
+
+	ImageFormat(&image, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+	m_cuboidSourceTexture = std::make_unique<ModTexture>(image);
+	return m_cuboidSourceTexture != nullptr && m_cuboidSourceTexture->m_Image.data != nullptr;
+}
+
+void ShapeData::RebuildCuboidAtlas()
+{
+	ModTexture* source = GetCuboidSource();
+	if (source == nullptr || source->m_Image.width <= 0 || source->m_Image.height <= 0)
+	{
+		return;
+	}
+
+	if (m_cuboidTexture)
+	{
+		ReleaseModTextureImage(m_cuboidTexture.get());
+	}
+
+	int atlasW = 1;
+	int atlasH = 1;
+	CuboidAtlasPixelSize(m_topTextureRect, m_frontTextureRect, m_rightTextureRect, atlasW, atlasH);
+	Image image = GenImageColor(atlasW, atlasH, Color{ 0, 0, 0, 0 });
+	m_cuboidTexture = std::make_unique<ModTexture>(image);
+}
+
+bool ShapeData::SetCuboidTexturePath(const std::string& path)
+{
+	std::string cleaned = path;
+	std::replace(cleaned.begin(), cleaned.end(), '\\', '/');
+
+	const std::string previous = m_cuboidTexturePath;
+	m_cuboidTexturePath = cleaned;
+	if (!LoadCuboidSource())
+	{
+		m_cuboidTexturePath = previous;
+		LoadCuboidSource();
+		return false;
+	}
+
+	// Each face covers the footprint in that direction, not the whole image.
+	if (!m_cuboidTexturePath.empty())
+	{
+		SetFaceRectToFootprint(m_topTextureRect, m_shape, 0);
+		SetFaceRectToFootprint(m_frontTextureRect, m_shape, 1);
+		SetFaceRectToFootprint(m_rightTextureRect, m_shape, 2);
+	}
+
+	SafeAndSane();
+	RebuildCuboidAtlas();
+	if (m_cuboidTexture != nullptr)
+	{
+		UpdateTextures();
+	}
+	return true;
+}
+
 void ShapeData::SafeAndSane()
 {
-
-
-	ModTexture* textureToUse = m_texture.get();
+	ModTexture* textureToUse = GetCuboidSource();
+	if (textureToUse == nullptr || textureToUse->width < 1 || textureToUse->height < 1)
+	{
+		return;
+	}
 
 	if (m_topTextureRect.width > textureToUse->width) { m_topTextureRect.width = textureToUse->width; }
 	if (m_topTextureRect.height > textureToUse->height) { m_topTextureRect.height = textureToUse->height; }
@@ -699,23 +1059,36 @@ void ShapeData::UpdateTextures()
 	if (!g_shapeTable[m_shape][m_frame].IsValid())
 		return;
 
+	SafeAndSane();
+
+	// Grow the atlas when a face rect no longer fits. Hidden UVs need the doubled size.
+	int needW = 1;
+	int needH = 1;
+	CuboidAtlasPixelSize(m_topTextureRect, m_frontTextureRect, m_rightTextureRect, needW, needH);
+	if (m_cuboidTexture == nullptr
+		|| m_cuboidTexture->m_Image.width < needW
+		|| m_cuboidTexture->m_Image.height < needH)
+	{
+		RebuildCuboidAtlas();
+	}
+
 	// If cuboid texture hasn't been created yet, skip update
 	if (m_cuboidTexture == nullptr)
 		return;
 
 	//  Fixup the texture for this object.
-	ObjectData* objectData = &g_objectDataTable[m_shape];
-
-	SafeAndSane();
-
-	ModTexture* textureToUse = m_texture.get();
+	ModTexture* source = GetCuboidSource();
+	if (source == nullptr || source->m_Image.data == nullptr)
+	{
+		return;
+	}
 
 	int startx = 0;
 	int starty = 0;
 
 	ImageClearBackground(&m_cuboidTexture->m_Image, { 0, 0, 0, 0 });
 
-	ImageDraw(&m_cuboidTexture->m_Image, m_texture->m_Image, m_topTextureRect,
+	ImageDraw(&m_cuboidTexture->m_Image, source->m_Image, m_topTextureRect,
 		{ 0, 0, m_topTextureRect.width, m_topTextureRect.height }, WHITE);
 
 	//  Front face unslant
@@ -724,28 +1097,28 @@ void ShapeData::UpdateTextures()
 	{
 		//  Count empty pixels at the beginning of this line
 		int offset = 0;
-		for (int j = m_frontTextureRect.x; j < m_texture.get()->width; ++j)
+		for (int j = m_frontTextureRect.x; j < source->width; ++j)
 		{
-			Color thisPixel = GetImageColor(m_texture->m_Image, j, i);
+			Color thisPixel = GetImageColor(source->m_Image, j, i);
 			if (thisPixel.a == 0 && thisPixel.r == 0 && thisPixel.g == 0 && thisPixel.b == 0)
 				++offset;
 			else
 				break;
 		}
 
-		if (offset == m_texture->width)
+		if (offset == source->width)
 		{
 			//  There were no pixels to copy on this line
 			continue;
 		}
 
 		float finalwidth = m_frontTextureRect.width;
-		if (m_frontTextureRect.x + offset + m_frontTextureRect.width >= m_texture->width)
+		if (m_frontTextureRect.x + offset + m_frontTextureRect.width >= source->width)
 		{
-			finalwidth = m_texture.get()->width - (m_frontTextureRect.x + offset);
+			finalwidth = source->width - (m_frontTextureRect.x + offset);
 		}
 
-		ImageDraw(&m_cuboidTexture->m_Image, m_texture->m_Image,
+		ImageDraw(&m_cuboidTexture->m_Image, source->m_Image,
 			{ m_frontTextureRect.x + offset, m_frontTextureRect.y + counter, finalwidth, 1 }, //  Source rect
 			{ 0, m_topTextureRect.height + counter + 1, finalwidth, 1 }, //  Dest rect
 			WHITE
@@ -760,34 +1133,41 @@ void ShapeData::UpdateTextures()
 	{
 		//  Count empty pixels at the beginning of this line
 		int offset = 0;
-		for (int j = m_rightTextureRect.y; j < m_texture.get()->height; ++j)
+		for (int j = m_rightTextureRect.y; j < source->height; ++j)
 		{
-			Color thisPixel = GetImageColor(m_texture->m_Image, i, j);
+			Color thisPixel = GetImageColor(source->m_Image, i, j);
 			if (thisPixel.a == 0 && thisPixel.r == 0 && thisPixel.g == 0 && thisPixel.b == 0)
 				++offset;
 			else
 				break;
 		}
 
-		if (offset == m_texture->height)
+		if (offset == source->height)
 		{
 			//  There were no pixels to copy on this line
 			continue;
 		}
 
 		float finalheight = m_rightTextureRect.height;
-		if (m_rightTextureRect.y + offset + m_rightTextureRect.height >= m_texture->height)
+		if (m_rightTextureRect.y + offset + m_rightTextureRect.height >= source->height)
 		{
-			finalheight = m_texture.get()->height - (m_rightTextureRect.y + offset);
+			finalheight = source->height - (m_rightTextureRect.y + offset);
 		}
 
-		ImageDraw(&m_cuboidTexture->m_Image, m_texture->m_Image,
+		ImageDraw(&m_cuboidTexture->m_Image, source->m_Image,
 		{ m_rightTextureRect.x + counter, m_rightTextureRect.y + offset, 1, finalheight }, //  Source rect
 		{ m_topTextureRect.width + counter + 1, m_rightTextureRect.y, 1, finalheight }, //  Dest rect
 			WHITE
 		);
 
 		++counter;
+	}
+
+	// Solid black for the Black side option. Last column, top row: the don't-draw
+	// corner is the bottom-right, and face rects are packed from the top-left.
+	if (m_cuboidTexture->m_Image.width > 0 && m_cuboidTexture->m_Image.height > 0)
+	{
+		ImageDrawPixel(&m_cuboidTexture->m_Image, m_cuboidTexture->m_Image.width - 1, 0, Color{ 0, 0, 0, 255 });
 	}
 
 	m_cuboidTexture->UpdateTexture();
@@ -881,6 +1261,18 @@ void ShapeData::UpdateTextureCoordinates()
 	1.0f,	.75f,
 	};
 
+	// Center of the opaque black texel stamped in UpdateTextures.
+	const float blackU = (static_cast<float>(m_cuboidTexture->width) - 0.5f) / static_cast<float>(m_cuboidTexture->width);
+	const float blackV = 0.5f / static_cast<float>(m_cuboidTexture->height);
+	float blackUVCoords[6 * 2] = {
+		blackU, blackV,
+		blackU, blackV,
+		blackU, blackV,
+		blackU, blackV,
+		blackU, blackV,
+		blackU, blackV,
+	};
+
     float shaderUVCoords[72];
 	for (int i = 0; i < 6; ++i)
 	{
@@ -919,6 +1311,11 @@ void ShapeData::UpdateTextureCoordinates()
 		case CuboidTexture::CUBOID_DONT_DRAW:
 		{
             memcpy(&shaderUVCoords[i * 6 * 2], dontdrawUVCoords, 6 * 2 * sizeof(float));
+			break;
+		}
+		case CuboidTexture::CUBOID_DRAW_BLACK:
+		{
+            memcpy(&shaderUVCoords[i * 6 * 2], blackUVCoords, 6 * 2 * sizeof(float));
 			break;
 		}
 		}
@@ -966,35 +1363,12 @@ BoundingBox ShapeData::GetAsFlatBoundingBox(const Vector3& pos, float height, Ve
 	return box;
 }
 
-void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, bool centerOnPos)
+void ShapeData::DrawFlatModel(const Vector3& finalPos, float rotation, const Vector3& scale, Color color)
 {
-	if (!m_isValid || m_flatModel == nullptr)
-		return;
-
 	const bool hasRgb = (m_texture != nullptr && m_texture->m_Texture.id > 0);
 	const bool hasIndex = (m_hasPaletteAnim && m_indexTexture.id > 0);
-	if (!hasRgb && !hasIndex)
-		return;
-
-	// Size from this frame's texture (billboard shapes store upright dims).
-	const Vector3 savedDims = m_Dims;
-	if (hasRgb)
-		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
-	else
-		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
-
-	Vector3 finalPos{};
-	Vector3 flatScaling{};
-	float flatRotation = 0.0f;
-	if (centerOnPos)
-	{
-		GetCenteredFlatTransform(pos, scaling, finalPos, flatScaling);
-	}
-	else
-	{
-		GetFlatDrawTransform(pos, 0.0f, scaling, finalPos, flatScaling, flatRotation);
-	}
-
+	const Vector3 flatScaling = scale;
+	const float flatRotation = rotation;
 	if (hasIndex && g_paletteSystemReady)
 	{
 		Material& mat = m_flatModel->GetModel().materials[0];
@@ -1024,6 +1398,112 @@ void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, boo
 		DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, color);
 		mat.shader = prevShader;
 	}
+}
+
+bool ShapeData::CanDrawCellLitFlat() const
+{
+	if (m_drawType != ShapeDrawType::OBJECT_DRAW_FLAT && m_drawType != ShapeDrawType::OBJECT_DRAW_ANIMFLAT)
+		return false;
+	if (m_hasPaletteAnim && g_paletteSystemReady)
+		return true;
+	// RGB art: plain flats only (the animflat UV strip and the caltrop ghost
+	// keep their own paths), and only once the texture is loaded.
+	return m_drawType == ShapeDrawType::OBJECT_DRAW_FLAT
+		&& m_texture != nullptr
+		&& !(m_shape == kCaltropShape && m_frame == kCaltropFrame);
+}
+
+bool ShapeData::GetMeshWorldBounds(const Vector3& pos, BoundingBox& out)
+{
+	if (!m_isValid || m_customMesh == nullptr ||
+		(m_drawType != ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH &&
+		 m_drawType != ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER))
+		return false;
+
+	const BoundingBox local = GetModelBoundingBox(m_customMesh->GetModel());
+	const Vector3 origin = Vector3Add(pos, m_TweakPos);
+	const float t = m_rotation * DEG2RAD;
+	out.min = Vector3{ 1e30f, 1e30f, 1e30f };
+	out.max = Vector3{ -1e30f, -1e30f, -1e30f };
+	for (int i = 0; i < 8; ++i)
+	{
+		const Vector3 c{
+			((i & 1) ? local.max.x : local.min.x) * m_Scaling.x,
+			((i & 2) ? local.max.y : local.min.y) * m_Scaling.y,
+			((i & 4) ? local.max.z : local.min.z) * m_Scaling.z
+		};
+		// DrawModelEx's turn about +Y: x' = x cos + z sin, z' = -x sin + z cos.
+		const Vector3 w{
+			origin.x + c.x * cosf(t) + c.z * sinf(t),
+			origin.y + c.y,
+			origin.z - c.x * sinf(t) + c.z * cosf(t)
+		};
+		out.min = Vector3Min(out.min, w);
+		out.max = Vector3Max(out.max, w);
+	}
+	return true;
+}
+
+Vector2 ShapeData::GetFlatSize() const
+{
+	if (m_texture != nullptr && m_texture->m_Texture.id > 0)
+		return Vector2{ float(m_texture->width) / 8.0f, float(m_texture->height) / 8.0f };
+	if (m_hasPaletteAnim && m_indexTexture.id > 0)
+		return Vector2{ float(m_indexTexture.width) / 8.0f, float(m_indexTexture.height) / 8.0f };
+	return Vector2{ 0.0f, 0.0f };
+}
+
+void ShapeData::DrawAsFlatTurned(const Vector3& center, float yawDegrees, Color color)
+{
+	if (!m_isValid || m_flatModel == nullptr)
+		return;
+	const Vector2 size = GetFlatSize();
+	if (size.x <= 0.0f || size.y <= 0.0f)
+		return;
+
+	// flat.obj spans x [0, 1] and z [-1, 0], so scaled its centre is at
+	// (w/2, 0, -h/2). DrawModelEx turns about the model origin; place the origin
+	// so the turned centre lands on `center`. raylib's turn about +Y:
+	// x' = x cos + z sin, z' = -x sin + z cos.
+	const float t = yawDegrees * DEG2RAD;
+	const float cx = size.x * 0.5f;
+	const float cz = -size.y * 0.5f;
+	const float rx = cx * cosf(t) + cz * sinf(t);
+	const float rz = -cx * sinf(t) + cz * cosf(t);
+	const Vector3 origin{ center.x - rx, center.y, center.z - rz };
+	DrawFlatModel(origin, yawDegrees, Vector3{ size.x, 1.0f, size.y }, color);
+}
+
+void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, bool centerOnPos)
+{
+	if (!m_isValid || m_flatModel == nullptr)
+		return;
+
+	const bool hasRgb = (m_texture != nullptr && m_texture->m_Texture.id > 0);
+	const bool hasIndex = (m_hasPaletteAnim && m_indexTexture.id > 0);
+	if (!hasRgb && !hasIndex)
+		return;
+
+	// Size from this frame's texture (billboard shapes store upright dims).
+	const Vector3 savedDims = m_Dims;
+	if (hasRgb)
+		m_Dims = Vector3{ float(m_texture->width) / 8.0f, 0.0f, float(m_texture->height) / 8.0f };
+	else
+		m_Dims = Vector3{ float(m_indexTexture.width) / 8.0f, 0.0f, float(m_indexTexture.height) / 8.0f };
+
+	Vector3 finalPos{};
+	Vector3 flatScaling{};
+	float flatRotation = 0.0f;
+	if (centerOnPos)
+	{
+		GetCenteredFlatTransform(pos, scaling, finalPos, flatScaling);
+	}
+	else
+	{
+		GetFlatDrawTransform(pos, 0.0f, scaling, finalPos, flatScaling, flatRotation);
+	}
+
+	DrawFlatModel(finalPos, flatRotation, flatScaling, color);
 
 	m_Dims = savedDims;
 }
@@ -1081,7 +1561,12 @@ void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vecto
 	if (g_meshIdAlphaCutoffLoc >= 0)
 		SetShaderValue(g_meshIdShader, g_meshIdAlphaCutoffLoc, &cutoff, SHADER_UNIFORM_FLOAT);
 
+	// Same spin as the color pass, so clicks land on the turning model.
+	const Matrix unspunTransform = model.transform;
+	if (HasSpin())
+		model.transform = MatrixMultiply(GetSpinMatrix(model), model.transform);
 	DrawModelEx(model, finalPos, { 0, 1, 0 }, yaw, finalScale, idColor);
+	model.transform = unspunTransform;
 
 	cutoff = 0.5f;
 	if (g_meshIdAlphaCutoffLoc >= 0)
@@ -1218,6 +1703,43 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		float flatRotation = 0.f;
 		GetFlatDrawTransform(pos, angle, scaling, finalPos, flatScaling, flatRotation);
 
+		// Ground flats lit per tile: the shader looks up the terrain light cell
+		// under each pixel, so a rug or delta gets the same falloff as the ground.
+		// The caller passes color without lighting while g_flatCellLighting is set.
+		const bool paletteArt = m_hasPaletteAnim && g_paletteSystemReady;
+		const Shader litShader = paletteArt ? g_flatLitPaletteShader : g_flatLitShader;
+		if (g_flatCellLighting && g_Terrain && g_Terrain->m_lightTexture.id > 0
+			&& litShader.id > 0 && CanDrawCellLitFlat())
+		{
+			Material& mat = m_flatModel->GetModel().materials[0];
+			const Shader prevShader = mat.shader;
+			const Texture2D prevDiffuse = mat.maps[MATERIAL_MAP_DIFFUSE].texture;
+			const Texture2D prevSpecular = mat.maps[MATERIAL_MAP_SPECULAR].texture;
+			const Texture2D prevNormal = mat.maps[MATERIAL_MAP_NORMAL].texture;
+
+			mat.shader = litShader;
+			if (paletteArt)
+			{
+				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_indexTexture;
+				mat.maps[MATERIAL_MAP_SPECULAR].texture = g_paletteTexture;
+			}
+			else
+			{
+				mat.maps[MATERIAL_MAP_DIFFUSE].texture = m_texture->m_Texture;
+			}
+			mat.maps[MATERIAL_MAP_NORMAL].texture = g_Terrain->m_lightTexture;
+			g_Terrain->SetFlatLightUniforms(litShader);
+
+			m_flatModel->UpdateFlatUV(0.0f, 1.0f, 0.0f, 1.0f);
+			DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, color);
+
+			mat.shader = prevShader;
+			mat.maps[MATERIAL_MAP_DIFFUSE].texture = prevDiffuse;
+			mat.maps[MATERIAL_MAP_SPECULAR].texture = prevSpecular;
+			mat.maps[MATERIAL_MAP_NORMAL].texture = prevNormal;
+			break;
+		}
+
 		if (m_drawType == ShapeDrawType::OBJECT_DRAW_ANIMFLAT
 			&& m_hasPaletteAnim && g_paletteSystemReady)
 		{
@@ -1268,10 +1790,21 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		else
 		{
 			// Same as billboards: discard transparent texels (roofs, floors, etc.).
+			Texture2D diffuse = m_texture->m_Texture;
+			Color drawColor = color;
+			if (m_shape == kCaltropShape && m_frame == kCaltropFrame && m_texture->m_Image.data != nullptr)
+			{
+				const Texture2D ghost = CaltropWorldTexture(m_texture->m_Image);
+				if (ghost.id > 0)
+				{
+					diffuse = ghost;
+					drawColor = CaltropWorldTint(color);
+				}
+			}
 			BeginShaderMode(g_alphaDiscard);
-			SetMaterialTexture(&m_flatModel->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, m_texture->m_Texture);
+			SetMaterialTexture(&m_flatModel->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, diffuse);
 			m_flatModel->UpdateFlatUV(0.0, 1.0, 0.0, 1.0);
-			DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, color);
+			DrawModelEx(m_flatModel->GetModel(), finalPos, { 0, 1, 0 }, flatRotation, flatScaling, drawColor);
 			EndShaderMode();
 		}
 		break;
@@ -1358,6 +1891,12 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			}
 		}
 		Model& model = m_customMesh->GetModel();
+
+		// Mesh spin turns the model in its own space for this draw only; every
+		// pass below (fill, glass, outline) picks it up from model.transform.
+		const Matrix unspunTransform = model.transform;
+		if (HasSpin())
+			model.transform = MatrixMultiply(GetSpinMatrix(model), model.transform);
 
 		// Remap authored model PNG → palette index map so water/fire glisten via
 		// the same runtime LUT as 2D flats (shape 719 trough, etc.).
@@ -1447,7 +1986,33 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		auto drawMeshFill = [&]() {
 			if (!useGlassPipeline)
 			{
+				// Cutout meshes: discard empty texels so they write no depth and
+				// blend nothing. Palette-bound materials keep the palette shader.
+				const bool cutout = matBackup.empty() && g_alphaDiscard.id > 0 &&
+					IsBedCoverMesh(m_shape, m_frame);
+				std::vector<Shader> cutoutBackup;
+				if (cutout)
+				{
+					cutoutBackup.resize(static_cast<size_t>(std::max(0, model.materialCount)));
+					for (int mi = 0; mi < model.materialCount; ++mi)
+					{
+						cutoutBackup[static_cast<size_t>(mi)] = model.materials[mi].shader;
+						model.materials[mi].shader = g_alphaDiscard;
+					}
+					if (g_alphaDiscardCutoffLoc >= 0)
+					{
+						float cutoff = 0.5f;
+						SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &cutoff, SHADER_UNIFORM_FLOAT);
+					}
+				}
+
 				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+
+				if (cutout)
+				{
+					for (int mi = 0; mi < model.materialCount; ++mi)
+						model.materials[mi].shader = cutoutBackup[static_cast<size_t>(mi)];
+				}
 				restoreMaterials();
 				return;
 			}
@@ -1613,6 +2178,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			// Screen-space mode: fill only; borders come from the ID post-pass.
 			drawMeshFill();
 		}
+		model.transform = unspunTransform;
 		break;
 	}
 
@@ -1637,6 +2203,7 @@ void ShapeData::SetTextureForMeshFromSideData(CuboidSides side)
 	case CuboidTexture::CUBOID_DRAW_TOP_INVERTED:
 	case CuboidTexture::CUBOID_DRAW_FRONT_INVERTED:
 	case CuboidTexture::CUBOID_DRAW_RIGHT_INVERTED:
+	case CuboidTexture::CUBOID_DRAW_BLACK:
 	{
 		SetMaterialTexture(&g_CuboidModel.get()->materials[0], MATERIAL_MAP_DIFFUSE, m_cuboidTexture->m_Texture);
 		break;

@@ -70,10 +70,10 @@ void LoadSaveState::OnEnter()
 		}
 	}
 
-	if (!m_allowSaving)
-	{
-		m_gui.GetElement(m_saveButtonId)->m_Active = false;
-	}
+	// The load-only dialog (after loading from the title screen) turns SAVE off.
+	// Turn it back on every other time, or it stays dead for the rest of the session.
+	if (auto saveButton = m_gui.GetElement(m_saveButtonId))
+		saveButton->m_Active = m_allowSaving;
 
 	// Highlight the initially selected slot
 	UpdateSlotHighlighting();
@@ -300,7 +300,12 @@ void LoadSaveState::Update()
 		// Close all gumps before loading to prevent stale data
 		g_gumpManager->CloseAllGumps();
 
-		// Attempt to load game
+		// The load and world rebuild run inside this update, so paint before
+		// they start. RebuildWorldFromLoadedData keeps the wash moving.
+		PresentBusyFrame("Loading save...");
+
+		// Attempt to load game. Timers do not run down while it loads.
+		SpellClockHold holdTimers;
 		if (GameSerializer::LoadGame(m_selectedSlot))
 		{
 			Log("LoadSaveState::Update - Game loaded successfully from slot " + std::to_string(m_selectedSlot));
@@ -323,6 +328,7 @@ void LoadSaveState::Update()
 		}
 		else
 		{
+			EndBusyFrame();
 			std::string error = GameSerializer::GetLastError();
 			Log("LoadSaveState::Update - ERROR: Failed to load game - " + error);
 			AddConsoleString("Load failed: " + error, RED);

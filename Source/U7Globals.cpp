@@ -9,6 +9,7 @@
 #include "Geist/ScriptingSystem.h"
 #include "ConversationState.h"
 #include "PathfindingSystem.h"
+#include "RoofMeshes.h"
 #include "CombatState.h"
 #include "PerfTelemetry.h"
 #include "SoundSystem.h"
@@ -32,6 +33,7 @@
 #include <cstring>
 #include <cctype>
 #include <cstdint>
+#include <random>
 
 #include "InputSystem.h"
 #include "raylib.h"
@@ -365,7 +367,28 @@ bool IsChunkInInterest(int chunkX, int chunkZ)
 	return g_interestChunkStamp[chunkX][chunkZ] == g_interestGeneration;
 }
 
-void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff)
+// True when the object's footprint (SE-origin, TFA width/depth) covers any tile
+// of the given building (PathfindingSystem::GetViewGroupAt).
+static bool IsObjectOverBuilding(const U7Object* object, int buildingGroup)
+{
+	if (!g_pathfindingSystem || !object->m_objectData)
+		return false;
+	const int width = std::max(1, static_cast<int>(object->m_objectData->m_width));
+	const int depth = std::max(1, static_cast<int>(object->m_objectData->m_depth));
+	const int maxTX = static_cast<int>(std::floor(object->m_Pos.x));
+	const int maxTZ = static_cast<int>(std::floor(object->m_Pos.z));
+	for (int tz = maxTZ - depth + 1; tz <= maxTZ; ++tz)
+	{
+		for (int tx = maxTX - width + 1; tx <= maxTX; ++tx)
+		{
+			if (g_pathfindingSystem->GetViewGroupAt(tx, tz) == buildingGroup)
+				return true;
+		}
+	}
+	return false;
+}
+
+void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup, float buildingCutoff)
 {
 	if (!object)
 	{
@@ -373,6 +396,13 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff)
 	}
 
 	if (object->m_Pos.y > heightCutoff)
+	{
+		object->m_Visible = false;
+		return;
+	}
+
+	// Upper storeys and roof of the building the Avatar is in.
+	if (buildingGroup >= 0 && object->m_Pos.y > buildingCutoff && IsObjectOverBuilding(object, buildingGroup))
 	{
 		object->m_Visible = false;
 		return;
@@ -437,6 +467,9 @@ std::array<Color, 256> g_basePalette{};
 std::array<Color, 256> g_runtimePalette{};
 Texture2D g_paletteTexture{};
 Shader g_paletteShader{};
+Shader g_flatLitShader{};
+Shader g_flatLitPaletteShader{};
+bool g_flatCellLighting = false;
 int g_paletteSamplerLoc = -1;
 bool g_paletteSystemReady = false;
 
@@ -1076,6 +1109,53 @@ void UpdateWizardEye()
 		CameraUpdate(true);
 		AddConsoleString("Wizard Eye ends.", SKYBLUE);
 	}
+}
+
+namespace
+{
+	// XZ extent of a creature's body: its bounding box less half a tile per side.
+	void CombatBodyRect(const U7Object* obj, float& minX, float& maxX, float& minZ, float& maxZ)
+	{
+		minX = maxX = obj->m_Pos.x;
+		minZ = maxZ = obj->m_Pos.z;
+		const BoundingBox& box = obj->m_boundingBox;
+		const float bx0 = box.min.x + 0.5f;
+		const float bx1 = box.max.x - 0.5f;
+		const float bz0 = box.min.z + 0.5f;
+		const float bz1 = box.max.z - 0.5f;
+		if (bx1 > bx0)
+		{
+			minX = bx0;
+			maxX = bx1;
+		}
+		if (bz1 > bz0)
+		{
+			minZ = bz0;
+			maxZ = bz1;
+		}
+	}
+}
+
+Vector3 CombatBodyNearestPoint(const U7Object* target, float x, float z)
+{
+	if (!target)
+		return Vector3{ x, 0.0f, z };
+	float minX, maxX, minZ, maxZ;
+	CombatBodyRect(target, minX, maxX, minZ, maxZ);
+	return Vector3{ std::clamp(x, minX, maxX), target->m_Pos.y, std::clamp(z, minZ, maxZ) };
+}
+
+float CombatBodyDistanceSqr(const U7Object* attacker, const U7Object* target)
+{
+	if (!attacker || !target)
+		return 0.0f;
+	float aMinX, aMaxX, aMinZ, aMaxZ;
+	float tMinX, tMaxX, tMinZ, tMaxZ;
+	CombatBodyRect(attacker, aMinX, aMaxX, aMinZ, aMaxZ);
+	CombatBodyRect(target, tMinX, tMaxX, tMinZ, tMaxZ);
+	const float dx = std::max(0.0f, std::max(aMinX - tMaxX, tMinX - aMaxX));
+	const float dz = std::max(0.0f, std::max(aMinZ - tMaxZ, tMinZ - aMaxZ));
+	return dx * dx + dz * dz;
 }
 
 Vector3 GetStandoffPosition(const Vector3& attackerPos, const Vector3& targetPos, float standOffRange)
@@ -2571,6 +2651,7 @@ void DrawGameWorld(bool drawObjects)
 	std::vector<U7Object*> meshes;
 	std::vector<U7Object*> rooftopProps;
 	std::unordered_set<U7Object*> rooftopPropSet;
+	std::vector<U7Object*> meshRoofTiles;
 	rugs.reserve(16);
 	roofFlats.reserve(64);
 	otherFlats.reserve(64);
@@ -2583,7 +2664,10 @@ void DrawGameWorld(bool drawObjects)
 			continue;
 		if (isFlatDraw(object))
 		{
-			if (isRugFlat(object))
+			if (RoofMeshes::OwnsTile(object))
+				// Drawn as part of its 3D roof (RoofMeshes), not as a flat.
+				meshRoofTiles.push_back(object);
+			else if (isRugFlat(object))
 				rugs.push_back(object);
 			else if (isRoofFlat(object) && !g_firstPersonEnabled)
 				// Third-person: roofs use a separate painter pass (depth-test off).
@@ -2684,6 +2768,9 @@ void DrawGameWorld(bool drawObjects)
 		object->Draw();
 	}
 
+	// 3D roofs: real geometry, so normal depth testing and writing.
+	RoofMeshes::Draw(meshRoofTiles);
+
 	// Non-roof flats (floors, tables, etc.): depth-test ON so walls/buildings
 	// correctly occlude them; depth-write OFF so coplanar flats don't fight.
 	glEnable(GL_POLYGON_OFFSET_FILL);
@@ -2776,7 +2863,7 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 
 	BeginTextureMode(g_meshIdTarget);
 	ClearBackground(BLANK); // true empty (a=0)
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 
 	// ID buffer must replace, not alpha-blend — flat sentinel a=128 has to overwrite
 	// mesh a=255, and mesh IDs must not soft-blend into each other.
@@ -2786,15 +2873,43 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 	// Skip flats here: the color pass draws flats after meshes (roofs with depth
 	// bypass), so treating them as solid occluders here leaves mesh IDs under
 	// pixels that actually show flat art.
+	// 3D roofs are flat-typed tiles drawn as real geometry (RoofMeshes), so
+	// they must be occluders too or meshes under/behind a roof get outlined.
+	// Deferred meshes use alphaDiscard like the color pass so see-through
+	// texels don't hide outlines behind them.
+	rlDrawRenderBatchActive();
 	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 	if (g_Terrain)
 		g_Terrain->Draw();
+	std::vector<U7Object*> occluderRoofTiles;
+	std::vector<U7Object*> occluderDeferred;
 	for (U7Object* object : g_sortedVisibleObjects)
 	{
-		if (!object || ObjectWantsScreenSpaceOutline(object) || isFlatDraw(object))
+		if (!object || ObjectWantsScreenSpaceOutline(object))
 			continue;
+		if (isFlatDraw(object))
+		{
+			if (RoofMeshes::OwnsTile(object))
+				occluderRoofTiles.push_back(object);
+			continue;
+		}
+		if (object->m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+		{
+			occluderDeferred.push_back(object);
+			continue;
+		}
 		object->Draw();
 	}
+	RoofMeshes::Draw(occluderRoofTiles);
+	if (!occluderDeferred.empty())
+	{
+		BeginShaderMode(g_alphaDiscard);
+		for (U7Object* object : occluderDeferred)
+			object->Draw();
+		EndShaderMode();
+	}
+	// Flush batched geometry while color writes are still masked.
+	rlDrawRenderBatchActive();
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
 	// Collect outlined meshes, then union adjacent same-shape pieces so a
@@ -2983,7 +3098,7 @@ void DrawGameWorldFrame(bool drawObjects)
 
 	// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
 	ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 	// FP-only sky fill + high clouds (Weather 07); no-op in third-person.
 	if (g_WeatherSystem)
 	{
@@ -4381,10 +4496,30 @@ void AnalyzeTrinsicObjectList()
 	DebugPrint("Eggs: " + to_string(eggs.size()));
 
 }
+void BeginWorldMode3D(const Camera3D& camera)
+{
+	BeginMode3D(camera);
+	if (camera.projection != CAMERA_ORTHOGRAPHIC)
+		return;
+	// The orthographic camera sits g_cameraDistance from its target along the
+	// view diagonal, and raylib puts the near plane 0.01 in front of it. Tall
+	// things between the target and the camera (castle crenellations at 15
+	// lifts, at the closer zoom levels) were cut off by it. An orthographic
+	// picture does not change with distance, so move the near plane well
+	// behind the camera instead.
+	constexpr double kNearBehind = 500.0;
+	Matrix projection = rlGetMatrixProjection();
+	const double nearPlane = -kNearBehind;
+	const double farPlane = RL_CULL_DISTANCE_FAR;
+	projection.m10 = static_cast<float>(-2.0 / (farPlane - nearPlane));
+	projection.m14 = static_cast<float>(-(farPlane + nearPlane) / (farPlane - nearPlane));
+	rlSetMatrixProjection(projection);
+}
+
 void DrawWorld()
 {
 	// Legacy entry point — same path as MainState / overlays.
-	BeginMode3D(g_camera);
+	BeginWorldMode3D(g_camera);
 	DrawGameWorld(true);
 	EndMode3D();
 }
@@ -5208,6 +5343,468 @@ void OpenURL(const std::string& url)
 	std::system(command.c_str());
 }
 
+// Black Gate save/load wash. Exult Game_window::plasma fills a VGA index
+// buffer, setup_load_palette loads INTROPAL.DAT flex entry 2, and
+// cycle_load_palette rotates indices 128-207 by 4 every 75 ms. The pixels stay
+// put; the red ramp slides, which is the "inside a moongate" look. Serpent
+// Isle uses a blue ramp from MAINSHP.FLX instead. Entry 2 is a 1536-byte
+// double palette: pal1 is the even bytes (Palette::set_loaded).
+namespace
+{
+
+constexpr int kPlasmaW = 320;
+constexpr int kPlasmaH = 180;
+constexpr int kPlasmaStart = 128;
+constexpr int kPlasmaRange = 80;
+// One palette entry per frame. Exult steps 4 entries every 75 ms, which is
+// the same speed, but that jump reads as a chunky pop when we cannot present
+// on every tick. Missed time is dropped instead of replayed as a burst.
+constexpr double kPlasmaStepSeconds = 1.0 / 60.0;
+
+struct PlasmaLoadScreen
+{
+	bool ready = false;
+	Texture2D texture = {};
+	std::vector<unsigned char> indices;
+	std::vector<unsigned char> pixels;
+	unsigned char ramp[kPlasmaRange][3] = {};
+	double cycleClock = 0.0;
+};
+
+PlasmaLoadScreen g_plasma;
+std::string g_busyStatus;
+double g_lastBusyPresent = 0.0;
+bool g_busyActive = false;
+
+// Same clip the intro moongate loops (play_looping_sound_effect id 77).
+// Raylib sounds do not loop by themselves, and a load stage does not return
+// to the mixer until it finishes, so the wash keeps a stitched copy long
+// enough to cover one stage. A later paint restarts it if the plasma outlasts
+// that copy.
+constexpr int kMoongateSfxId = 77;
+constexpr double kMoongateLoopSeconds = 20.0;
+
+Sound g_moongateLoop = {};
+bool g_moongateLoopReady = false;
+bool g_moongateHeld = false;
+
+bool EnsureMoongateLoopLoaded()
+{
+	if (g_moongateLoopReady)
+	{
+		return g_moongateLoop.frameCount > 0;
+	}
+
+	g_moongateLoopReady = true;
+	const std::string path = BuildU7SfxPath(kMoongateSfxId);
+	Wave wave = LoadWave(path.c_str());
+	if (wave.data == nullptr || wave.frameCount == 0 || wave.sampleRate == 0)
+	{
+		if (wave.data != nullptr)
+		{
+			UnloadWave(wave);
+		}
+		return false;
+	}
+
+	const int bytesPerSample = wave.sampleSize / 8;
+	const int channels = wave.channels > 0 ? wave.channels : 1;
+	int repeats = 1;
+	if (bytesPerSample > 0 && (wave.sampleSize % 8) == 0)
+	{
+		const double seconds = static_cast<double>(wave.frameCount) / static_cast<double>(wave.sampleRate);
+		if (seconds > 0.05)
+		{
+			repeats = static_cast<int>(std::ceil(kMoongateLoopSeconds / seconds));
+			if (repeats < 1)
+			{
+				repeats = 1;
+			}
+		}
+	}
+
+	Wave source = wave;
+	std::vector<unsigned char> stitched;
+	if (repeats > 1)
+	{
+		const size_t srcBytes = static_cast<size_t>(wave.frameCount) * static_cast<size_t>(bytesPerSample) * static_cast<size_t>(channels);
+		stitched.resize(srcBytes * static_cast<size_t>(repeats));
+		for (int i = 0; i < repeats; ++i)
+		{
+			std::memcpy(stitched.data() + srcBytes * static_cast<size_t>(i), wave.data, srcBytes);
+		}
+		source.data = stitched.data();
+		source.frameCount = wave.frameCount * static_cast<unsigned int>(repeats);
+	}
+
+	g_moongateLoop = LoadSoundFromWave(source);
+	UnloadWave(wave);
+	return g_moongateLoop.frameCount > 0;
+}
+
+void HoldMoongateLoop()
+{
+	g_moongateHeld = true;
+	if (!g_SoundSystem || !EnsureMoongateLoopLoaded())
+	{
+		return;
+	}
+
+	const float volume = g_SoundSystem->GetGlobalSoundVolume() / 100.0f;
+	SetSoundVolume(g_moongateLoop, volume);
+	// PlaySound restarts the cursor. Only start it when the copy has finished.
+	if (!IsSoundPlaying(g_moongateLoop))
+	{
+		SetSoundPan(g_moongateLoop, 0.5f);
+		PlaySound(g_moongateLoop);
+	}
+}
+
+void StopMoongateLoop()
+{
+	if (g_moongateLoop.frameCount == 0)
+	{
+		return;
+	}
+	if (IsSoundPlaying(g_moongateLoop))
+	{
+		StopSound(g_moongateLoop);
+	}
+}
+
+void FillFallbackRamp(unsigned char ramp[kPlasmaRange][3])
+{
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int rise = (i < 40) ? (8 + i) : (8 + (kPlasmaRange - 1 - i));
+		const int r = std::min(63, rise);
+		const int b = (i > 50) ? std::min(63, (i - 50) / 2) : 0;
+		ramp[i][0] = static_cast<unsigned char>(r * 255 / 63);
+		ramp[i][1] = 0;
+		ramp[i][2] = static_cast<unsigned char>(b * 255 / 63);
+	}
+}
+
+bool LoadBgIntroRamp(unsigned char ramp[kPlasmaRange][3])
+{
+	std::string path = "Data/U7/STATIC/INTROPAL.DAT";
+	if (g_Engine)
+	{
+		const std::string dataPath = g_Engine->m_EngineConfig.GetString("data_path");
+		if (!dataPath.empty())
+		{
+			path = dataPath + "/STATIC/INTROPAL.DAT";
+		}
+	}
+
+	std::ifstream file(path, std::ios::binary);
+	if (!file)
+	{
+		return false;
+	}
+
+	file.seekg(80);
+	unsigned int ignored = 0;
+	unsigned int count = 0;
+	file.read(reinterpret_cast<char*>(&ignored), 4);
+	file.read(reinterpret_cast<char*>(&count), 4);
+	(void)ignored;
+	if (!file || count < 3)
+	{
+		return false;
+	}
+
+	file.seekg(40, std::ios::cur);
+
+	int offset = 0;
+	int length = 0;
+	for (unsigned int i = 0; i < 3; ++i)
+	{
+		file.read(reinterpret_cast<char*>(&offset), 4);
+		file.read(reinterpret_cast<char*>(&length), 4);
+	}
+	if (!file || offset <= 0 || length < 1536)
+	{
+		return false;
+	}
+
+	std::vector<unsigned char> buf(static_cast<size_t>(length));
+	file.seekg(offset);
+	file.read(reinterpret_cast<char*>(buf.data()), length);
+	if (!file)
+	{
+		return false;
+	}
+
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int index = kPlasmaStart + i;
+		const int base = index * 3;
+		const int r = buf[static_cast<size_t>(base * 2)];
+		const int g = buf[static_cast<size_t>(base * 2 + 2)];
+		const int b = buf[static_cast<size_t>(base * 2 + 4)];
+		ramp[i][0] = static_cast<unsigned char>(r * 255 / 63);
+		ramp[i][1] = static_cast<unsigned char>(g * 255 / 63);
+		ramp[i][2] = static_cast<unsigned char>(b * 255 / 63);
+	}
+	return true;
+}
+
+void StampIndex(std::vector<unsigned char>& indices, int x, int y, int w, int h, unsigned char color)
+{
+	for (int yy = y; yy < y + h; ++yy)
+	{
+		if (yy < 0 || yy >= kPlasmaH)
+		{
+			continue;
+		}
+		for (int xx = x; xx < x + w; ++xx)
+		{
+			if (xx < 0 || xx >= kPlasmaW)
+			{
+				continue;
+			}
+			indices[static_cast<size_t>(yy * kPlasmaW + xx)] = color;
+		}
+	}
+}
+
+void BuildPlasmaIndices(std::vector<unsigned char>& indices)
+{
+	indices.assign(static_cast<size_t>(kPlasmaW * kPlasmaH), static_cast<unsigned char>(kPlasmaStart));
+
+	std::mt19937 rng(0x7531u);
+	std::uniform_int_distribution<int> colorDist(kPlasmaStart, kPlasmaStart + kPlasmaRange - 1);
+	std::uniform_int_distribution<int> xDist(0, kPlasmaW - 1);
+	std::uniform_int_distribution<int> yDist(0, kPlasmaH - 1);
+	std::uniform_int_distribution<int> jitter(-8, 8);
+
+	const int splats = kPlasmaW * kPlasmaH;
+	for (int i = 0; i < splats; ++i)
+	{
+		const unsigned char color = static_cast<unsigned char>(colorDist(rng));
+		const int px = xDist(rng);
+		const int py = yDist(rng);
+		for (int j = 0; j < 6; ++j)
+		{
+			const int px2 = px + jitter(rng);
+			const int py2 = py + jitter(rng);
+			StampIndex(indices, px2 - 1, py2, 3, 1, color);
+			StampIndex(indices, px2, py2 - 1, 1, 3, color);
+		}
+	}
+}
+
+void PaintPlasma(PlasmaLoadScreen& screen)
+{
+	const size_t count = screen.indices.size();
+	screen.pixels.resize(count * 4);
+	for (size_t i = 0; i < count; ++i)
+	{
+		int slot = static_cast<int>(screen.indices[i]) - kPlasmaStart;
+		if (slot < 0 || slot >= kPlasmaRange)
+		{
+			slot = 0;
+		}
+		const size_t p = i * 4;
+		screen.pixels[p] = screen.ramp[slot][0];
+		screen.pixels[p + 1] = screen.ramp[slot][1];
+		screen.pixels[p + 2] = screen.ramp[slot][2];
+		screen.pixels[p + 3] = 255;
+	}
+}
+
+// Exult rotate_colors(..., +1) moves the last color in the range to the front.
+void RotateRamp(unsigned char ramp[kPlasmaRange][3], int steps)
+{
+	steps %= kPlasmaRange;
+	if (steps < 0)
+	{
+		steps += kPlasmaRange;
+	}
+	if (steps == 0)
+	{
+		return;
+	}
+
+	unsigned char next[kPlasmaRange][3];
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		const int src = (i - steps + kPlasmaRange) % kPlasmaRange;
+		next[i][0] = ramp[src][0];
+		next[i][1] = ramp[src][1];
+		next[i][2] = ramp[src][2];
+	}
+	for (int i = 0; i < kPlasmaRange; ++i)
+	{
+		ramp[i][0] = next[i][0];
+		ramp[i][1] = next[i][1];
+		ramp[i][2] = next[i][2];
+	}
+}
+
+bool EnsurePlasma(PlasmaLoadScreen& screen)
+{
+	if (screen.ready)
+	{
+		return screen.texture.id != 0;
+	}
+
+	screen.ready = true;
+	if (!LoadBgIntroRamp(screen.ramp))
+	{
+		Log("INTROPAL.DAT plasma palette missing; using a red stand-in.");
+		FillFallbackRamp(screen.ramp);
+	}
+	BuildPlasmaIndices(screen.indices);
+	PaintPlasma(screen);
+
+	Image img = {};
+	img.data = screen.pixels.data();
+	img.width = kPlasmaW;
+	img.height = kPlasmaH;
+	img.mipmaps = 1;
+	img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+	screen.texture = LoadTextureFromImage(img);
+	if (screen.texture.id != 0)
+	{
+		// 320x180 is half of the 640x360 UI, so point sampling stays on whole pixels.
+		SetTextureFilter(screen.texture, TEXTURE_FILTER_POINT);
+	}
+	screen.cycleClock = GetTime();
+	return screen.texture.id != 0;
+}
+
+void AdvancePlasma(PlasmaLoadScreen& screen)
+{
+	const double now = GetTime();
+	if (screen.cycleClock <= 0.0)
+	{
+		screen.cycleClock = now;
+	}
+	if (now - screen.cycleClock < kPlasmaStepSeconds)
+	{
+		return;
+	}
+
+	RotateRamp(screen.ramp, 1);
+	screen.cycleClock += kPlasmaStepSeconds;
+	if (now - screen.cycleClock > kPlasmaStepSeconds)
+	{
+		screen.cycleClock = now;
+	}
+	PaintPlasma(screen);
+	if (screen.texture.id != 0)
+	{
+		UpdateTexture(screen.texture, screen.pixels.data());
+	}
+}
+
+void PaintBusyWash()
+{
+	HoldMoongateLoop();
+
+	const bool haveTexture = EnsurePlasma(g_plasma);
+
+	int screenW = GetScreenWidth();
+	int screenH = GetScreenHeight();
+	if (g_Engine && g_Engine->m_ScreenWidth > 0.0f && g_Engine->m_ScreenHeight > 0.0f)
+	{
+		screenW = static_cast<int>(g_Engine->m_ScreenWidth);
+		screenH = static_cast<int>(g_Engine->m_ScreenHeight);
+	}
+
+	if (haveTexture)
+	{
+		DrawTexturePro(g_plasma.texture,
+			Rectangle{ 0, 0, static_cast<float>(g_plasma.texture.width), static_cast<float>(g_plasma.texture.height) },
+			Rectangle{ 0, 0, static_cast<float>(screenW), static_cast<float>(screenH) },
+			Vector2{ 0, 0 }, 0.0f, WHITE);
+	}
+	if (g_Font && g_Font->texture.id != 0 && !g_busyStatus.empty())
+	{
+		// Same corner as the startup console: top-left of the window.
+		const float fontSize = static_cast<float>(g_Font->baseSize);
+		DrawOutlinedText(g_Font, g_busyStatus, Vector2{ 0, 0 }, fontSize, 1, WHITE);
+	}
+}
+
+void DrawBusyFrame()
+{
+	if (EnsurePlasma(g_plasma))
+	{
+		AdvancePlasma(g_plasma);
+	}
+
+	// EndDrawing waits out the 60 fps budget. A load pump should swap and
+	// answer the window, then get back to work.
+	SetTargetFPS(0);
+	BeginDrawing();
+	ClearBackground(BLACK);
+	PaintBusyWash();
+	EndDrawing();
+	SetTargetFPS(60);
+	g_lastBusyPresent = GetTime();
+}
+
+} // namespace
+
+void PresentBusyFrame(const std::string& status)
+{
+	g_busyStatus = status;
+	g_busyActive = true;
+	DrawBusyFrame();
+}
+
+void DrawBusyWash()
+{
+	PaintBusyWash();
+}
+
+void PumpBusyFrame(const std::string& status)
+{
+	if (!g_busyActive)
+	{
+		return;
+	}
+	if (!status.empty())
+	{
+		g_busyStatus = status;
+	}
+	if (GetTime() - g_lastBusyPresent < kPlasmaStepSeconds)
+	{
+		return;
+	}
+	DrawBusyFrame();
+}
+
+void EndBusyFrame()
+{
+	g_busyActive = false;
+}
+
+void SettlePlasmaMoongate()
+{
+	if (g_moongateHeld)
+	{
+		g_moongateHeld = false;
+		return;
+	}
+	StopMoongateLoop();
+}
+
+void ShutdownPlasmaMoongate()
+{
+	StopMoongateLoop();
+	if (g_moongateLoop.frameCount > 0)
+	{
+		UnloadSound(g_moongateLoop);
+		g_moongateLoop = {};
+	}
+	g_moongateLoopReady = false;
+	g_moongateHeld = false;
+}
+
 // Pathfinding grid update notification
 void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius)
 {
@@ -5283,7 +5880,9 @@ std::string ParseU7TextFormat(const std::string& rawText, int quantity)
 	size_t firstSlash = rawText.find('/');
 	if (firstSlash == std::string::npos)
 	{
-		// No slashes means no U7 text format, just return the name as-is without quantity
+		// No slashes: a plain name ("spider silk"). A stack still shows its count.
+		if (quantity > 1)
+			return std::to_string(quantity) + " " + rawText;
 		return rawText;
 	}
 
@@ -5644,6 +6243,7 @@ void LoadWeaponData()
 		// p[9]=flags1, p[10]=flags2, p[11]=powers (Exult Weapon_info::read).
 		w.powers = p[11];
 		w.noBlocking = ((flags0 >> 2) & 1) != 0;
+		w.explodes = ((flags0 >> 1) & 1) != 0;
 		// missile_speed: nonzero flags1 field means 4; else flags2 speed maps to 3/2/1.
 		const unsigned char flags1 = p[9];
 		const unsigned char flags2 = p[10];
@@ -6080,6 +6680,76 @@ std::vector<EquipmentSlot> GetEquipmentSlotsFilled(int shapeId)
 }
 
 // Deprecated: Returns only the first valid equipment slot for an item
+void EnforceHandSlotRules(NPCData* npc)
+{
+	if (!npc)
+		return;
+
+	auto fillsBothHands = [](int objectId) -> bool
+	{
+		U7Object* obj = GetObjectFromID(objectId);
+		if (!obj || !obj->m_shapeData)
+			return false;
+		const std::vector<EquipmentSlot> fills = GetEquipmentSlotsFilled(obj->m_shapeData->m_shape);
+		return std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_LEFT_HAND) != fills.end() &&
+			std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_RIGHT_HAND) != fills.end();
+	};
+
+	int leftId = npc->GetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND);
+	const int rightId = npc->GetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND);
+	if (leftId != -1 && leftId == rightId)
+	{
+		// Held in both hands. Still right if it is two-handed; a one-handed
+		// item (the hammer used to be two-handed) lets go of the left hand.
+		if (fillsBothHands(rightId))
+			return;
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, -1);
+		leftId = -1;
+	}
+	else if (rightId != -1 && leftId == -1 && fillsBothHands(rightId))
+	{
+		// A two-handed item held in one hand (the Black Sword, the tools and
+		// the sling used to be one-handed): take the free hand too.
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+		return;
+	}
+
+	auto allowedIn = [](int objectId, EquipmentSlot slot) -> bool
+	{
+		U7Object* obj = GetObjectFromID(objectId);
+		if (!obj || !obj->m_shapeData)
+			return true; // unknown: leave it where it is
+		const std::vector<EquipmentSlot> slots = GetEquipmentSlotsForShape(obj->m_shapeData->m_shape);
+		if (slots.empty())
+			return true;
+		return std::find(slots.begin(), slots.end(), slot) != slots.end();
+	};
+
+	const bool leftWrong = leftId != -1 && !allowedIn(leftId, EquipmentSlot::SLOT_LEFT_HAND);
+	const bool rightWrong = rightId != -1 && !allowedIn(rightId, EquipmentSlot::SLOT_RIGHT_HAND);
+	if (!leftWrong && !rightWrong)
+		return;
+
+	const bool leftFitsRight = leftId != -1 && allowedIn(leftId, EquipmentSlot::SLOT_RIGHT_HAND);
+	const bool rightFitsLeft = rightId != -1 && allowedIn(rightId, EquipmentSlot::SLOT_LEFT_HAND);
+
+	if (leftWrong && rightWrong && leftFitsRight && rightFitsLeft)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, leftId);
+	}
+	else if (leftWrong && rightId == -1 && leftFitsRight)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, -1);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, leftId);
+	}
+	else if (rightWrong && leftId == -1 && rightFitsLeft)
+	{
+		npc->SetEquippedItem(EquipmentSlot::SLOT_RIGHT_HAND, -1);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_LEFT_HAND, rightId);
+	}
+}
+
 // Use GetEquipmentSlotsForShape() for items that can go in multiple slots
 EquipmentSlot GetEquipmentSlotForShape(int shapeId)
 {
@@ -6304,17 +6974,23 @@ static Image MakeUniformCell(const Image& content, int canvasW, int canvasH)
 	return canvas;
 }
 
-bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::string& path)
+// Split a sheet PNG into textures: outGrid[dir][column], every column.
+static bool LoadSheetGrid(std::vector<std::vector<Texture*>>& outTextures, const std::string& path)
 {
 	if (!g_ResourceManager || !g_ResourceManager->DoesFileExist(path))
 	{
 		return false;
 	}
 
+	// Keep the loading plasma moving (as roof building does): decoding a large
+	// character sheet is the longest single step here, and each sheet is cut
+	// into 160 textures after it. PumpBusyFrame repaints at most once a frame.
+	PumpBusyFrame();
 	Image sheet = LoadImage(path.c_str());
+	PumpBusyFrame();
 	if (sheet.data == nullptr || sheet.width <= 0 || sheet.height <= 0)
 	{
-		Log("LoadWalkSheet: failed to load " + path);
+		Log("LoadSheetGrid: failed to load " + path);
 		if (sheet.data != nullptr)
 		{
 			UnloadImage(sheet);
@@ -6324,7 +7000,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 
 	if ((sheet.height % 8) != 0)
 	{
-		Log("LoadWalkSheet: " + path + " height " + to_string(sheet.height) + " not divisible by 8");
+		Log("LoadSheetGrid: " + path + " height " + to_string(sheet.height) + " not divisible by 8");
 		UnloadImage(sheet);
 		return false;
 	}
@@ -6333,7 +7009,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	const int cellW = cellH; // v1: square cells
 	if (cellW <= 0 || (sheet.width % cellW) != 0)
 	{
-		Log("LoadWalkSheet: " + path + " width " + to_string(sheet.width) +
+		Log("LoadSheetGrid: " + path + " width " + to_string(sheet.width) +
 			" not divisible by cell size " + to_string(cellW));
 		UnloadImage(sheet);
 		return false;
@@ -6343,10 +7019,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	// Runtime slots:           0=SW, 1=W, 2=NW, 3=N, 4=NE, 5=E, 6=SE, 7=S.
 	static const int kSheetRowToDir[8] = { 7, 6, 5, 4, 3, 2, 1, 0 };
 
-	const int srcFrames = sheet.width / cellW;
-	// 8+ frame sheets: use every other column so an 8-frame sheet plays as 4.
-	const int frameStep = (srcFrames >= 8) ? 2 : 1;
-	const int frameCount = srcFrames / frameStep;
+	const int frameCount = sheet.width / cellW;
 	outTextures.resize(8);
 	for (int d = 0; d < 8; d++)
 	{
@@ -6364,7 +7037,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	{
 		for (int f = 0; f < frameCount; f++)
 		{
-			if (!g_ResourceManager->DoesTextureExist(cellName(row, f * frameStep)))
+			if (!g_ResourceManager->DoesTextureExist(cellName(row, f)))
 			{
 				allCached = false;
 				break;
@@ -6378,7 +7051,7 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 			const int dir = kSheetRowToDir[row];
 			for (int f = 0; f < frameCount; f++)
 			{
-				outTextures[dir][f] = g_ResourceManager->GetTexture(cellName(row, f * frameStep));
+				outTextures[dir][f] = g_ResourceManager->GetTexture(cellName(row, f));
 			}
 		}
 		UnloadImage(sheet);
@@ -6392,12 +7065,12 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	int maxH = 1;
 	for (int row = 0; row < 8; row++)
 	{
+		PumpBusyFrame();
 		for (int f = 0; f < frameCount; f++)
 		{
-			const int srcFrame = f * frameStep;
 			const int idx = row * frameCount + f;
 			trimmed[idx] = ImageFromImage(sheet, Rectangle{
-				float(srcFrame * cellW), float(row * cellH),
+				float(f * cellW), float(row * cellH),
 				float(cellW), float(cellH)
 			});
 			//TrimToOpaqueBounds(trimmed[idx]);
@@ -6412,9 +7085,9 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 		const int dir = kSheetRowToDir[row];
 		for (int f = 0; f < frameCount; f++)
 		{
-			const int srcFrame = f * frameStep;
 			const int idx = row * frameCount + f;
-			const std::string name = cellName(row, srcFrame);
+			const std::string name = cellName(row, f);
+			PumpBusyFrame();
 			if (!g_ResourceManager->DoesTextureExist(name))
 			{
 				Image uniform = MakeUniformCell(trimmed[idx], maxW, maxH);
@@ -6428,11 +7101,178 @@ bool LoadWalkSheet(std::vector<std::vector<Texture*>>& outTextures, const std::s
 	}
 
 	UnloadImage(sheet);
-	Log("LoadWalkSheet: loaded " + path + " (" + to_string(frameCount) + " of " +
-		to_string(srcFrames) + " frames, step " + to_string(frameStep) + ", " +
-		to_string(cellW) + "x" + to_string(cellH) + " cells, uniform " +
-		to_string(maxW) + "x" + to_string(maxH) + ")");
+	Log("LoadSheetGrid: loaded " + path + " (" + to_string(frameCount) + " columns, " +
+		to_string(cellW) + "x" + to_string(cellH) + " cells)");
 	return true;
+}
+
+namespace
+{
+	struct CharacterSheetStrip
+	{
+		NpcAnimAction action;
+		int frames;
+	};
+
+	// Column strips of a character sheet: <sheet>.txt when there is one, else
+	// the default layout (see LoadCharacterSheet in U7Object.h).
+	std::vector<CharacterSheetStrip> CharacterSheetLayout(const std::string& pngPath)
+	{
+		std::vector<CharacterSheetStrip> strips = {
+			{ NpcAnimAction::Walk, 4 },
+			{ NpcAnimAction::Ready, 1 },
+			{ NpcAnimAction::Attack1H, 4 },
+			{ NpcAnimAction::Attack2H, 4 },
+			{ NpcAnimAction::Shoot, 2 },
+			{ NpcAnimAction::Cast, 1 },
+			{ NpcAnimAction::Kneel, 1 },
+			{ NpcAnimAction::Sit, 1 },
+			{ NpcAnimAction::Up, 1 },
+			{ NpcAnimAction::Out, 1 },
+		};
+
+		std::string layoutPath = pngPath;
+		const size_t dot = layoutPath.rfind('.');
+		if (dot != std::string::npos)
+			layoutPath.erase(dot);
+		layoutPath += ".txt";
+		std::ifstream file(layoutPath);
+		if (!file)
+			return strips;
+
+		std::vector<CharacterSheetStrip> custom;
+		std::string line;
+		while (std::getline(file, line))
+		{
+			const size_t hash = line.find('#');
+			if (hash != std::string::npos)
+				line.erase(hash);
+			std::istringstream in(line);
+			std::string name;
+			int frames = 0;
+			if (!(in >> name >> frames) || frames <= 0)
+				continue;
+			for (char& c : name)
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			bool known = false;
+			for (int a = 0; a < static_cast<int>(NpcAnimAction::COUNT); ++a)
+			{
+				const NpcAnimAction action = static_cast<NpcAnimAction>(a);
+				const std::string suffix = action == NpcAnimAction::Walk ? "walk" : NpcAnimActionSheetSuffix(action);
+				if (name == suffix)
+				{
+					custom.push_back({ action, frames });
+					known = true;
+					break;
+				}
+			}
+			if (!known)
+				Log("CharacterSheetLayout: " + layoutPath + ": unknown animation \"" + name + "\"");
+		}
+		return custom.empty() ? strips : custom;
+	}
+
+	struct LoadedCharacterSheet
+	{
+		bool ok = false;
+		std::vector<std::vector<Texture*>> walk;
+		NpcActionTextures actions;
+	};
+
+	// One load per PNG, however many NPCs share it (23 shopkeepers); misses are
+	// remembered too.
+	const LoadedCharacterSheet& GetCharacterSheet(const std::string& path)
+	{
+		static std::unordered_map<std::string, LoadedCharacterSheet> s_sheets;
+		auto it = s_sheets.find(path);
+		if (it != s_sheets.end())
+			return it->second;
+
+		LoadedCharacterSheet sheet;
+		std::vector<std::vector<Texture*>> grid;
+		if (LoadSheetGrid(grid, path) && grid.size() == 8)
+		{
+			const int columns = static_cast<int>(grid[0].size());
+			int column = 0;
+			bool any = false;
+			for (const CharacterSheetStrip& strip : CharacterSheetLayout(path))
+			{
+				if (column + strip.frames > columns)
+				{
+					if (column < columns)
+						Log("LoadCharacterSheet: " + path + " ends partway through its " +
+							NpcAnimActionName(strip.action) + " strip");
+					break;
+				}
+				if (strip.action == NpcAnimAction::Walk)
+					sheet.walk.assign(8, {});
+				for (int d = 0; d < 8; ++d)
+				{
+					std::vector<Texture*> cells(grid[d].begin() + column, grid[d].begin() + column + strip.frames);
+					if (strip.action == NpcAnimAction::Walk)
+						sheet.walk[d] = std::move(cells);
+					else
+						sheet.actions.textures[static_cast<size_t>(strip.action)][d] = std::move(cells);
+				}
+				any = any || strip.action != NpcAnimAction::Walk;
+				column += strip.frames;
+			}
+			sheet.actions.valid = any;
+			sheet.ok = sheet.walk.size() == 8 && !sheet.walk[0].empty();
+			if (!sheet.ok)
+				Log("LoadCharacterSheet: " + path + " has no walk strip");
+		}
+		return s_sheets.emplace(path, std::move(sheet)).first->second;
+	}
+}
+
+bool LoadCharacterSheet(const std::string& path, std::vector<std::vector<Texture*>>& walk,
+                        NpcActionTextures& actions)
+{
+	const LoadedCharacterSheet& sheet = GetCharacterSheet(path);
+	if (!sheet.ok)
+		return false;
+	walk = sheet.walk;
+	actions = sheet.actions;
+	return true;
+}
+
+bool LoadCharacterSheet(NPCData* npc, const std::string& path)
+{
+	if (npc == nullptr)
+		return false;
+	if (!LoadCharacterSheet(path, npc->m_walkTextures, npc->m_sheetActionTextures))
+		return false;
+	npc->m_walkTexturesUpright = true;
+	return true;
+}
+
+const std::string* WalkSheetTypeStem(int shapenum)
+{
+	// Images/WalkSheets/Types/types.txt: "<shape> <stem>" per line, # comments.
+	static std::unordered_map<int, std::string> s_types;
+	static bool s_read = false;
+	if (!s_read)
+	{
+		s_read = true;
+		std::ifstream file("Images/WalkSheets/Types/types.txt");
+		std::string line;
+		while (std::getline(file, line))
+		{
+			const size_t hash = line.find('#');
+			if (hash != std::string::npos)
+				line.erase(hash);
+			std::istringstream in(line);
+			int shape = -1;
+			std::string stem;
+			if (in >> shape >> stem)
+				s_types[shape] = stem;
+		}
+		if (!s_types.empty())
+			Log("WalkSheetTypeStem: " + to_string(s_types.size()) + " character types in types.txt");
+	}
+	auto it = s_types.find(shapenum);
+	return it != s_types.end() ? &it->second : nullptr;
 }
 
 std::string WalkSheetStemFromNpcName(const char* name, size_t maxLen)
@@ -6484,18 +7324,20 @@ bool ApplyNPCWalkTextures(NPCData* npc, int shapenum, bool avatarMale)
 		return ApplyAvatarWalkTextures(npc, avatarMale);
 	}
 
+	// An NPC's own sheet (Images/WalkSheets/<name>.png) wins over its type's.
 	const std::string stem = WalkSheetStemFromNpcName(npc->name, 16);
-	if (!stem.empty())
+	if (!stem.empty() && LoadCharacterSheet(npc, "Images/WalkSheets/" + stem + ".png"))
+		return true;
+
+	// Its character type's sheet ("sage", "noble"), shared by every NPC of that shape.
+	if (const std::string* typeStem = WalkSheetTypeStem(shapenum))
 	{
-		const std::string path = "Images/WalkSheets/" + stem + ".png";
-		if (LoadWalkSheet(npc->m_walkTextures, path))
-		{
-			npc->m_walkTexturesUpright = true;
+		if (LoadCharacterSheet(npc, "Images/WalkSheets/Types/" + *typeStem + ".png"))
 			return true;
-		}
 	}
 
 	npc->m_walkTexturesUpright = false;
+	npc->m_sheetActionTextures = NpcActionTextures{};
 	if (npc->m_actionTextures.valid)
 	{
 		CopyWalkTexturesFromActions(npc->m_actionTextures, npc->m_walkTextures);
@@ -6518,13 +7360,11 @@ bool ApplyAvatarWalkTextures(NPCData* npc, bool male)
 
 	FillNpcActionTextures(npc->m_actionTextures, shapeFallback);
 
-	if (LoadWalkSheet(npc->m_walkTextures, path))
-	{
-		npc->m_walkTexturesUpright = true;
+	if (LoadCharacterSheet(npc, path))
 		return true;
-	}
 
 	npc->m_walkTexturesUpright = false;
+	npc->m_sheetActionTextures = NpcActionTextures{};
 	if (npc->m_actionTextures.valid)
 	{
 		CopyWalkTexturesFromActions(npc->m_actionTextures, npc->m_walkTextures);
@@ -6905,5 +7745,90 @@ void DrawPerfCounter(Font* font, int loc)
 		int h2 = std::max(1, int(g_Engine->m_DrawFrames[perf_i]));
 		DrawRectangle(hpos + 4 + (perf_i * 2), int(g_Engine->m_RenderHeight * .94f) - h, 2, h, YELLOW);
 		DrawRectangle(hpos + 4 + (perf_i * 2), int(g_Engine->m_RenderHeight * .94f) - (h + h2), 2, h2, GREEN);
+	}
+}
+
+// Instanced fixes to the original's world data, applied on load: objects it
+// holds by mistake (removed) and objects it places wrongly (moved). Each entry
+// matches one object by shape, frame range and tile; a frame range is given
+// because some objects (levers) change frame when used. A moved object no
+// longer matches, so running this again does nothing.
+namespace
+{
+	enum class FixAction
+	{
+		Remove,
+		Move,
+	};
+
+	struct InstanceFix
+	{
+		int shape;
+		int frameMin;
+		int frameMax;
+		int x;
+		int z;
+		int lift;
+		FixAction action;
+		int toX;        // Move only: new tile and lift
+		int toZ;
+		int toLift;
+	};
+
+	const InstanceFix kInstanceFixes[] =
+	{
+		// Trinsic, the lever for Dell's secret door: INITGAME u7ireg63 has two
+		// identical levers on this tile, one facing east-west (frames 2-3) and
+		// one north-south (frames 0-1). It sits between two tables, so the
+		// east-west one is the real lever; the north-south one goes.
+		{ 787, 0, 1, 946, 2186, 0, FixAction::Remove, 0, 0, 0 },
+
+		// Trinsic, Christopher's smithy: a crate (2x1) at lift 1 with nothing
+		// under it, floating (only visible in 3D). INITGAME u7ireg6f. Set it
+		// down on the floor where it is.
+		{ 804, 0, 0, 970, 2306, 1, FixAction::Move, 970, 2306, 0 },
+	};
+}
+
+void ApplyOriginalDataFixes()
+{
+	for (const InstanceFix& f : kInstanceFixes)
+	{
+		for (auto& [id, up] : g_objectList)
+		{
+			U7Object* obj = up.get();
+			if (!obj || obj->GetIsDead() || obj->m_isContained)
+				continue;
+			if (obj->m_ObjectType != f.shape)
+				continue;
+			if (obj->m_Frame < f.frameMin || obj->m_Frame > f.frameMax)
+				continue;
+			if ((int)floorf(obj->m_Pos.x) != f.x || (int)floorf(obj->m_Pos.z) != f.z ||
+				(int)lroundf(obj->m_Pos.y) != f.lift)
+				continue;
+
+			if (f.action == FixAction::Remove)
+			{
+				// Same as remove_item: dead and hidden, deleted by the main loop.
+				if (obj->m_objectData && obj->m_objectData->m_isNotWalkable)
+					NotifyPathfindingGridUpdate((int)obj->m_Pos.x, (int)obj->m_Pos.z);
+				obj->SetIsDead(true);
+				obj->m_Visible = false;
+				Log("ApplyOriginalDataFixes: removed shape " + std::to_string(f.shape) +
+					" frame " + std::to_string(obj->m_Frame) + " at (" + std::to_string(f.x) + "," +
+					std::to_string(f.z) + ")");
+			}
+			else
+			{
+				// SetPos moves it between chunks and updates pathfinding.
+				const Vector3 to{ (float)f.toX, (float)f.toLift, (float)f.toZ };
+				obj->SetPos(to);
+				obj->SetDest(to);
+				Log("ApplyOriginalDataFixes: moved shape " + std::to_string(f.shape) +
+					" from (" + std::to_string(f.x) + "," + std::to_string(f.z) + ") lift " +
+					std::to_string(f.lift) + " to (" + std::to_string(f.toX) + "," +
+					std::to_string(f.toZ) + ") lift " + std::to_string(f.toLift));
+			}
+		}
 	}
 }

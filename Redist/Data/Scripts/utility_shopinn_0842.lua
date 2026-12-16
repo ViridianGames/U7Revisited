@@ -24,7 +24,7 @@ function utility_shopinn_0842()
             add_dialogue("\"I have none to sell thee, " .. var_0000 .. ", for the logger will no longer supply it.\"")
         else
             var_000B = 9 - var_000B -- All the arrays are backwards, for some reason.
-            amount = ask_number("\"How many wouldst thou like?\"", 0, 20, 1)
+            local amount = ask_number("\"How many wouldst thou like?\"", 0, 20, 1)
             var_000D = purchase_object(var_0004[var_000B], var_0005[var_000B], var_0006[var_000B], amount)
         end
         if var_000D == 0 then

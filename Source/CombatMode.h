@@ -2,6 +2,7 @@
 #define _CombatMode_H_
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include <string>
 #include "../ThirdParty/nlohmann/json.hpp"
@@ -25,6 +26,24 @@ enum class CombatOrderMode : unsigned char
 	Attack = 2,
 	Move = 3
 };
+
+// Ultima VII stats-gump combat stance. Values match npc.dat's attack-mode nibble
+// and Exult's Actor::Attack_mode. The Avatar stays on Manual for player control.
+enum class AttackMode : int
+{
+	Nearest = 0,
+	Weakest = 1,
+	Strongest = 2,
+	Berserk = 3,
+	Protect = 4,
+	Defend = 5,
+	Flank = 6,
+	Flee = 7,
+	Random = 8,
+	Manual = 9
+};
+
+const char* AttackModeName(int mode);
 
 CombatStyle GetCombatStylePreference();
 void SetCombatStylePreference(CombatStyle style);
@@ -94,6 +113,22 @@ class OriginalCombatMode : public CombatMode
 public:
 	CombatStyle GetStyle() const override { return CombatStyle::Original; }
 	const char* GetDisplayName() const override { return CombatStyleDisplayName(CombatStyle::Original); }
+	bool IsImplemented() const override { return true; }
+
+	void OnEnter(MainState& main) override;
+	void OnLeave(MainState& main) override;
+	void SaveState(nlohmann::ordered_json& out) const override;
+	void RestoreState(MainState& main, const nlohmann::ordered_json& in) override;
+	void Update(MainState& main) override;
+	void HandleInput(MainState& main) override;
+	void DrawHud(MainState& main) override;
+
+	bool IsSimulationPaused() const override;
+	bool AllowsPlayerOrders() const override { return true; }
+
+private:
+	MainState* m_main = nullptr;
+	bool m_wasCameraLocked = false;
 };
 
 class RealTimePauseCombatMode : public CombatMode
@@ -187,6 +222,14 @@ private:
 	void CollectInitiativeOrder(MainState& main, std::vector<int>& out) const;
 	void StartUnitTurn(MainState& main);
 	void AdvanceToNextLiving(MainState& main);
+	// DEX timeline: time between a unit's turns. kTurnReferenceDex acts once
+	// per round; twice the DEX acts twice as often.
+	double TurnPeriod(const U7Object* unit) const;
+	// Give any initiative unit without a slot its first turn time.
+	void ScheduleMissingUnits();
+	// Pick the living unit whose turn comes up first, move the clock there,
+	// book its following turn, and point m_initiativeIndex at it.
+	bool SelectNextScheduled(bool countRounds);
 	// Brief beat after a unit ends so the player can read what happened.
 	void BeginInterTurnPause();
 	bool IsInterTurnPause() const { return m_interTurnPauseRemaining > 0.0f; }
@@ -227,6 +270,11 @@ private:
 
 	std::vector<int> m_initiative;
 	int m_initiativeIndex = 0;
+	// DEX timeline: when each unit next acts, and the time of the current turn.
+	std::unordered_map<int, double> m_nextTurnTime;
+	double m_turnClock = 0.0;
+	static constexpr double kTurnRoundTime = 1.0;   // one round (fire fields tick per round)
+	static constexpr int kTurnReferenceDex = 15;    // acts exactly once per round
 	int m_activeUnitId = -1;
 	float m_apRemaining = 0.0f;
 	float m_apBudget = 0.0f;

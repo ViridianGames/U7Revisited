@@ -12,61 +12,69 @@ function npc_trellek_0006(eventid, objectref)
         var_0005 = get_npc_name(10) --- Guess: Retrieves object reference from ID
         var_0006 = check_inventory(359, 359, 772, 1, 357)
         switch_talk_to(6)
-        if not get_flag(308) then
+        -- Usecode Func0406. Flag 340: the Emps have had honey and will talk.
+        -- 310 / 311: he calls you by your name / "Avatar". 312: Taylor told you
+        -- about the wisps. 226: you know of Julius.
+        if not get_flag(340) then
             if not var_0006 then
                 add_dialogue("The creature ignores you.")
                 abort()
             else
-                npc_ape_honey_request_1006() --- Guess: Checks Emp-specific status
+                npc_ape_honey_request_1006()
             end
         end
         add_answer({"bye", "job", "name"})
-        if get_flag(294) then
+        if get_flag(310) then
             var_0007 = var_0000
         end
-        if get_flag(295) then
+        if get_flag(311) then
             var_0007 = var_0001
         end
         if not get_flag(25) then
-            add_dialogue("The ape-like creature peers at you intently for a few minutes. Then, shrugging, it walks cautiously up to you. \"I am Trellek. Your name is?\"")
-            save_answers()
-            var_0008 = ask_answer({var_0001, var_0000})
-            if var_0008 == var_0000 then
-                set_flag(294, true)
+            if not get_flag(316) then
+                add_dialogue("The ape-like creature peers at you intently for a few minutes. Then, shrugging, it walks cautiously up to you. \"I am Trellek. Your name is?\"")
+                save_answers()
+                var_0008 = ask_answer({var_0001, var_0000})
+                if var_0008 == var_0000 then
+                    set_flag(310, true)
+                end
+                if var_0008 == var_0001 then
+                    set_flag(311, true)
+                end
+                set_flag(316, true)
+                set_flag(25, true)
+            else
+                add_dialogue("The Emp peers at you intensely for a few minutes. Then, shrugging, it walks cautiously up to you. \"I am Trellek. Your name is?\"")
+                save_answers()
+                var_0008 = ask_answer({var_0001, var_0000})
+                if var_0008 == var_0000 then
+                    set_flag(310, true)
+                    var_0007 = var_0000
+                end
+                if var_0008 == var_0001 then
+                    set_flag(311, true)
+                    var_0007 = var_0001
+                end
+                set_flag(25, true)
             end
-            if var_0008 == var_0001 then
-                set_flag(295, true)
-            end
-            set_flag(316, true)
-            set_flag(25, true)
             add_dialogue("\"You are greeted.\"")
         else
-            add_dialogue("The Emp peers at you intensely for a few minutes. Then, shrugging, it walks cautiously up to you. \"I am Trellek. Your name is?\"")
-            save_answers()
-            var_0008 = ask_answer({var_0001, var_0000})
-            if var_0008 == var_0000 then
-                set_flag(294, true)
-                var_0007 = var_0000
-            end
-            if var_0008 == var_0001 then
-                set_flag(295, true)
-                var_0007 = var_0001
-            end
-            set_flag(25, true)
-            add_dialogue("\"You are greeted, " .. var_0007 .. ".\"")
+            add_dialogue("\"You are greeted, " .. tostring(var_0007) .. ".\"")
         end
-        if get_flag(296) and not get_flag(342) then
-            if not get_flag(344) then
-                if not get_flag(341) then
-                    add_answer("Saralek's idea")
+        if get_flag(312) and not get_flag(342) then
+            if get_flag(344) then
+                if get_flag(341) then
+                    if not get_flag(342) then
+                        add_answer("Saralek's idea")
+                    end
+                else
+                    add_answer("No permission")
                 end
-            else
-                add_answer("No permission")
+            elseif not get_flag(306) then
+                add_answer("wisps")
             end
-        elseif not get_flag(306) then
-            add_answer("wisps")
         end
-        if get_flag(297) then
+        if get_flag(226) then
             add_answer("Julius")
         end
         if get_flag(337) and not get_flag(306) then
@@ -174,10 +182,7 @@ function npc_trellek_0006(eventid, objectref)
         var_000E = get_schedule_type(6) --- Guess: Gets object state
         var_000F = random(1, 4)
         var_0006 = check_inventory(359, 359, 772, 1, 357)
-        if var_000E == 11 then
-            if not var_0006 then
-                var_000F = "@You are greeted.@"
-            end
+        if var_000E == 11 and var_0006 then
             if var_000F == 1 then
                 var_000F = "@You are greeted.@"
             elseif var_000F == 2 then

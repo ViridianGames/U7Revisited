@@ -1,6 +1,7 @@
 #include "U7LuaFuncs.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <unordered_set>
@@ -176,13 +177,42 @@ static int LuaNPCWait(lua_State *L)
     return lua_yield(L, 1);
 }
 
+// Usecode text marks: '^' capitalizes the next letter ("^a dagger sells..." ->
+// "A dagger sells..."), and '@' stands for a quote mark.
+static string ApplyCapitalizeMarks(const char* text)
+{
+    string out;
+    bool upperNext = false;
+    for (const char* p = text; *p; ++p)
+    {
+        if (*p == '^')
+        {
+            upperNext = true;
+            continue;
+        }
+        if (*p == '@')
+        {
+            out += '"';
+            continue;
+        }
+        if (upperNext && std::isalpha(static_cast<unsigned char>(*p)))
+        {
+            out += static_cast<char>(std::toupper(static_cast<unsigned char>(*p)));
+            upperNext = false;
+            continue;
+        }
+        out += *p;
+    }
+    return out;
+}
+
 static int LuaAddDialogue(lua_State *L)
 {
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
-    const char *text = luaL_checkstring(L, 1);
-    NPCDebugPrint("LUA: add_dialogue called with " + string(text));
+    const string text = ApplyCapitalizeMarks(luaL_checkstring(L, 1));
+    NPCDebugPrint("LUA: add_dialogue called with " + text);
 
     const std::vector<std::string> pages = ConversationState::SplitDialogueToFit(text);
     for (const std::string& page : pages)
@@ -1013,6 +1043,24 @@ static int LuaSetObjectQuality(lua_State *L)
     return 0;
 }
 
+// NPC number from any usecode-style reference: 356 / -356 = Avatar, -N = NPC N,
+// N = NPC N, or the world object id of an NPC (what get_npc_name returns).
+static int ResolveNpcNumber(int ref)
+{
+    if (ref == 356 || ref == -356)
+        return 0;
+    if (ref < 0 && ref > -256)
+        return -ref;
+    if (g_NPCData.find(ref) != g_NPCData.end())
+        return ref;
+    for (const auto& entry : g_NPCData)
+    {
+        if (entry.second && entry.second->m_objectID == ref)
+            return entry.first;
+    }
+    return ref;
+}
+
 // Opcode 0020
 static int LuaGetNPCProperty(lua_State *L)
 {
@@ -1020,11 +1068,7 @@ static int LuaGetNPCProperty(lua_State *L)
     int npc_id = luaL_checkinteger(L, 1);
     int property_id = luaL_checkinteger(L, 2);
 
-    // Usecode ±356 = Avatar (NPC 0); negative ids are Exult-style NPC refs.
-    if (npc_id == 356 || npc_id == -356)
-        npc_id = 0;
-    else if (npc_id < 0 && npc_id > -256)
-        npc_id = -npc_id;
+    npc_id = ResolveNpcNumber(npc_id);
 
     // Property IDs: 0=strength, 1=dexterity, 2=intelligence, 3=health, 4=combat, 5=mana, 6=magic, 7=training, 8=exp, 9=food_level, 10=sex_flag
     int value = 0;
@@ -1059,6 +1103,22 @@ static int LuaGetNPCProperty(lua_State *L)
         }
     }
 
+    // The Avatar's stats and training points live on the player record
+    // (stats screen, trainers); read them from there so everything agrees.
+    if (npc_id == 0 && g_Player)
+    {
+        switch (property_id)
+        {
+            case 0: value = g_Player->GetStr(); break;
+            case 1: value = g_Player->GetDex(); break;
+            case 2: value = g_Player->GetInt(); break;
+            case 4: value = g_Player->GetCombat(); break;
+            case 6: value = g_Player->GetMagic(); break;
+            case 7: value = g_Player->GetTrainingPoints(); break;
+            default: break;
+        }
+    }
+
     lua_pushinteger(L, value);
     return 1;
 }
@@ -1071,10 +1131,7 @@ static int LuaSetNPCProperty(lua_State *L)
     int property_id = luaL_checkinteger(L, 2);
     int value = luaL_checkinteger(L, 3);
 
-    if (npc_id == 356 || npc_id == -356)
-        npc_id = 0;
-    else if (npc_id < 0 && npc_id > -256)
-        npc_id = -npc_id;
+    npc_id = ResolveNpcNumber(npc_id);
 
     if (g_NPCData.find(npc_id) != g_NPCData.end())
     {
@@ -1105,7 +1162,7 @@ static int LuaSetNPCProperty(lua_State *L)
             }
             case 6: npc->magic = value; break;         // magic (max mana)
             case 7: npc->training = value; break;      // training
-            case 8: npc->xp = value; break;            // experience
+            case 8: SetNPCExperience(npc_id, value); break; // experience (applies level-ups)
             case 9: npc->food = value; break;          // food level
             case 10:                                   // sex flag
                 npc->type = (npc->type & ~1) | (value & 1);
@@ -1113,6 +1170,37 @@ static int LuaSetNPCProperty(lua_State *L)
         }
     }
 
+    // Keep the player record (stats screen, trainers) in step for the Avatar.
+    if (npc_id == 0 && g_Player)
+    {
+        switch (property_id)
+        {
+            case 0: g_Player->SetStr(value); break;
+            case 1: g_Player->SetDex(value); break;
+            case 2: g_Player->SetInt(value); break;
+            case 4: g_Player->SetCombat(value); break;
+            case 6: g_Player->SetMagic(value); break;
+            case 7: g_Player->SetTrainingPoints(value); break;
+            default: break;
+        }
+    }
+
+    return 0;
+}
+
+// Usecode set_npc_prop(npc, 8, delta): add_npc_experience(npc, delta).
+// Adds delta / 2, like the original, and applies level-ups.
+static int LuaAddNPCExperience(lua_State *L)
+{
+    int npc_id = (int)luaL_checkinteger(L, 1);
+    int delta = (int)luaL_checkinteger(L, 2);
+    if (npc_id == 356 || npc_id == -356)
+        npc_id = 0;
+    else if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+    AddNPCExperienceFromUsecode(npc_id, delta);
+    if (g_LuaDebug)
+        NPCDebugPrint("LUA: add_npc_experience npc=" + to_string(npc_id) + " delta=" + to_string(delta));
     return 0;
 }
 
@@ -1145,6 +1233,9 @@ static int LuaGetPlayerName(lua_State *L)
 // Forward decls used by get_container_objects (defined with party-item helpers below).
 static U7Object* ResolvePartyMemberObject(int partyNpcId);
 static U7Object* GetPartyMemberBackpack(int partyNpcId);
+static int AddUnitsToContainer(U7Object* container, int shape, int frame, int quality, int count);
+static int GivePartyItems(int shape, int frame, int quality, int count, std::vector<int>& recipients);
+static void SetStackQuantity(U7Object* item, int quantity);
 
 // Resolve a container ref from usecode: world object id, or NPC id → backpack/NPC.
 // 356/-356 = avatar; 357/-357 = party (search avatar backpack as primary — callers that
@@ -1614,22 +1705,10 @@ static int LuaSetNPCDest(lua_State *L)
     return 0;
 }
 
+// Total gold coins carried by the whole party.
 static int LuaGetPartyGold(lua_State *L)
 {
-    int gold = g_Player->GetGold();
-    lua_pushinteger(L, gold);
-    return 1;
-}
-
-static int LuaSpendGold(lua_State *L)
-{
-    int amount = luaL_checkinteger(L, 1);
-    bool success = g_Player->GetGold() >= amount;
-    if (success)
-    {
-        g_Player->SpendGold(amount);
-    }
-    lua_pushboolean(L, success);
+    lua_pushinteger(L, GetPartyGold());
     return 1;
 }
 
@@ -1738,6 +1817,53 @@ static int ResolveFindNearbyRef(int ref)
     return ref;
 }
 
+// World objects live in g_chunkObjectMap. A shape search used to walk all
+// 238k objects; a waiter starting up does that dozens of times and stalls
+// the frame. Visit only chunks the Chebyshev window can reach.
+template <typename Fn>
+static void ForObjectsNear(float worldX, float worldZ, int tiles, Fn&& visit)
+{
+    if (tiles < 0)
+    {
+        tiles = 0;
+    }
+    const int refX = static_cast<int>(std::floor(worldX));
+    const int refZ = static_cast<int>(std::floor(worldZ));
+    auto floorDiv = [](int value, int denom) -> int
+    {
+        int quot = value / denom;
+        const int rem = value % denom;
+        if (rem != 0 && value < 0)
+        {
+            --quot;
+        }
+        return quot;
+    };
+    // +1 tile: the distance tests truncate a float delta, so a hit can sit
+    // just across the chunk edge from floor(ref) +/- tiles.
+    int minCX = floorDiv(refX - tiles - 1, 16);
+    int maxCX = floorDiv(refX + tiles + 1, 16);
+    int minCZ = floorDiv(refZ - tiles - 1, 16);
+    int maxCZ = floorDiv(refZ + tiles + 1, 16);
+    if (minCX < 0) minCX = 0;
+    if (minCZ < 0) minCZ = 0;
+    if (maxCX > 191) maxCX = 191;
+    if (maxCZ > 191) maxCZ = 191;
+    for (int cz = minCZ; cz <= maxCZ; ++cz)
+    {
+        for (int cx = minCX; cx <= maxCX; ++cx)
+        {
+            for (U7Object* obj : g_chunkObjectMap[cx][cz])
+            {
+                if (obj)
+                {
+                    visit(obj);
+                }
+            }
+        }
+    }
+}
+
 // Exult intrinsic 0x35: find_nearby
 // Finds objects near a reference object, filtered by shape and distance.
 // Accepts Exult (ref, shape, dist, mask) or reversed (mask, dist, shape, ref).
@@ -1766,20 +1892,19 @@ static int LuaFindNearby(lua_State *L)
 
     Vector3 refPos = refObj->GetPos();
 
-    for (const auto& pair : g_objectList)
+    ForObjectsNear(refPos.x, refPos.z, distance, [&](U7Object* obj)
     {
-        int objId = pair.first;
-        U7Object* obj = pair.second.get();
-        if (!obj || objId == objectref)
-            continue;
+        const int objId = obj->m_ID;
+        if (objId == objectref)
+            return;
         if (obj->m_isContained)
-            continue;
+            return;
         // remove_item leftovers stay in g_objectList until purge.
         if (obj->GetIsDead())
-            continue;
+            return;
 
         if (!anyShape && obj->m_ObjectType != shape)
-            continue;
+            return;
 
         // Chebyshev distance on horizontal XZ (U7 tile distance)
         Vector3 objPos = obj->GetPos();
@@ -1787,11 +1912,11 @@ static int LuaFindNearby(lua_State *L)
         int dz = (int)std::abs(objPos.z - refPos.z);
         int dist = (dx > dz) ? dx : dz;
         if (dist > distance)
-            continue;
+            return;
 
         lua_pushinteger(L, objId);
         lua_rawseti(L, -2, tableIndex++);
-    }
+    });
 
     if (g_LuaDebug)
         NPCDebugPrint("LUA: find_nearby found " + std::to_string(tableIndex - 1) + " object(s)");
@@ -2008,6 +2133,8 @@ static int LuaIsObjectInNPCInventory(lua_State *L)
     }
 }
 
+static int CountPartyUnits(int shape, int quality, int frame);
+
 // Does any party member (including the Avatar) carry an item of this shape?
 //   is_object_in_party_inventory(shape)
 //   is_object_in_party_inventory(shape, frame, quality)
@@ -2052,64 +2179,11 @@ static int LuaIsObjectInPartyInventory(lua_State *L)
         return 1;
     }
 
-    int found = 0;
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
-
-    auto countInObjectInventory = [&](U7Object* carrier) {
-        if (!carrier)
-            return;
-        for (int item_id : carrier->m_inventory)
-        {
-            if (g_objectList.find(item_id) == g_objectList.end())
-                continue;
-            U7Object* item = g_objectList[item_id].get();
-            if (!item)
-                continue;
-            if (shape != -1 && item->m_ObjectType != shape)
-                continue;
-            if (frame != -1 && item->m_Frame != frame)
-                continue;
-            // When quality is specified as a filter, match it; otherwise accept any.
-            // (Stack quantities are not used as a quality filter here.)
-            if (quality != -1 && item->m_Quality != quality)
-                continue;
-            // Count one per inventory entry for presence checks; stack size is m_Quality
-            // for some items, but for vials/etc. presence of the entry is what matters.
-            found += 1;
-            if (found >= min_quantity)
-                return;
-        }
-    };
-
-    for (int party_member_id : party_ids)
-    {
-        // Carried items live in the equipped backpack, not on the NPC body.
-        if (g_NPCData.find(party_member_id) != g_NPCData.end() && g_NPCData[party_member_id])
-        {
-            int backpackId = g_NPCData[party_member_id]->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK);
-            if (backpackId >= 0)
-                countInObjectInventory(GetObjectFromID(backpackId));
-            if (found >= min_quantity)
-            {
-                lua_pushboolean(L, 1);
-                return 1;
-            }
-            continue;
-        }
-
-        // Fallback: party id is already an object id (treat as a container)
-        if (g_objectList.find(party_member_id) != g_objectList.end())
-        {
-            countInObjectInventory(g_objectList[party_member_id].get());
-            if (found >= min_quantity)
-            {
-                lua_pushboolean(L, 1);
-                return 1;
-            }
-        }
-    }
-
-    lua_pushboolean(L, (found >= min_quantity) ? 1 : 0);
+    // Like usecode count_objects: every member's body (worn and held items),
+    // backpack and bags inside it, and a stack counts every unit it holds.
+    const int units = CountPartyUnits(shape,
+        quality == -1 ? kUsecodeAny : quality, frame == -1 ? kUsecodeAny : frame);
+    lua_pushboolean(L, units >= min_quantity ? 1 : 0);
     return 1;
 }
 
@@ -2388,6 +2462,13 @@ static int LuaGetNPCTrainingPoints(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: get_npc_training_points called");
     int npc_id = luaL_checkinteger(L, 1);
+    // Any usecode reference works: -356/356, -N, N, or the NPC's object id.
+    npc_id = ResolveNpcNumber(npc_id);
+    if (npc_id != 0 && (g_NPCData.find(npc_id) == g_NPCData.end() || !g_NPCData[npc_id]))
+    {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
     int training_points = 0;
     if (npc_id == 0) // Avatar
     {
@@ -2411,6 +2492,13 @@ static int LuaGetNPCTrainingLevel(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: get_training_level called");
     int npc_id = luaL_checkinteger(L, 1);
+    // Any usecode reference works: -356/356, -N, N, or the NPC's object id.
+    npc_id = ResolveNpcNumber(npc_id);
+    if (npc_id != 0 && (g_NPCData.find(npc_id) == g_NPCData.end() || !g_NPCData[npc_id]))
+    {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
     int npc_skill = luaL_checkinteger(L, 2);
     int training_level = 0;
 
@@ -2466,6 +2554,12 @@ static int LuaSetTrainingLevel(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: set_training_level called");
     int npc_id = luaL_checkinteger(L, 1);
+    // Any usecode reference works: -356/356, -N, N, or the NPC's object id.
+    npc_id = ResolveNpcNumber(npc_id);
+    if (npc_id != 0 && (g_NPCData.find(npc_id) == g_NPCData.end() || !g_NPCData[npc_id]))
+    {
+        return 0;
+    }
     int npc_skill = luaL_checkinteger(L, 2);
     int value = luaL_checkinteger(L, 3);
 
@@ -2544,18 +2638,26 @@ static int LuaJumpCameraAngle(lua_State *L)
     return 0;
 }
 
+// Takes gold coins from the party. Returns false, and takes nothing, if the
+// party does not have that much.
 static int LuaRemovePartyGold(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: remove_party_gold called");
-    int gold_to_remove = luaL_checkinteger(L, 1);
-    g_Player->SetGold(g_Player->GetGold() - gold_to_remove);
-    return 0;
+    const int gold_to_remove = (int)luaL_checkinteger(L, 1);
+    lua_pushboolean(L, RemovePartyGold(gold_to_remove) ? 1 : 0);
+    return 1;
 }
 
 static int LuaIncreaseNPCCombatLevel(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: increase_npc_combat_level called");
     int npc_id = luaL_checkinteger(L, 1);
+    // Any usecode reference works: -356/356, -N, N, or the NPC's object id.
+    npc_id = ResolveNpcNumber(npc_id);
+    if (npc_id != 0 && (g_NPCData.find(npc_id) == g_NPCData.end() || !g_NPCData[npc_id]))
+    {
+        return 0;
+    }
     int amount_to_increase = luaL_checkinteger(L, 2);
 
     if (npc_id == 0)
@@ -2574,6 +2676,9 @@ static int LuaIncreaseNPCCombatLevel(lua_State *L)
 
 //  Parameters: shape, frame, cost per, amount
 //  Return flags: 1 - success, 2 - too heavy, 3 - can't afford
+// purchase_object(shape, frame, price, amount [, per_unit]): buys `amount`
+// purchases at `price` each; each purchase is `per_unit` items (default 1,
+// 12 for a dozen arrows). Returns 0 none, 1 bought, 2 too heavy, 3 not enough gold.
 static int LuaPurchaseObject(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: purchase_object called");
@@ -2581,6 +2686,7 @@ static int LuaPurchaseObject(lua_State *L)
     int frame = luaL_checkinteger(L, 2);
     int cost_per = luaL_checkinteger(L, 3);
     int amount = luaL_checkinteger(L, 4);
+    const int per_unit = std::max(1, (int)luaL_optinteger(L, 5, 1));
 
     //  Player aborted by choosing 0 units
     if (amount == 0)
@@ -2589,34 +2695,38 @@ static int LuaPurchaseObject(lua_State *L)
         return 1;
     }
 
-    //  Check cost
-    if (cost_per * amount > g_Player->GetGold())
+    //  Check cost against the coins the party carries
+    if (cost_per * amount > GetPartyGold())
     {
         lua_pushinteger(L, 3);
         return 1;
     }
 
-    U7Object* avatarObject = g_objectList[g_NPCData[0]->m_objectID].get();
-    if (avatarObject->GetWeight() + (amount * g_objectDataTable[shape].m_weight) > g_Player->GetMaxWeight())
+    //  Whoever in the party can carry it takes it, Avatar first, as in the
+    //  original's shop purchase (0x8F8). Quantity items arrive as stacks.
+    const int items = amount * per_unit;
+    std::vector<int> recipients;
+    const int given = GivePartyItems(shape, ClampShapeFrame(frame), 0, items, recipients);
+    if (given <= 0)
     {
         lua_pushinteger(L, 2);
         return 1;
     }
 
-    //  Yay, we can actually purchase it!
-    for (int i = 0; i < amount; ++i)
-    {
-        unsigned int nextID = GetNextID();
-        AddObject(shape, frame, nextID, 0, 0, 0);
+    //  Pay only for the purchases that were carried off (a partly-filled dozen counts).
+    const int bought = (given + per_unit - 1) / per_unit;
+    RemovePartyGold(cost_per * bought);
 
-        int backpackId = g_NPCData[0]->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK);
-
-        AddObjectToContainer(nextID, backpackId);
-    }
-
-    g_Player->SetGold(g_Player->GetGold() - (cost_per * amount));
+    //  Second result: the party members (objects) who took some, as add_party_items.
     lua_pushinteger(L, 1);
-    return 1;
+    lua_newtable(L);
+    for (size_t k = 0; k < recipients.size(); ++k)
+    {
+        lua_pushinteger(L, static_cast<lua_Integer>(k + 1));
+        lua_pushinteger(L, recipients[k]);
+        lua_settable(L, -3);
+    }
+    return 2;
 }
 
 static int LuaSwitchTalkTo(lua_State *L)
@@ -2999,20 +3109,20 @@ static int LuaFindNearest(lua_State *L)
     Vector3 source_pos = g_objectList[object_id]->GetPos();
     int closest_id = -1;
     int best_dist_sq = max_distance * max_distance + 1;
+    // Negative distances only accept a tile or two under the test above.
+    const int reach = max_distance < 0 ? 1 : max_distance;
 
-    // Search all objects for nearest match
-    for (const auto& pair : g_objectList)
+    ForObjectsNear(source_pos.x, source_pos.z, reach, [&](U7Object* candidate)
     {
-        int candidate_id = pair.first;
-        U7Object* candidate = pair.second.get();
+        const int candidate_id = candidate->m_ID;
 
         // Skip self
         if (candidate_id == object_id)
-            continue;
+            return;
 
         // Check if shape matches (or shape == -1 for any object)
         if (shape != -1 && candidate->m_ObjectType != shape)
-            continue;
+            return;
 
         // Calculate distance squared (Chebyshev-ish, but using actual distance for better accuracy)
         Vector3 candidate_pos = candidate->GetPos();
@@ -3027,7 +3137,7 @@ static int LuaFindNearest(lua_State *L)
             best_dist_sq = dist_sq;
             closest_id = candidate_id;
         }
-    }
+    });
 
     if (closest_id == -1)
     {
@@ -3040,6 +3150,33 @@ static int LuaFindNearest(lua_State *L)
     return 1;
 }
 
+// Depth-first search of a container and everything nested in it.
+// Returns the first matching object id, or -1.
+static int FindMatchingInContainerTree(U7Object* container, const ContItemsArgs& args, int depth)
+{
+    if (!container || depth > 8)
+        return -1;
+    for (int item_id : container->m_inventory)
+    {
+        U7Object* item = GetObjectFromID(item_id);
+        if (!item)
+            continue;
+        if (MatchesShapeQualityFrame(item->m_ObjectType, item->m_Quality, item->m_Frame,
+                                     args.shape, args.quality, args.frame))
+            return item_id;
+    }
+    for (int item_id : container->m_inventory)
+    {
+        U7Object* item = GetObjectFromID(item_id);
+        if (!item || !item->m_isContainer || item->m_inventory.empty())
+            continue;
+        int found = FindMatchingInContainerTree(item, args, depth + 1);
+        if (found != -1)
+            return found;
+    }
+    return -1;
+}
+
 // 0x0029 | find_object — first matching item in a container (nil if none).
 // Accepts Exult (container, shape, quality, frame) or reversed decompiler order.
 static int LuaFindObject(lua_State *L)
@@ -3048,27 +3185,64 @@ static int LuaFindObject(lua_State *L)
     if (g_LuaDebug)
         NPCDebugPrint(std::string("LUA: find_object ") + ContItemsArgsToString(args));
 
-    U7Object* container = ResolveContainerForSearch(args.containerId);
-    if (!container)
+    // Like Exult, search nested containers too (a bag inside the backpack, etc.).
+    int found = FindMatchingInContainerTree(ResolveContainerForSearch(args.containerId), args, 0);
+
+    // For an NPC ref the search above starts in the backpack; NPCs who are not
+    // in the party often carry things on their body instead, so search that too.
+    if (found == -1)
     {
+        int absId = args.containerId < 0 ? -args.containerId : args.containerId;
+        int npcId = -1;
+        if (absId == 356 || absId == 357)
+            npcId = 0;
+        else if (absId <= 255)
+            npcId = absId;
+        if (npcId >= 0)
+            found = FindMatchingInContainerTree(ResolvePartyMemberObject(npcId), args, 0);
+
+        // The whole party (357): like Exult, every member's things count.
+        if (found == -1 && absId == 357 && g_Player)
+        {
+            for (int memberId : g_Player->GetPartyMemberIds())
+            {
+                if (memberId == 0)
+                    continue;
+                found = FindMatchingInContainerTree(ResolvePartyMemberObject(memberId), args, 0);
+                if (found != -1)
+                    break;
+            }
+        }
+    }
+
+    if (found == -1)
         lua_pushnil(L);
-        return 1;
-    }
+    else
+        lua_pushinteger(L, found);
+    return 1;
+}
 
-    for (int item_id : container->m_inventory)
+// add_spell(spell, 0, spellbook): writes a spell (0-71) into a spellbook.
+// Like Exult, returns false if the book already has it.
+static int LuaAddSpell(lua_State *L)
+{
+    const int spell = (int)luaL_checkinteger(L, 1);
+    const int bookId = (int)luaL_checkinteger(L, 3);
+    U7Object* book = GetObjectFromID(bookId);
+    if (!book || book->m_ObjectType != 761 || spell < 0 || spell >= 72)
     {
-        U7Object* item = GetObjectFromID(item_id);
-        if (!item)
-            continue;
-        if (!MatchesShapeQualityFrame(item->m_ObjectType, item->m_Quality, item->m_Frame,
-                                     args.shape, args.quality, args.frame))
-            continue;
-
-        lua_pushinteger(L, item_id);
+        lua_pushboolean(L, 0);
         return 1;
     }
-
-    lua_pushnil(L);
+    unsigned char& circle = book->m_spellCircles[spell / 8];
+    const unsigned char bit = static_cast<unsigned char>(1 << (spell % 8));
+    if (circle & bit)
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    circle |= bit;
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -3176,27 +3350,84 @@ static int LuaDirectionFrom(lua_State *L)
 }
 
 // 0x0028 | count_objects
+// Stack size of a quantity item (shape class 3, e.g. coins); 1 for anything else.
+// Same rule as Exult get_quantity: quality & 0x7f, with 0 meaning 1.
+static int GetObjectQuantity(const U7Object* obj)
+{
+    if (!obj)
+        return 0;
+    const int shape = obj->m_shapeData ? obj->m_shapeData->GetShape() : obj->m_ObjectType;
+    if (shape >= 0 && shape < 1024 && g_objectDataTable[shape].m_shapeType == 3)
+    {
+        const int q = obj->m_Quality & 0x7f;
+        return q ? q : 1;
+    }
+    return 1;
+}
+
+static bool IsQuantityObject(const U7Object* obj)
+{
+    if (!obj)
+        return false;
+    const int shape = obj->m_shapeData ? obj->m_shapeData->GetShape() : obj->m_ObjectType;
+    return shape >= 0 && shape < 1024 && g_objectDataTable[shape].m_shapeType == 3;
+}
+
+// Every matching item in a container and everything nested in it.
+static void CollectMatchingDeep(U7Object* container, const ContItemsArgs& args,
+                                std::vector<int>& outIds, int depth)
+{
+    if (!container || depth > 8)
+        return;
+    for (int item_id : container->m_inventory)
+    {
+        U7Object* item = GetObjectFromID(item_id);
+        if (!item)
+            continue;
+        if (MatchesShapeQualityFrame(item->m_ObjectType, item->m_Quality, item->m_Frame,
+                                     args.shape, args.quality, args.frame))
+            outIds.push_back(item_id);
+        if (item->m_isContainer && !item->m_inventory.empty())
+            CollectMatchingDeep(item, args, outIds, depth + 1);
+    }
+}
+
+// Everything the party carries: each member's body, backpack and bags, Avatar first.
+static void CollectMatchingFromPartyDeep(const ContItemsArgs& args, std::vector<int>& outIds)
+{
+    if (!g_Player)
+        return;
+    std::vector<int> order = {0};
+    for (int id : g_Player->GetPartyMemberIds())
+    {
+        if (id != 0)
+            order.push_back(id);
+    }
+    for (int npcId : order)
+    {
+        U7Object* body = ResolvePartyMemberObject(npcId);
+        if (body)
+            CollectMatchingDeep(body, args, outIds, 0);
+        else
+            CollectMatchingDeep(GetPartyMemberBackpack(npcId), args, outIds, 0);
+    }
+}
+
 static int LuaCountObjects(lua_State *L)
 {
     // Same Exult/reversed layouts as find_object / get_container_objects.
     ContItemsArgs args = ParseFindObjectArgs(L);
 
+    // Like Exult, count every unit (a stack of 30 coins counts 30), bags included.
     std::vector<int> matches;
     if (IsPartyContainerRef(args.containerId))
-        CollectMatchingFromParty(args, matches);
+        CollectMatchingFromPartyDeep(args, matches);
     else
-        CollectMatchingFromContainer(ResolveContainerForSearch(args.containerId), args, matches);
+        CollectMatchingDeep(ResolveContainerForSearch(args.containerId), args, matches, 0);
 
     int count = 0;
     for (int item_id : matches)
-    {
-        U7Object* item = GetObjectFromID(item_id);
-        if (!item)
-            continue;
-        // Count stackable quantity when quality looks like a stack size; keys etc. count as 1.
-        // Prefer one-per-entry for presence-style counts (gold often uses get_party_gold).
-        count += 1;
-    }
+        count += GetObjectQuantity(GetObjectFromID(item_id));
 
     lua_pushinteger(L, count);
     return 1;
@@ -3330,67 +3561,312 @@ static U7Object* GetPartyMemberBackpack(int partyNpcId)
     return GetObjectFromID(backpackId);
 }
 
+// Units the whole party carries, bags included.
+static int CountPartyUnits(int shape, int quality, int frame)
+{
+    ContItemsArgs match;
+    match.shape = shape;
+    match.quality = quality;
+    match.frame = frame;
+
+    std::vector<int> matches;
+    CollectMatchingFromPartyDeep(match, matches);
+
+    int count = 0;
+    for (int item_id : matches)
+        count += GetObjectQuantity(GetObjectFromID(item_id));
+    return count;
+}
+
+// Takes `count` units from the party, Avatar first. Like Exult, if the party
+// does not have enough, nothing is taken. A stack shrinks instead of vanishing.
+static bool RemovePartyUnits(int shape, int quality, int frame, int count)
+{
+    if (!g_Player || count <= 0 || IsUsecodeAny(shape))
+        return false;
+
+    ContItemsArgs match;
+    match.shape = shape;
+    match.quality = quality;
+    match.frame = frame;
+
+    std::vector<int> matches;
+    CollectMatchingFromPartyDeep(match, matches);
+
+    int available = 0;
+    for (int item_id : matches)
+        available += GetObjectQuantity(GetObjectFromID(item_id));
+    if (available < count)
+        return false;
+
+    int remaining = count;
+    for (int item_id : matches)
+    {
+        if (remaining <= 0)
+            break;
+        U7Object* item = GetObjectFromID(item_id);
+        if (!item)
+            continue;
+        const int quantity = GetObjectQuantity(item);
+        if (IsQuantityObject(item) && quantity > remaining)
+        {
+            SetStackQuantity(item, quantity - remaining);
+            if (U7Object* holder = GetObjectFromID(item->m_containingObjectId))
+                holder->InvalidateWeightCache();
+            remaining = 0;
+            break;
+        }
+        remaining -= quantity;
+        DestroyObjectByID(item_id);
+    }
+    return true;
+}
+
+// Largest stack of a quantity item (Exult caps stacks at 100).
+static constexpr int kMaxStackQuantity = 100;
+
+// Shapes whose picture shows the pile size (Exult shape_info.txt, quantity_frames).
+// Ammo uses frames 24-31; coins, lockpicks and musket ammo use 0-7.
+static int QuantityFrameBase(int shape)
+{
+    switch (shape)
+    {
+        case 417: case 723: case 948:                         // bolts
+        case 554: case 556: case 558: case 560: case 568: case 722:  // arrows
+            return 24;
+        case 581:   // musket ammo
+        case 627:   // lockpicks
+        case 644:   // gold coins
+            return 0;
+        default:
+            return -1;
+    }
+}
+
+// Sets a stack's quantity and, for coins/arrows/etc., the matching pile picture.
+// Same frame rule as Exult's modify_quantity ("Verified" against the original).
+static void SetStackQuantity(U7Object* item, int quantity)
+{
+    if (!item)
+        return;
+    item->m_Quality = (item->m_Quality & 0x80) | (quantity & 0x7f);
+    const int base = QuantityFrameBase(item->m_ObjectType);
+    if (base >= 0 && quantity > 0)
+        item->SetFrame(base + (quantity > 12 ? 7 : (quantity > 6 ? 6 : quantity - 1)));
+}
+
+// A spot in the container window not covered by another item, so a new pile
+// does not hide under something else. Falls back to the top-left corner.
+static Vector2 FindFreeInventorySpot(U7Object* container, U7Object* item)
+{
+    if (!container || !item || !item->m_shapeData)
+        return { 0.0f, 0.0f };
+    const float w = float(item->m_shapeData->GetDefaultTextureImage().width);
+    const float h = float(item->m_shapeData->GetDefaultTextureImage().height);
+    // Fits inside the smallest container window (bag/basket/chest boxes).
+    const float areaW = 90.0f;
+    const float areaH = 40.0f;
+    for (float y = 0.0f; y + h <= areaH; y += 4.0f)
+    {
+        for (float x = 0.0f; x + w <= areaW; x += 4.0f)
+        {
+            const Rectangle spot = { x, y, w, h };
+            bool covered = false;
+            for (int other_id : container->m_inventory)
+            {
+                U7Object* other = GetObjectFromID(other_id);
+                if (!other || other == item || !other->m_shapeData)
+                    continue;
+                const Rectangle r = { other->m_InventoryPos.x, other->m_InventoryPos.y,
+                    float(other->m_shapeData->GetDefaultTextureImage().width),
+                    float(other->m_shapeData->GetDefaultTextureImage().height) };
+                if (CheckCollisionRecs(spot, r))
+                {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered)
+                return { x, y };
+        }
+    }
+    return { 0.0f, 0.0f };
+}
+
+// Puts `count` units into a container and returns how many went in.
+// Quantity items (coins, arrows, reagents) top up existing stacks and then
+// form new stacks of up to 100; anything else is one object per unit.
+// Like Exult's add_quantity, coins and arrows merge whatever their pile
+// picture, since the picture only shows the pile size.
+static int AddUnitsToContainer(U7Object* container, int shape, int frame, int quality, int count)
+{
+    if (!container || count <= 0 || shape <= 0 || shape >= 1024)
+        return 0;
+
+    const bool stackable = g_objectDataTable[shape].m_shapeType == 3;
+    const bool pileFrames = QuantityFrameBase(shape) >= 0;
+    int given = 0;
+
+    if (stackable)
+    {
+        for (int item_id : container->m_inventory)
+        {
+            if (given >= count)
+                break;
+            U7Object* item = GetObjectFromID(item_id);
+            if (!item || item->m_ObjectType != shape)
+                continue;
+            if (!pileFrames && item->m_Frame != frame)
+                continue;
+            const int quantity = GetObjectQuantity(item);
+            const int room = kMaxStackQuantity - quantity;
+            if (room <= 0)
+                continue;
+            const int add = std::min(room, count - given);
+            SetStackQuantity(item, quantity + add);
+            given += add;
+        }
+        if (given > 0)
+            container->InvalidateWeightCache();
+    }
+
+    while (given < count)
+    {
+        const int object_id = (int)GetNextID();
+        U7Object* obj = AddObject(shape, frame, object_id,
+                                  kEtherealVoidPos.x, kEtherealVoidPos.y, kEtherealVoidPos.z);
+        if (!obj)
+            break;
+
+        UnassignObjectChunk(obj);
+        const int units = stackable ? std::min(kMaxStackQuantity, count - given) : 1;
+        obj->m_Quality = quality;
+        obj->m_Visible = false;
+        obj->m_isContained = false;
+        obj->m_containingObjectId = -1;
+        if (frame != 0)
+            obj->SetFrame(frame);
+        if (stackable)
+            SetStackQuantity(obj, units);
+
+        AddObjectToContainer(object_id, container->m_ID);
+        if (obj->m_containingObjectId != container->m_ID &&
+            !container->IsInInventoryById(object_id))
+        {
+            // Did not fit: drop the orphan.
+            g_objectList.erase(object_id);
+            break;
+        }
+        obj->m_InventoryPos = FindFreeInventorySpot(container, obj);
+        given += units;
+    }
+    return given;
+}
+
+// Gold is the coins the party carries (shape 644), as in the original game
+// and Exult. There is no separate gold counter.
+static constexpr int kGoldCoinShape = 644;
+
+int GetPartyGold()
+{
+    return CountPartyUnits(kGoldCoinShape, kUsecodeAny, kUsecodeAny);
+}
+
+bool RemovePartyGold(int amount)
+{
+    if (amount <= 0)
+        return true;
+    return RemovePartyUnits(kGoldCoinShape, kUsecodeAny, kUsecodeAny, amount);
+}
+
+int AddPartyGold(int amount)
+{
+    if (!g_Player || amount <= 0)
+        return 0;
+    std::vector<int> order = {0};
+    for (int id : g_Player->GetPartyMemberIds())
+    {
+        if (id != 0)
+            order.push_back(id);
+    }
+    int given = 0;
+    for (int npcId : order)
+    {
+        if (given >= amount)
+            break;
+        given += AddUnitsToContainer(GetPartyMemberBackpack(npcId), kGoldCoinShape, 0, 0, amount - given);
+    }
+    return given;
+}
+
 static int LuaRemovePartyItems(lua_State *L)
 {
     PartyItemsArgs args = ParsePartyItemsArgs(L);
     NPCDebugPrint(std::string("remove_party_items: ") + PartyItemsArgsToString(args));
 
-    if (!g_Player)
+    lua_pushboolean(L, RemovePartyUnits(args.shape, args.quality, args.frame, args.count) ? 1 : 0);
+    return 1;
+}
+
+// Like Exult (Black Gate): go through the party, Avatar first, and give each
+// member as much as they can carry. Fills `recipients` with the members
+// (their objects) who took any and returns how many items were given.
+// Whatever does not fit is not given.
+static int GivePartyItems(int shape, int frame, int quality, int count, std::vector<int>& recipients)
+{
+    recipients.clear();
+    if (!g_Player || count <= 0 || shape <= 0 || shape >= 1024)
+        return 0;
+
+    std::vector<int> tryOrder = {0};
+    for (int id : g_Player->GetPartyMemberIds())
     {
-        lua_pushboolean(L, 0);
-        return 1;
+        if (id != 0)
+            tryOrder.push_back(id);
     }
 
-    int remaining_to_remove = args.count;
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
+    const bool stackable = g_objectDataTable[shape].m_shapeType == 3;
+    const float unitWeight = g_objectDataTable[shape].m_weight;
 
-    for (int party_member_id : party_ids)
+    int remaining = count;
+    for (int npcId : tryOrder)
     {
-        if (remaining_to_remove <= 0)
+        if (remaining <= 0)
             break;
-
-        // Search the equipped backpack (not the NPC body inventory).
-        U7Object* backpack = GetPartyMemberBackpack(party_member_id);
-        if (!backpack)
+        U7Object* member = ResolvePartyMemberObject(npcId);
+        U7Object* backpack = GetPartyMemberBackpack(npcId);
+        if (!member || !backpack)
             continue;
 
-        for (auto it = backpack->m_inventory.begin(); it != backpack->m_inventory.end(); )
+        // A stack weighs the same whatever its count, so room for one is room for all.
+        int canTake = remaining;
+        if (unitWeight > 0.0f)
         {
-            if (remaining_to_remove <= 0)
-                break;
+            const float room = member->GetRemainingCarryCapacity();
+            if (room < unitWeight)
+                canTake = 0;
+            else if (!stackable)
+                canTake = std::min(remaining, static_cast<int>(room / unitWeight));
+        }
+        if (canTake <= 0)
+            continue;
 
-            int item_id = *it;
-            if (g_objectList.find(item_id) == g_objectList.end())
-            {
-                ++it;
-                continue;
-            }
-
-            U7Object* item = g_objectList[item_id].get();
-            if (MatchesShapeQualityFrame(item->m_ObjectType, item->m_Quality, item->m_Frame,
-                                        args.shape, args.quality, args.frame))
-            {
-                // One matching object per removal (quality on keys is key-id, not stack size).
-                remaining_to_remove -= 1;
-                backpack->RemoveObjectFromInventory(item_id);
-                g_objectList.erase(item_id);
-                it = backpack->m_inventory.begin();
-            }
-            else
-            {
-                ++it;
-            }
+        const int given = AddUnitsToContainer(backpack, shape, frame, quality, canTake);
+        if (given > 0)
+        {
+            remaining -= given;
+            recipients.push_back(member->m_ID);
+            NPCDebugPrint("GivePartyItems: gave " + std::to_string(given) + "x shape " +
+                std::to_string(shape) + " to NPC " + std::to_string(npcId));
         }
     }
-
-    lua_pushboolean(L, (remaining_to_remove == 0) ? 1 : 0);
-    return 1;
+    return count - remaining;
 }
 
 // 0x002C | add_party_items(count, shape, quality, frame [, temporary])
 // Also accepts reversed Lua decompiler order (temporary, frame, quality, shape, count).
-// Items go into the party member's equipped SLOT_BACKPACK container (not the NPC itself).
-// Returns a non-empty table of recipients on success (truthy); false if no backpack / full.
+// Items go into party members' equipped SLOT_BACKPACK containers (GivePartyItems).
+// Returns a table of the members (objects) who took some; false if nobody could.
 static int LuaAddPartyItems(lua_State *L)
 {
     PartyItemsArgs args = ParsePartyItemsArgs(L);
@@ -3408,81 +3884,22 @@ static int LuaAddPartyItems(lua_State *L)
     const int count = args.count;
     const int shape = args.shape;
 
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
-    // Prefer Avatar (NPC 0), then other party members
-    std::vector<int> tryOrder;
-    tryOrder.push_back(0);
-    for (int id : party_ids)
-    {
-        if (id != 0)
-            tryOrder.push_back(id);
-    }
+    std::vector<int> recipients;
+    GivePartyItems(shape, frameToUse, qualityToUse, count, recipients);
 
-    int recipientNpcId = -1;
-    U7Object* backpack = nullptr;
-
-    for (int npcId : tryOrder)
-    {
-        backpack = GetPartyMemberBackpack(npcId);
-        if (!backpack)
-            continue;
-        recipientNpcId = npcId;
-        break;
-    }
-
-    if (!backpack)
-    {
-        NPCDebugPrint("add_party_items: no party member has a backpack equipped");
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-
-    int given = 0;
-    for (int i = 0; i < count; ++i)
-    {
-        int object_id = (int)GetNextID();
-        U7Object* obj = AddObject(shape, frameToUse, object_id,
-                                  kEtherealVoidPos.x, kEtherealVoidPos.y, kEtherealVoidPos.z);
-        if (!obj)
-            break;
-
-        UnassignObjectChunk(obj);
-        obj->m_Quality = qualityToUse;
-        obj->m_Visible = false;
-        obj->m_isContained = false;
-        obj->m_containingObjectId = -1;
-        if (frameToUse != 0)
-            obj->SetFrame(frameToUse);
-
-        // Same path as shop purchase: into equipped backpack container.
-        AddObjectToContainer(object_id, backpack->m_ID);
-        if (obj->m_containingObjectId != backpack->m_ID &&
-            !backpack->IsInInventoryById(object_id))
-        {
-            // Add failed — clean up orphan
-            g_objectList.erase(object_id);
-            break;
-        }
-        ++given;
-    }
-
-    if (given <= 0)
+    if (recipients.empty())
     {
         lua_pushboolean(L, 0);
         return 1;
     }
 
-    // Exult returns array of NPCs who received items — table is truthy for Lua `if`.
     lua_newtable(L);
-    lua_pushinteger(L, 1);
-    lua_pushinteger(L, recipientNpcId);
-    lua_settable(L, -3);
-
-    NPCDebugPrint("add_party_items: gave " + std::to_string(given) + "x shape " +
-        std::to_string(shape) + " q=" + std::to_string(qualityToUse) +
-        " fr=" + std::to_string(frameToUse) + " to NPC " + std::to_string(recipientNpcId) +
-        " backpack id=" + std::to_string(backpack->m_ID));
-
+    for (size_t k = 0; k < recipients.size(); ++k)
+    {
+        lua_pushinteger(L, static_cast<lua_Integer>(k + 1));
+        lua_pushinteger(L, recipients[k]);
+        lua_settable(L, -3);
+    }
     return 1;
 }
 
@@ -3740,7 +4157,15 @@ static int LuaGiveLastCreated(lua_State *L)
         return 1;
     }
 
-    U7Object* recipient = ResolveRecipientContainer(recipient_id);
+    // Usecode NPC refs (356 / -356 = Avatar, -N = NPC N): carried items go in the
+    // equipped backpack, same as move_object_to_container. Positive ids are objects.
+    U7Object* recipient = nullptr;
+    if (recipient_id == 356 || recipient_id == -356)
+        recipient = GetPartyMemberBackpack(0);
+    else if (recipient_id < 0 && recipient_id > -256)
+        recipient = GetPartyMemberBackpack(-recipient_id);
+    if (!recipient)
+        recipient = ResolveRecipientContainer(recipient_id);
     if (!recipient)
     {
         lua_pushboolean(L, 0);
@@ -4606,6 +5031,27 @@ static int LuaSitDown(lua_State *L)
     return 0;
 }
 
+// lie_down(npc_id, bed_id): into the bed, along it, head on the pillow
+// (Exult Sleep_schedule). The NPC steps back to where it stood on waking.
+static int LuaLieDown(lua_State *L)
+{
+    int npc_id = (int)luaL_checkinteger(L, 1);
+    int bed_id = (int)luaL_checkinteger(L, 2);
+    if (npc_id == 356 || npc_id == -356)
+        npc_id = 0;
+    if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+
+    U7Object* npc = ResolveScheduleActor(npc_id);
+    auto bedIt = g_objectList.find(bed_id);
+    if (!npc || bedIt == g_objectList.end() || !bedIt->second)
+        return 0;
+    if (!U7Object::IsBedShape(bedIt->second->m_ObjectType))
+        return 0;
+    npc->LieOnObject(bedIt->second.get());
+    return 0;
+}
+
 // 0x001D | set_schedule_type(npc_id, activity)
 // Immediately switches the NPC's activity (e.g. Camille → Talk during Paws venom quest).
 static int LuaSetScheduleType(lua_State *L)
@@ -4732,6 +5178,40 @@ static int LuaFaceNpc(lua_State *L)
         if (degrees < 0) degrees += 360.0f;
         npc->m_Angle = degrees;
     }
+    return 0;
+}
+
+// set_npc_facing(npc_id, dir): turn an NPC to one of the original's eight
+// directions (0 north, 1 north-east, 2 east ... 6 west, 7 north-west).
+// Facing is kept apart from the frame here, so scripts that spin or turn a
+// character (dance) cannot do it with npc_frame alone.
+static int LuaSetNpcFacing(lua_State *L)
+{
+    int npc_id = (int)luaL_checkinteger(L, 1);
+    const int dir = (int)(((luaL_checkinteger(L, 2) % 8) + 8) % 8);
+
+    if (npc_id == 356 || npc_id == -356)
+        npc_id = 0;
+    if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+
+    U7Object* npc = nullptr;
+    if (g_NPCData.find(npc_id) != g_NPCData.end() && g_NPCData[npc_id])
+        npc = g_objectList[g_NPCData[npc_id]->m_objectID].get();
+    else
+        npc = GetObjectFromID(npc_id);
+    if (!npc)
+        return 0;
+
+    // North is -Z, east is +X (as in face_npc).
+    const float radians = (float)dir * 45.0f * 3.14159265f / 180.0f;
+    const float dx = sinf(radians);
+    const float dz = -cosf(radians);
+    npc->m_Direction = Vector3Normalize(Vector3{ dx, 0.0f, dz });
+    float degrees = atan2f(dz, dx) * 180.0f / 3.14159265f - 90.0f;
+    if (degrees < 0)
+        degrees += 360.0f;
+    npc->m_Angle = degrees;
     return 0;
 }
 
@@ -5088,7 +5568,11 @@ static int LuaPathRunUsecode(lua_State *L)
     float destX = 0, destY = 0, destZ = 0;
     int itemId = -1;
     int eventId = 7;
-    int usecodeOrShape = -1; // informational; we fire via the item's own script
+    int usecodeOrShape = -1; // usecode to run on the item on arrival (InteractVia)
+    // Optional 5th arg (table-first form): walk all the way onto dest instead
+    // of firing as soon as the item is in use range. The Orb's gate opens two
+    // tiles away, inside that range, so without this the Avatar never moved.
+    bool exact = false;
 
     const int nargs = lua_gettop(L);
 
@@ -5103,6 +5587,7 @@ static int LuaPathRunUsecode(lua_State *L)
         usecodeOrShape = (int)luaL_optinteger(L, 2, -1);
         itemId = (int)luaL_checkinteger(L, 3);
         eventId = (int)luaL_optinteger(L, 4, 7);
+        exact = (nargs >= 5 && lua_isboolean(L, 5) && lua_toboolean(L, 5));
     }
     else if (nargs >= 4 && lua_istable(L, 4))
     {
@@ -5204,9 +5689,10 @@ static int LuaPathRunUsecode(lua_State *L)
     const float toItem = (itemObj && !itemCarried)
         ? chebyshevTo(avatar->m_Pos, itemObj->m_Pos)
         : 1.0e9f;
-    const float alreadyClose = (toDest < toItem) ? toDest : toItem;
+    const float alreadyClose = exact ? toDest : ((toDest < toItem) ? toDest : toItem);
+    const float useRange = exact ? U7Object::kPathRunExactRange : U7Object::kPathRunUseRange;
 
-    if (itemObj && alreadyClose <= U7Object::kPathRunUseRange)
+    if (itemObj && alreadyClose <= useRange)
     {
         avatar->ClearPendingUsecode();
         avatar->m_pathWaypoints.clear();
@@ -5216,7 +5702,7 @@ static int LuaPathRunUsecode(lua_State *L)
         NPCDebugPrint("path_run_usecode: already in use-range (dest=" +
             std::to_string(toDest) + " item=" + std::to_string(toItem) +
             "), Interact(" + std::to_string(eventId) + ") on " + std::to_string(itemId));
-        itemObj->Interact(eventId);
+        itemObj->InteractVia(usecodeOrShape, eventId);
         lua_pushboolean(L, 1);
         return 1;
     }
@@ -5244,13 +5730,13 @@ static int LuaPathRunUsecode(lua_State *L)
 
     // PathfindToDest clears a trivial "already on tile" path — treat as arrived.
     if (avatar->m_pathWaypoints.empty() &&
-        chebyshevTo(avatar->m_Pos, dest) <= U7Object::kPathRunUseRange)
+        chebyshevTo(avatar->m_Pos, dest) <= useRange)
     {
         if (itemObj)
         {
             NPCDebugPrint("path_run_usecode: trivial/empty path but in range, Interact(" +
                 std::to_string(eventId) + ") on " + std::to_string(itemId));
-            itemObj->Interact(eventId);
+            itemObj->InteractVia(usecodeOrShape, eventId);
             lua_pushboolean(L, 1);
             return 1;
         }
@@ -5293,11 +5779,11 @@ static int LuaPathRunUsecode(lua_State *L)
     if (avatar->m_pathWaypoints.empty())
     {
         // No path — use if already near stand point (or world item).
-        if (itemObj && alreadyClose <= U7Object::kPathRunUseRange)
+        if (itemObj && alreadyClose <= useRange)
         {
             NPCDebugPrint("path_run_usecode: no path but in use-range, Interact(" +
                 std::to_string(eventId) + ") on " + std::to_string(itemId));
-            itemObj->Interact(eventId);
+            itemObj->InteractVia(usecodeOrShape, eventId);
             lua_pushboolean(L, 1);
             return 1;
         }
@@ -5312,6 +5798,8 @@ static int LuaPathRunUsecode(lua_State *L)
 
     // Always remember stand point so proximity works for carried usecode items.
     avatar->SetPendingUsecode(itemId, eventId, dest.x, dest.z);
+    avatar->SetPendingUsecodeFunction(usecodeOrShape);
+    avatar->SetPendingUsecodeExact(exact);
     NPCDebugPrint("path_run_usecode: walking to (" +
         std::to_string(dest.x) + "," + std::to_string(dest.y) + "," +
         std::to_string(dest.z) + ") then event " + std::to_string(eventId) +
@@ -5526,12 +6014,24 @@ static int LuaStopLoopingSoundEffect(lua_State *L)
     return 0;
 }
 
+// Speech track most recently asked for by start_speech. Voice files are not
+// played yet, so scripts fall back to their text version (usecode 0x614 reads
+// this with get_speech_track to pick which lines to show).
+static int g_speechTrack = -1;
+
 // 0x0069 | get_speech_track
 static int LuaGetSpeechTrack(lua_State *L)
 {
-    // Audio not yet implemented
-    // Would return ID of currently playing speech
-    lua_pushinteger(L, 0);
+    lua_pushinteger(L, g_speechTrack);
+    return 1;
+}
+
+// 0x0074 | start_speech(track) — remembers the track; returns false because no
+// voice is played, which sends the original scripts to their text fallback.
+static int LuaStartSpeech(lua_State *L)
+{
+    g_speechTrack = (int)luaL_checkinteger(L, 1);
+    lua_pushboolean(L, 0);
     return 1;
 }
 
@@ -5606,10 +6106,12 @@ static int LuaSetCameraTarget(lua_State *L)
 }
 
 // 0x0091 | reset_conv_face
+// reset_conv_face: show the face of the NPC the conversation is with again,
+// after a companion has spoken (shops: "I will carry some.").
 static int LuaResetConvFace(lua_State *L)
 {
-    // Conversation UI not yet implemented
-    // Would reset portrait display to default
+    if (g_ConversationState)
+        g_ConversationState->ResetToMainSpeaker();
     return 0;
 }
 
@@ -5942,18 +6444,32 @@ static int LuaCastRestoration(lua_State *L)
 }
 
 // 0x000C | input_numeric_value
+// input_numeric_value(min, max, step, default): the number slider, as in the
+// original (shops: "How many?"). Same conversation step as ask_number, no prompt.
 static int LuaInputNumericValue(lua_State *L)
 {
-    // int min = (int)lua_tointeger(L, 1);
-    // int max = (int)lua_tointeger(L, 2);
-    // int step = (int)lua_tointeger(L, 3);
-    int default_value = (int)lua_tointeger(L, 4);
+    const int minValue = (int)luaL_optinteger(L, 1, 0);
+    const int maxValue = (int)luaL_optinteger(L, 2, minValue);
+    const int defaultValue = (int)luaL_optinteger(L, 4, minValue);
 
-    // Input dialog not yet implemented
-    // Would show slider or numeric input
-    // For now, return default value
-    lua_pushinteger(L, default_value);
-    return 1;
+    if (!g_ConversationState || maxValue <= minValue)
+    {
+        lua_pushinteger(L, std::max(minValue, std::min(defaultValue, maxValue)));
+        return 1;
+    }
+
+    ConversationState::ConversationStep step;
+    step.type = ConversationState::ConversationStepType::STEP_GET_AMOUNT_FROM_NUMBER_BAR;
+    step.dialog = "";
+    step.data.clear();
+    step.data.push_back(minValue);
+    step.data.push_back(maxValue);
+    step.data.push_back(std::max(minValue, std::min(defaultValue, maxValue)));
+    step.npcId = 0;
+    step.frame = 0;
+    g_ConversationState->AddStep(step);
+
+    return lua_yield(L, 0);
 }
 
 // 0x0009 | clear_answers
@@ -6322,6 +6838,17 @@ static int LuaRecallVirtueStone(lua_State *L)
     return 0;
 }
 
+// teleport_party(x, lift, z) - the whole party to a tile, as usecode's
+// move_object(-357, pos) does (Orb of the Moons gates). x/z are tile coords.
+static int LuaTeleportParty(lua_State *L)
+{
+    const float x = static_cast<float>(luaL_checknumber(L, 1));
+    const float lift = static_cast<float>(luaL_checknumber(L, 2));
+    const float z = static_cast<float>(luaL_checknumber(L, 3));
+    TeleportPartyToPosition(floorf(x) + 0.5f, lift, floorf(z) + 0.5f);
+    return 0;
+}
+
 // 0x0083 | UNKNOWN (set_time_palette)
 static int LuaSetTimePalette(lua_State *L)
 {
@@ -6429,21 +6956,21 @@ static int LuaFindNearestObjectOfShape(lua_State *L)
     Vector3 npcPos = npc->GetPos();
     float minDistance = 999999.0f;
     int nearestObjectId = -1;
+    // Workplace props (anvil, bed, counter). Farther than this is another town.
+    constexpr int kNearestObjectTiles = 64;
 
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, kNearestObjectTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (obj && obj->m_ObjectType == shape_id)
+        if (obj->m_ObjectType != shape_id)
+            return;
+        Vector3 objPos = obj->GetPos();
+        float distance = Vector3Distance(npcPos, objPos);
+        if (distance < minDistance && distance <= (float)kNearestObjectTiles)
         {
-            Vector3 objPos = obj->GetPos();
-            float distance = Vector3Distance(npcPos, objPos);
-            if (distance < minDistance)
-            {
-                minDistance = distance;
-                nearestObjectId = obj->m_ID;
-            }
+            minDistance = distance;
+            nearestObjectId = obj->m_ID;
         }
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6494,9 +7021,10 @@ static int LuaFindNearestBed(lua_State *L)
         return 1;
     }
 
-    // Check for multiple bed shapes
-    const int bedShapes[] = {696, 1011};
-    constexpr float kMaxBedSearchTiles = 40.0f;
+    // Beds and, in BG, gargoyle futons (Exult Sleep_schedule).
+    const int bedShapes[] = {696, 1011, 363, 312};
+    // Original sleep schedule searches 25 tiles from the NPC's spot (scheslep.c).
+    constexpr float kMaxBedSearchTiles = 25.0f;
     constexpr float kMaxBedSearchTilesSq = kMaxBedSearchTiles * kMaxBedSearchTiles;
 
     auto isBedShape = [&](int shape) {
@@ -6522,22 +7050,38 @@ static int LuaFindNearestBed(lua_State *L)
     float minDistanceSq = 1e30f;
     int nearestObjectId = -1;
 
-    for (auto& objPair : g_objectList)
+    // A bed in the NPC's own building beats a nearer one next door. Indoors
+    // that is the roof group the NPC stands under; outdoors any bed will do.
+    const int npcGroup = g_pathfindingSystem
+        ? g_pathfindingSystem->GetRoofGroupAt((int)floorf(npcPos.x), (int)floorf(npcPos.z))
+        : -1;
+    bool bestInBuilding = false;
+
+    ForObjectsNear(npcPos.x, npcPos.z, (int)kMaxBedSearchTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (!obj || !isBedShape(obj->m_ObjectType))
-            continue;
+        if (!isBedShape(obj->m_ObjectType))
+            return;
+        // Covers are bed shapes too (696/1011 frames 3-16); the bed is the one under them.
+        if (U7Object::IsBedCover(obj))
+            return;
         if (claimed.count(obj->m_ID))
-            continue;
+            return;
         Vector3 objPos = obj->GetPos();
         const float dx = objPos.x - npcPos.x;
         const float dz = objPos.z - npcPos.z;
         const float distSq = dx * dx + dz * dz;
-        if (distSq > kMaxBedSearchTilesSq || distSq >= minDistanceSq)
-            continue;
+        if (distSq > kMaxBedSearchTilesSq)
+            return;
+        const bool inBuilding = npcGroup >= 0 && g_pathfindingSystem &&
+            g_pathfindingSystem->GetRoofGroupAt((int)floorf(objPos.x), (int)floorf(objPos.z)) == npcGroup;
+        if (bestInBuilding && !inBuilding)
+            return;
+        if (inBuilding == bestInBuilding && distSq >= minDistanceSq)
+            return;
+        bestInBuilding = inBuilding;
         minDistanceSq = distSq;
         nearestObjectId = obj->m_ID;
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6598,22 +7142,21 @@ static int LuaFindNearestChair(lua_State *L)
     float minDistanceSq = 1e30f;
     int nearestObjectId = -1;
 
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, (int)kMaxChairSearchTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (!obj || !isChairShape(obj->m_ObjectType))
-            continue;
+        if (!isChairShape(obj->m_ObjectType))
+            return;
         if (claimed.count(obj->m_ID))
-            continue;
+            return;
         Vector3 objPos = obj->GetPos();
         const float dx = objPos.x - npcPos.x;
         const float dz = objPos.z - npcPos.z;
         const float distSq = dx * dx + dz * dz;
         if (distSq > kMaxChairSearchTilesSq || distSq >= minDistanceSq)
-            continue;
+            return;
         minDistanceSq = distSq;
         nearestObjectId = obj->m_ID;
-    }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6677,36 +7220,31 @@ static int LuaFindNearestShape(lua_State *L)
     Vector3 npcPos = npc->GetPos();
     float minDistance = 999999.0f;
     int nearestObjectId = -1;
+    constexpr int kNearestShapeTiles = 64;
 
-    // Search through all objects
-    for (auto& objPair : g_objectList)
+    ForObjectsNear(npcPos.x, npcPos.z, kNearestShapeTiles, [&](U7Object* obj)
     {
-        U7Object* obj = objPair.second.get();
-        if (obj)
+        bool matchesShape = false;
+        for (int shapeId : shapeIds)
         {
-            // Check if this object matches any of the shape IDs
-            bool matchesShape = false;
-            for (int shapeId : shapeIds)
+            if (obj->m_ObjectType == shapeId)
             {
-                if (obj->m_ObjectType == shapeId)
-                {
-                    matchesShape = true;
-                    break;
-                }
-            }
-
-            if (matchesShape)
-            {
-                Vector3 objPos = obj->GetPos();
-                float distance = Vector3Distance(npcPos, objPos);
-                if (distance < minDistance)
-                {
-                    minDistance = distance;
-                    nearestObjectId = obj->m_ID;
-                }
+                matchesShape = true;
+                break;
             }
         }
-    }
+
+        if (matchesShape)
+        {
+            Vector3 objPos = obj->GetPos();
+            float distance = Vector3Distance(npcPos, objPos);
+            if (distance < minDistance && distance <= (float)kNearestShapeTiles)
+            {
+                minDistance = distance;
+                nearestObjectId = obj->m_ID;
+            }
+        }
+    });
 
     if (nearestObjectId >= 0)
     {
@@ -6991,10 +7529,16 @@ static int LuaFindApproachSpot(lua_State *L)
 		return true;
 	};
 
-	// Prefer the innermost ring outside the footprint; within a ring, closest to NPC.
+	// Stand on the object's side of any wall: tiles in the object's building
+	// (or outdoors, for an outdoor object) beat closer tiles across a wall.
+	const int targetGroup = g_pathfindingSystem->GetRoofGroupAt(maxX, maxZ);
+
+	// Prefer the innermost ring outside the footprint; within a ring, the
+	// object's building, then closest to NPC.
 	for (int r = 1; r <= ring; ++r)
 	{
 		bool ringFound = false;
+		bool ringBestSameGroup = false;
 		Vector3 ringBest{};
 		float ringBestDistSq = 1e30f;
 		for (int tz = minZ - r; tz <= maxZ + r; ++tz)
@@ -7009,9 +7553,13 @@ static int LuaFindApproachSpot(lua_State *L)
 				const float dx = stand.x - npcPos.x;
 				const float dz = stand.z - npcPos.z;
 				const float distSq = dx * dx + dz * dz;
-				if (!ringFound || distSq < ringBestDistSq)
+				const bool sameGroup = (g_pathfindingSystem->GetRoofGroupAt(tx, tz) == targetGroup);
+				if (ringFound && ringBestSameGroup && !sameGroup)
+					continue;
+				if (!ringFound || (sameGroup && !ringBestSameGroup) || distSq < ringBestDistSq)
 				{
 					ringFound = true;
+					ringBestSameGroup = sameGroup;
 					ringBest = stand;
 					ringBestDistSq = distSq;
 				}
@@ -7061,18 +7609,20 @@ static int LuaRequestPathfind(lua_State *L)
         return 1;
     }
 
-    // Stop movement while new path is being computed
-    // (PathfindToDestTracked will clear waypoints and set m_pathfindingPending)
-    npc->m_isMoving = false;
+    // NPCs: queue the walk; it is planned on the main thread within a per-frame
+    // budget and is_path_ready(request_id) turns true when it has been applied.
+    if (npc->UsesNpcPathMovement() && g_mainState)
+    {
+        const int requestId = g_mainState->EnqueueNpcPathRequest(npc, Vector3{ x, y, z },
+            /*activity=*/true, /*continuation=*/false);
+        lua_pushinteger(L, requestId);
+        return 1;
+    }
 
-	// Activity/script walks: flat tile A* only (Exult-style). Hierarchical
-	// chunk routing fights indoor geometry and is not needed for schedule loops.
+    // Avatar / party in scripted scenes: plan now (flat tile A*).
+    npc->m_isMoving = false;
     npc->PathfindToDest({x, y, z}, /*allowHierarchical=*/false);
-	static int s_nextPathRequestId = 1;
-	const int requestId = s_nextPathRequestId++;
-	if (s_nextPathRequestId <= 0)
-		s_nextPathRequestId = 1;
-	lua_pushinteger(L, requestId);
+    lua_pushinteger(L, 0);
     return 1;
 }
 
@@ -7080,7 +7630,10 @@ static int LuaRequestPathfind(lua_State *L)
 // Step 2: Check if async pathfinding request is complete (consumes the result)
 static int LuaIsPathReady(lua_State *L)
 {
-    lua_pushboolean(L, true);
+    const int requestId = (int)luaL_optinteger(L, 1, 0);
+    const bool ready = (requestId == 0) || !g_mainState ||
+        g_mainState->IsNpcPathRequestDone(requestId);
+    lua_pushboolean(L, ready);
     return 1;
 }
 
@@ -7152,8 +7705,9 @@ static int LuaWaitMoveEnd(lua_State *L)
         return 1;
     }
 
-    // Check if path is complete (no more waypoints)
-    bool path_complete = npc->m_pathWaypoints.empty();
+    // Path is complete when no waypoints are left and no leg is being planned
+    // (long walks pause briefly between legs with no waypoints).
+    bool path_complete = npc->m_pathWaypoints.empty() && !npc->m_pathfindingPending;
     lua_pushboolean(L, path_complete);
     return 1;
 }
@@ -7290,6 +7844,21 @@ static int LuaGetTicks(lua_State* L)
     return 1;
 }
 
+// same_building(x1, z1, x2, z2) -> bool
+// True when both tiles are under the same roof group (one building), or both
+// are under open sky. Activities use it to keep wandering NPCs out of other
+// people's houses.
+static int LuaSameBuilding(lua_State* L)
+{
+    const int x1 = (int)floor(luaL_checknumber(L, 1));
+    const int z1 = (int)floor(luaL_checknumber(L, 2));
+    const int x2 = (int)floor(luaL_checknumber(L, 3));
+    const int z2 = (int)floor(luaL_checknumber(L, 4));
+    const bool same = !g_pathfindingSystem || g_pathfindingSystem->SameBuilding(x1, z1, x2, z2);
+    lua_pushboolean(L, same ? 1 : 0);
+    return 1;
+}
+
 // Schedule-budget path test. Does not move the actor or clear a sit pose.
 // True when already beside the spot, or FindFastPath reaches it.
 static int LuaCanReach(lua_State* L)
@@ -7314,9 +7883,12 @@ static int LuaCanReach(lua_State* L)
         return 1;
     }
 
-    const std::vector<Vector3> path = g_pathfindingSystem->FindFastPath(
-        npc->GetPos(), Vector3{ x, y, z }, npc, PathCallerTag::ScheduleFast);
-    lua_pushboolean(L, path.empty() ? 0 : 1);
+    // Same planner the walk would use. A walk that needs more than one leg
+    // counts as reachable only if it got all the way there.
+    bool partial = false;
+    const std::vector<Vector3> path = g_pathfindingSystem->FindNpcPath(
+        npc->GetPos(), Vector3{ x, y, z }, npc, partial);
+    lua_pushboolean(L, (path.empty() || partial) ? 0 : 1);
     return 1;
 }
 
@@ -7384,9 +7956,11 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction("set_object_quality", LuaSetObjectQuality);
     g_ScriptingSystem->RegisterScriptFunction("get_object_position", LuaGetObjectPosition);
     g_ScriptingSystem->RegisterScriptFunction("set_object_position", LuaSetObjectPosition);
+    g_ScriptingSystem->RegisterScriptFunction("teleport_party", LuaTeleportParty);
     // NOTE: find_nearby_objects removed - not needed for single door implementation
     g_ScriptingSystem->RegisterScriptFunction("get_npc_property", LuaGetNPCProperty);
     g_ScriptingSystem->RegisterScriptFunction("set_npc_property", LuaSetNPCProperty);
+    g_ScriptingSystem->RegisterScriptFunction("add_npc_experience", LuaAddNPCExperience);
 
     // These functions are used to manipulate the party.
     g_ScriptingSystem->RegisterScriptFunction("get_party_member", LuaGetPartyMember);
@@ -7476,6 +8050,7 @@ void RegisterAllLuaFunctions()
     // Exult Intrinsics - HIGH PRIORITY
     g_ScriptingSystem->RegisterScriptFunction( "find_nearest", LuaFindNearest);
     g_ScriptingSystem->RegisterScriptFunction( "find_object", LuaFindObject);
+    g_ScriptingSystem->RegisterScriptFunction( "add_spell", LuaAddSpell);
     g_ScriptingSystem->RegisterScriptFunction( "get_container_objects", LuaGetContainerObjects);
     g_ScriptingSystem->RegisterScriptFunction( "get_cont_items", LuaGetContainerObjects); // Exult name
     g_ScriptingSystem->RegisterScriptFunction( "get_distance", LuaGetDistanceBetween);
@@ -7526,9 +8101,11 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "resurrect", LuaResurrect);
     g_ScriptingSystem->RegisterScriptFunction( "summon", LuaSummon);
     g_ScriptingSystem->RegisterScriptFunction( "sit_down", LuaSitDown);
+    g_ScriptingSystem->RegisterScriptFunction( "lie_down", LuaLieDown);
     g_ScriptingSystem->RegisterScriptFunction( "set_schedule_type", LuaSetScheduleType);
     g_ScriptingSystem->RegisterScriptFunction( "npc_interact", LuaNpcInteract);
     g_ScriptingSystem->RegisterScriptFunction( "face_npc", LuaFaceNpc);
+    g_ScriptingSystem->RegisterScriptFunction( "set_npc_facing", LuaSetNpcFacing);
     g_ScriptingSystem->RegisterScriptFunction( "get_npc_object_id", LuaGetNpcObjectId);
     g_ScriptingSystem->RegisterScriptFunction( "get_avatar_ref", LuaGetAvatarRef);
     g_ScriptingSystem->RegisterScriptFunction( "get_party_list2", LuaGetPartyList2);
@@ -7551,6 +8128,8 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "play_looping_sound_effect", LuaPlayLoopingSoundEffect);
     g_ScriptingSystem->RegisterScriptFunction( "stop_looping_sound_effect", LuaStopLoopingSoundEffect);
     g_ScriptingSystem->RegisterScriptFunction( "get_speech_track", LuaGetSpeechTrack);
+    g_ScriptingSystem->RegisterScriptFunction( "start_speech", LuaStartSpeech);
+    g_ScriptingSystem->RegisterScriptFunction( "start_blocking_speech", LuaStartSpeech);
     g_ScriptingSystem->RegisterScriptFunction( "sprite_effect", LuaSpriteEffect);
     g_ScriptingSystem->RegisterScriptFunction( "obj_sprite_effect", LuaObjSpriteEffect);
     g_ScriptingSystem->RegisterScriptFunction( "fade_palette", LuaFadePalette);
@@ -7628,6 +8207,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "get_object_dimensions", LuaGetObjectDimensions);
     g_ScriptingSystem->RegisterScriptFunction( "find_random_walkable", LuaFindRandomWalkable);
     g_ScriptingSystem->RegisterScriptFunction( "find_approach_spot", LuaFindApproachSpot);
+    g_ScriptingSystem->RegisterScriptFunction( "same_building", LuaSameBuilding);
     g_ScriptingSystem->RegisterScriptFunction( "is_sentient", LuaIsSentient);
     g_ScriptingSystem->RegisterScriptFunction( "can_speak", LuaCanSpeak);
     g_ScriptingSystem->RegisterScriptFunction( "actor_on_enlarged_screen", LuaActorOnEnlargedScreen);

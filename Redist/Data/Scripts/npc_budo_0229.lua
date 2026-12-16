@@ -4,7 +4,7 @@ function npc_budo_0229(eventid, objectref)
 
     if eventid == 1 then
         switch_talk_to(229)
-        var_0000 = get_schedule(229)
+        var_0000 = get_schedule_time() -- part of the day (0-7)
         var_0001 = get_schedule_type(get_npc_name(229))
         var_0002 = utility_party_has_items_1073(1, 359, 981, 1, 357)
         start_conversation()
@@ -119,7 +119,7 @@ function npc_budo_0229(eventid, objectref)
             end
         end
     elseif eventid == 0 then
-        var_0000 = get_schedule(229)
+        var_0000 = get_schedule_time() -- part of the day (0-7)
         var_0001 = get_schedule_type(get_npc_name(229))
         if var_0001 == 7 then
             var_000B = random2(4, 1)

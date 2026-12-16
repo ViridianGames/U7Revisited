@@ -88,8 +88,6 @@ void ObjectFinderState::BuildEntries()
 			labels.insert(frameName + " (" + to_string(shape) + ")");
 		}
 
-		//set<string> labels = { GetShapeFrameName(shape, object->m_shapeData->GetFrame()) + " (" + to_string(shape) + ")",
-		//	GetShapeFrameName(shape, -1) + " (" + to_string(shape) + ")" };
 		if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && !object->m_name.empty())
 		{
 			labels.insert(object->m_name + " (NPC " + to_string(object->m_NPCID) + ")");

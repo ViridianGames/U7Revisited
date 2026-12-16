@@ -6,7 +6,7 @@ function npc_ellen_0236(eventid, objectref)
         switch_talk_to(236)
         var_0000 = get_schedule_time()
         if var_0000 == 7 then
-            var_0001 = (get_schedule(236) == 16)
+            var_0001 = utility_distance_under_20_1020(236, 16) -- the leader (Klog) is near: the meeting is in progress
             if var_0001 then
                 add_dialogue("Ellen puts her finger to her lips. There is a Fellowship meeting going on.")
             else

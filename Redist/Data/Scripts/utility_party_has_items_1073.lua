@@ -36,8 +36,33 @@ function utility_party_has_items_1073(arg1, arg2, arg3, arg4, arg5)
     local shape = nil
     local quantity = 1
 
+    -- Usecode Func0931(frame, quality, shape, count, container): true when the
+    -- container (-356 Avatar, -357 party) holds at least count of that shape,
+    -- quality and frame. 359 / -359 means "any". This is the form nearly every
+    -- converted call uses; frame and quality matter (the Fellowship medallion,
+    -- Robin's locket and other amulets are all shape 955, told apart by frame).
+    if arg5 ~= nil and type(arg3) == "number" and type(arg5) == "number"
+        and (math.abs(arg5) == 356 or math.abs(arg5) == 357)
+        and type(arg4) == "number" and math.abs(arg4) ~= 359 then
+        local function any_or(v)
+            if type(v) ~= "number" or v == 359 or v == -359 then
+                return -1
+            end
+            return v
+        end
+        if type(is_object_in_party_inventory) ~= "function" then
+            return false
+        end
+        local count = arg4
+        if count < 1 then
+            count = 1
+        end
+        local ok, has = pcall(is_object_in_party_inventory, arg3, any_or(arg1), any_or(arg2), count)
+        return ok and has and true or false
+    end
+
     if arg5 ~= nil then
-        -- 5-arg forms used for venom checks:
+        -- Older garbled 5-arg forms used for venom checks:
         --   (1, 357, 649, 359, 1)  or  (1, 359, 649, 1, 357)
         if type(arg3) == "number" and arg3 > 1 then
             shape = arg3

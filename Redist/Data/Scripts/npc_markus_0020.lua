@@ -46,6 +46,6 @@ function npc_markus_0020(eventid, objectref)
         end
         add_dialogue("\"Goodbye,\" the fighter bows.")
     elseif eventid == 0 then
-        func_092E(20) -- Random bark based on character type
+        utility_npc_random_bark_1070(20) -- Random bark based on character type
     end
 end

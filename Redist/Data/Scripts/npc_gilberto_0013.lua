@@ -11,7 +11,7 @@ function npc_gilberto_0013(eventid, objectref)
     --set_flag(61, true)
 
     switch_talk_to(13)
-    var_0000 = get_schedule(13)
+    var_0000 = get_schedule_time() -- part of the day (0-7)
     add_answer({"bye", "murder", "job", "name"})
     if get_flag(61) then
         add_answer("password")

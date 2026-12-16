@@ -1,4 +1,7 @@
---- Best guess: Calls an unknown function with three arguments, possibly for NPC health or state modification.
-function utility_reduce_health_1078(arg1, arg2)
-    reduce_health(0, arg1, arg2) --- Guess: Unknown function call
+--- Best guess: Damages an object or NPC by a number of hit points.
+-- Usecode 0x936: reduce_health(item, hp, 0).
+---@param hp integer Hit points to take away
+---@param item integer The object or NPC to hurt
+function utility_reduce_health_1078(hp, item)
+    reduce_health(item, hp, 0)
 end

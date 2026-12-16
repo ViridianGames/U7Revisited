@@ -4,16 +4,18 @@ function utility_shoparmor_0873()
     local shopping = true
     local options = {
         "\"What wouldst thou like to buy?\"",
-        "leather armour - 40 gold",
-        "chain leggings - 70 gold",
-        "leather leggings - 25 gold",
-        "wooden shield - 15 gold",
-        "leather helm - 25 gold",
+        "leather armour - 40 G",
+        "chain leggings - 70 G",
+        "leather leggings - 25 G",
+        "wooden shield - 15 G",
+        "leather helm - 25 G",
         "nothing"
     }
     -- Shapes: leather armour, chain legs, leather legs, wooden shield, leather helm
     local shapes = {569, 575, 574, 572, 1004, 0}
     local prices = {40, 70, 25, 15, 25, 0}
+    -- For the confirmation line (articles as in the original, func_0873).
+    local names = {"Leather armour", "Chain leggings", "Leather leggings", "A wooden shield", "A leather helm"}
 
     while shopping do
         local choice = get_purchase_option(options)
@@ -27,7 +29,11 @@ function utility_shoparmor_0873()
                 add_dialogue("\"Fine.\"")
                 shopping = false
             else
-                local result = purchase_object(shapes[choice], 0, prices[choice], 1)
+                local amount = 1
+                if not ask_yes_no("\"" .. names[choice] .. " for " .. prices[choice] .. " gold. Is that acceptable?\"") then
+                    amount = 0
+                end
+                local result = purchase_object(shapes[choice], 0, prices[choice], amount)
                 if result == 0 then
                     add_dialogue("\"Fine.\"")
                 elseif result == 1 then

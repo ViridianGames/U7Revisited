@@ -2,9 +2,13 @@
 function utility_training_markus_0957(cost_to_train, stat_to_train)
     local npc_name, npc_id, npc_reference, training_points_required, var_0006, party_gold, var_0008, var_0009
     training_points_required = 1
-    npc_name = utility_select_party_member_for_training_1056()
-    npc_id = get_npc_id_from_name(npc_name)
+    -- -356 for the Avatar, -N for NPC N, 0 for "Nobody" (usecode 0x8BD).
+    npc_id = utility_select_party_member_for_training_1056()
+    npc_name = utility_get_character_name_1039(npc_id)
     if npc_id == 0 then
+        return
+    end
+    if npc_id == -356 then
         npc_reference = "you"
     else
         npc_reference = npc_name
@@ -32,10 +36,9 @@ function utility_training_markus_0957(cost_to_train, stat_to_train)
     add_dialogue("Markus wields his sword and faces " .. npc_reference .. ". He gives " .. npc_reference .. " a few pointers in stance and balance, then demonstrates some sample thrusts.")
     add_dialogue("Before long, " .. npc_reference .. " and the trainer are trading blows with weapons. He is obviously very good at what he does, and the experience is valuable to " .. npc_reference .. ".")
     add_dialogue("When the session is over, it is felt that there has been a gain in combat ability.")
-    var_0009 = get_training_level(npc_id, 4)
+    var_0009 = utility_get_training_level_1040(4, npc_id)
     if var_0009 < 30 then
-        increase_npc_combat_level(npc_id, 1)
-        return
+        utility_train_combat_skill_1047(1, npc_id)
     end
     return
 end

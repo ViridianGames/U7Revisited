@@ -48,7 +48,8 @@ bool PathfindingSystem::AreUnitsHostile(const U7Object* agent, const U7Object* o
 	bool agentParty = IsPartyMemberUnit(agent);
 	bool otherParty = IsPartyMemberUnit(other);
 
-	// Friendly party members can share space (Avatar + Iolo, etc.)
+	// Party members are not hostile to each other, so the body box does not
+	// block them. They still cannot share a feet tile (AnotherUnitClaimsFeetTile).
 	if (agentParty && otherParty)
 		return false;
 
@@ -171,6 +172,53 @@ static bool AgentStandsOnDownedUnit(const U7Object* agent, const U7Object* downe
 	return DownedUnitCoversTile(downed, tileX, tileZ, agent->m_Pos.y);
 }
 
+// One square per living character. Feet only: a centered body straddles the
+// next tile, and allies still need to stand on the squares around a foe.
+// Team 2 stays pass-through. Downed bodies stay on DownedEnemyBlocksAgent.
+static bool AnotherUnitClaimsFeetTile(const U7Object* other, int worldX, int worldZ,
+	float agentBaseY, const U7Object* agent)
+{
+	if (!agent || !other || agent->m_ID == other->m_ID)
+		return false;
+	if (agent->m_Team == 2 || other->m_Team == 2)
+		return false;
+	if (!IsPathfindingAgentUnit(other))
+		return false;
+	if (IsLivingDownedUnit(other))
+		return false;
+	return UnitFeetOnTile(other, worldX, worldZ, agentBaseY);
+}
+
+static bool TileClaimedByOtherFeet(int worldX, int worldZ, float agentBaseY, const U7Object* agent)
+{
+	if (!agent)
+		return false;
+
+	const int chunkX = worldX / 16;
+	const int chunkZ = worldZ / 16;
+
+	extern std::shared_mutex g_chunkMapMutex;
+	std::shared_lock lock(g_chunkMapMutex);
+
+	for (int dz = -1; dz <= 1; ++dz)
+	{
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			const int cx = chunkX + dx;
+			const int cz = chunkZ + dz;
+			if (cx < 0 || cx >= 192 || cz < 0 || cz >= 192)
+				continue;
+
+			for (U7Object* obj : g_chunkObjectMap[cx][cz])
+			{
+				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent))
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
 static bool IsTileBlockedByHostileUnit(int worldX, int worldZ, float agentBaseY, const U7Object* agent)
 {
 	if (!agent)
@@ -203,6 +251,11 @@ static bool IsTileBlockedByHostileUnit(int worldX, int worldZ, float agentBaseY,
 					return true;
 				}
 
+				// Allies and same-team foes do not block by body box. Their feet
+				// still own this one square, so pirates cannot pile onto it.
+				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent))
+					return true;
+
 				if (!IsPathfindingAgentUnit(obj))
 					continue;
 
@@ -216,6 +269,12 @@ static bool IsTileBlockedByHostileUnit(int worldX, int worldZ, float agentBaseY,
 	}
 
 	return false;
+}
+
+bool PathfindingSystem::IsTileOccupiedByAnotherUnit(int worldX, int worldZ, float agentBaseY,
+	const U7Object* agent) const
+{
+	return TileClaimedByOtherFeet(worldX, worldZ, agentBaseY, agent);
 }
 
 // ============================================================================
@@ -331,16 +390,11 @@ bool PathfindingSystem::IsWalkableSurface(int shapeID)
 	if (shapeID == 257)//fortress gateway top
 		return true;
 
-	if (shapeID >= 290 && shapeID <= 293) // seats / floors
-		return true;
-
-	if (shapeID >= 310 && shapeID <= 313) // wooden floor
-		return true;
-
-	if (shapeID >= 314 && shapeID <= 317) // floor
-		return true;
-
-	if (shapeID >= 341 && shapeID <= 344) // floor
+	// Not 290/291 (closed shutters, set in walls), 310-317 (tree, trophy,
+	// futon, stump, weeds, fallen tree, rock, ghost) or 341-344 (rock,
+	// boulders and a 5-high wall piece): those were listed here as floors by
+	// mistake, which made them walk-through for every character.
+	if (shapeID == 292) // seat
 		return true;
 
 	if (shapeID == 368)//floor
@@ -349,7 +403,10 @@ bool PathfindingSystem::IsWalkableSurface(int shapeID)
 	if (shapeID >= 385 && shapeID <= 387)//stairs
 		return true;
 
-	if (shapeID >= 607 && shapeID <= 610)//path
+	// Delta only. Not 607 "path": an invisible 1-lift route marker, not a
+	// floor; as a surface its top let the steered Avatar hop up onto it.
+	// (Not 608/609 either: sword, shield.)
+	if (shapeID == 610) // delta
 		return true;
 
 	if (shapeID >= 973 && shapeID <= 974)//stairs
@@ -956,9 +1013,13 @@ static bool CanStandOnSurface(int worldX, int worldZ, float standH,
 
 		if (obj->m_objectData->m_isDoor)
 		{
-			// Closed doors sit on the doorway (hinge == opening). Treat all door
-			// tiles as pathable so A* can plan through; NPCs open on contact via
-			// TryOpenDoorAtCurrentPosition.
+			// Closed doors sit on the doorway (hinge == opening). Unlocked door
+			// tiles are pathable; the walker opens them on the way through.
+			// Locked doors are walls for planning and movement alike (Exult
+			// check_blocking, original Route::toggleDoor), so nobody is routed
+			// into a door they can never open.
+			if (obj->IsLocked())
+				return false;
 			continue;
 		}
 
@@ -1046,6 +1107,48 @@ bool PathfindingSystem::CheckTileWalkable(int worldX, int worldZ, float agentBas
 			return true;
 	}
 	return false;
+}
+
+bool PathfindingSystem::FindStandHeight(int worldX, int worldZ, float fromY, const U7Object* agent,
+	float& outY) const
+{
+	if (worldZ < 0 || worldZ >= (int)g_World.size() ||
+		worldX < 0 || worldX >= (int)g_World[worldZ].size())
+	{
+		return false;
+	}
+
+	// Same early terrain reject as IsPositionWalkable (door tiles excepted),
+	// then one object scan for both the height list and the body checks.
+	const auto overlapping = GetOverlappingObjects(worldX, worldZ);
+	if (fromY <= 0.05f && m_groundCostValid && !IsGroundTerrainWalkable(worldX, worldZ))
+	{
+		bool hasDoor = false;
+		for (const auto& ov : overlapping)
+		{
+			if (ov.obj && ov.obj->m_objectData && ov.obj->m_objectData->m_isDoor)
+				hasDoor = true;
+		}
+		if (!hasDoor)
+			return false;
+	}
+
+	const auto heights = GetWalkableSurfaceHeightsFromObjects(overlapping);
+	const float step = MAX_CLIMBABLE_HEIGHT + 0.05f;
+	bool found = false;
+	float bestDelta = 1e9f;
+	for (float h : heights)
+	{
+		const float delta = fabsf(h - fromY);
+		if (delta > step || delta >= bestDelta)
+			continue;
+		if (!CanStandOnSurface(worldX, worldZ, h, agent, overlapping))
+			continue;
+		bestDelta = delta;
+		outY = h;
+		found = true;
+	}
+	return found;
 }
 
 void PathfindingSystem::DrawDebugOverlayTileLevel(float lowerY, float upperY)
@@ -1462,8 +1565,9 @@ float PathfindingSystem::GetMovementCost(int worldX, int worldZ)
 
 				if (overlaps)
 				{
-					// Door tiles add small extra cost (slight penalty but not prohibitive)
-					return baseCost + 0.5f;
+					// Exult: a closed door is passable but costs extra, so a street
+					// beats a shortcut through someone's front and back doors.
+					return baseCost + (IsDoorClosed(obj) ? 2.0f : 0.5f);
 				}
 			}
 		}
@@ -1566,6 +1670,29 @@ std::vector<Vector3> PathfindingSystem::FindPathInternal(Vector3 start, Vector3 
 
 	diag.startWalkable = this->IsPositionWalkable(startX, startZ, start.y, agent);
 	diag.goalWalkable = this->IsPositionWalkable(goalX, goalZ, goal.y, agent);
+
+	// A ground goal nobody can stand on (bed, counter, wall) moves to the nearest
+	// stand tile in the same building instead of letting the path end inside it.
+	// Original Route::plan refuses blocked destinations outright.
+	const int goalGroup = GetRoofGroupAt(goalX, goalZ);
+	if (!diag.goalWalkable && goal.y <= MAX_CLIMBABLE_HEIGHT + 0.05f)
+	{
+		Vector3 stand;
+		if (FindStandNear(goalX, goalZ, 3, goalGroup, stand))
+		{
+			goal = stand;
+			goalX = (int)floorf(goal.x);
+			goalZ = (int)floorf(goal.z);
+			diag.goalX = goalX;
+			diag.goalZ = goalZ;
+			diag.goalWalkable = true;
+		}
+	}
+
+	// Tiles inside some other building cost extra so paths keep to the street
+	// instead of cutting through houses. The start and goal buildings are free.
+	const int startGroup = GetRoofGroupAt(startX, startZ);
+	constexpr float kForeignInteriorCost = 1.5f;
 
 	// Same tile: trivial path at preferred surface.
 	if (startX == goalX && startZ == goalZ)
@@ -1891,6 +2018,9 @@ std::vector<Vector3> PathfindingSystem::FindPathInternal(Vector3 start, Vector3 
 				else
 				{
 					moveCost = GetMovementCost(neighbor.x, neighbor.z);
+					const int group = GetRoofGroupAt(neighbor.x, neighbor.z);
+					if (group >= 0 && group != startGroup && group != goalGroup)
+						moveCost += kForeignInteriorCost;
 					moveCostCache.emplace(costKey, moveCost);
 				}
 			}
@@ -1966,9 +2096,20 @@ std::vector<Vector3> PathfindingSystem::FindPathInternal(Vector3 start, Vector3 
 		diag.closestZ = nodePool[closestIndex].z;
 	}
 
-	// If we didn't reach the goal tile, only accept a near-miss within ~1 tile.
+	// If we didn't reach the goal tile, only accept a near-miss within ~1 tile
+	// that has a clear step to the goal. Without that check the "nearest" tile
+	// was often on the far side of a wall from the goal.
 	if (goalIndex == -1 && closestIndex != -1 && minDist <= 1.5f)
-		goalIndex = closestIndex;
+	{
+		const PathNode& near = nodePool[closestIndex];
+		const Vector3 nearPos{ near.x + 0.5f, near.y, near.z + 0.5f };
+		const Vector3 goalPos{ goalX + 0.5f, near.y, goalZ + 0.5f };
+		if (IsStraightPathClear(nearPos, goalPos, agent) &&
+			IsPositionWalkable(goalX, goalZ, near.y, agent))
+		{
+			goalIndex = closestIndex;
+		}
+	}
 
 	std::vector<Vector3> path;
 	if (goalIndex != -1)
@@ -2144,8 +2285,17 @@ std::vector<int> PathfindingSystem::GetNeighbors(int nodeIndex, int goalX, int g
 		}
 
 		const bool isGoal = (nx == goalX && nz == goalZ);
-		if (!isGoal && !canApproach(nx, nz, currentHeight))
+		// Terrain-blocked goals stay legal (a door or a stand tile). A character
+		// already on the goal is not a legal place to end the path.
+		if (isGoal)
+		{
+			if (agent && IsTileBlockedByHostileUnit(nx, nz, currentHeight, agent))
+				continue;
+		}
+		else if (!canApproach(nx, nz, currentHeight))
+		{
 			continue;
+		}
 
 		emitHeights(nx, nz, getHeights(nx, nz));
 	}
@@ -2210,8 +2360,20 @@ std::vector<Vector3> PathfindingSystem::SmoothPath(const std::vector<Vector3>& p
 			if (x == x1 && z == z1)
 				break;
 			const int e2 = 2 * err;
+			const int px = x;
+			const int pz = z;
 			if (e2 > -dz) { err -= dz; x += sx; }
 			if (e2 < dx) { err += dx; z += sz; }
+			// Diagonal step: same no-corner-cutting rule as A* GetNeighbors,
+			// or smoothing walks straight through the corner of a wall.
+			if (x != px && z != pz)
+			{
+				if (!this->IsPositionWalkable(x, pz, y, agent) ||
+					!this->IsPositionWalkable(px, z, y, agent))
+				{
+					return false;
+				}
+			}
 			step++;
 			y = a.y + yStep * (float)step;
 			if (step > 512)
@@ -3016,6 +3178,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 	// Reset building fields (leave walkable/canReach alone if already filled).
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];
@@ -3049,12 +3212,14 @@ void PathfindingSystem::BuildChunkBuildingData()
 	// Full clear of 3072^2 is ~9MB — acceptable once at load.
 	for (int z = 0; z < 3072; ++z)
 	{
+		PumpBusyFrame();
 		std::memset((*s_roofMask)[z].data(), 0, 3072);
 		std::memset((*s_matGrid)[z].data(), 0, 3072);
 	}
 
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!obj || obj->GetIsDead() || !obj->m_objectData)
 		{
@@ -3119,6 +3284,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 	int dungeonTileCount = 0;
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!obj || obj->GetIsDead() || !obj->m_objectData)
 		{
@@ -3199,11 +3365,13 @@ void PathfindingSystem::BuildChunkBuildingData()
 	}
 	for (int z = 0; z < 3072; ++z)
 	{
+		PumpBusyFrame();
 		std::memset((*s_visited)[z].data(), 0, 3072);
 	}
 
 	for (int wz = 0; wz < 3072; ++wz)
 	{
+		PumpBusyFrame();
 		for (int wx = 0; wx < 3072; ++wx)
 		{
 			if (!(*s_roofMask)[wz][wx] || (*s_visited)[wz][wx])
@@ -3219,6 +3387,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 			while (!q.empty())
 			{
+				PumpBusyFrame();
 				const auto [x, z] = q.front();
 				q.pop_front();
 
@@ -3321,6 +3490,7 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];
@@ -3366,6 +3536,129 @@ void PathfindingSystem::BuildChunkBuildingData()
 
 	Log("BuildChunkBuildingData: " + std::to_string(m_roofGroupCount) + " roof groups, " +
 		std::to_string(m_roofTypeCount) + " roof types");
+
+	BuildViewGroups();
+}
+
+void PathfindingSystem::BuildViewGroups()
+{
+	constexpr int N = kWorldSize;
+	// Exult's roof band: anything from 4 lifts over a ground-floor Avatar.
+	constexpr float kOverheadLift = 4.0f;
+
+	std::vector<uint8_t> covered(static_cast<size_t>(N) * N, 0);
+	int coveredTiles = 0;
+	for (const auto& pair : g_objectList)
+	{
+		U7Object* obj = pair.second.get();
+		if (!obj || obj->GetIsDead() || obj->m_isContained || !obj->m_objectData)
+			continue;
+		if (obj->m_Pos.y < kOverheadLift)
+			continue;
+		if (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
+			obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER ||
+			obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG)
+		{
+			continue;
+		}
+		// Mountain tops are the dungeon view's business, not buildings.
+		if (IsMountainTopShape(obj->m_ObjectType))
+			continue;
+
+		// SE-origin footprint (TFA width/depth), as for roof groups.
+		const int width = std::max(1, static_cast<int>(obj->m_objectData->m_width));
+		const int depth = std::max(1, static_cast<int>(obj->m_objectData->m_depth));
+		const int maxTX = static_cast<int>(std::floor(obj->m_Pos.x));
+		const int maxTZ = static_cast<int>(std::floor(obj->m_Pos.z));
+		for (int tz = maxTZ - depth + 1; tz <= maxTZ; ++tz)
+		{
+			if (tz < 0 || tz >= N)
+				continue;
+			for (int tx = maxTX - width + 1; tx <= maxTX; ++tx)
+			{
+				if (tx < 0 || tx >= N)
+					continue;
+				uint8_t& c = covered[static_cast<size_t>(tz) * N + tx];
+				if (!c)
+				{
+					c = 1;
+					++coveredTiles;
+				}
+			}
+		}
+	}
+	PumpBusyFrame();
+
+	// Roof pieces always count, wherever they sit.
+	for (int z = 0; z < N; ++z)
+	{
+		for (int x = 0; x < N; ++x)
+		{
+			if (GetRoofGroupAt(x, z) >= 0)
+			{
+				uint8_t& c = covered[static_cast<size_t>(z) * N + x];
+				if (!c)
+				{
+					c = 1;
+					++coveredTiles;
+				}
+			}
+		}
+	}
+
+	m_viewGroup.assign(static_cast<size_t>(N) * N, 0);
+	m_viewGroupCount = 0;
+	std::vector<int> open;
+	const int dir4[4][2] = { {0, -1}, {1, 0}, {0, 1}, {-1, 0} };
+	for (int z = 0; z < N; ++z)
+	{
+		for (int x = 0; x < N; ++x)
+		{
+			const size_t start = static_cast<size_t>(z) * N + x;
+			if (!covered[start] || m_viewGroup[start] != 0)
+				continue;
+			if (m_viewGroupCount >= 65534)
+			{
+				Log("BuildViewGroups: too many buildings; the rest are left as open sky");
+				break;
+			}
+			const uint16_t id = static_cast<uint16_t>(++m_viewGroupCount);
+			m_viewGroup[start] = id;
+			open.clear();
+			open.push_back(static_cast<int>(start));
+			while (!open.empty())
+			{
+				const int cur = open.back();
+				open.pop_back();
+				const int cx = cur % N;
+				const int cz = cur / N;
+				for (const auto& d : dir4)
+				{
+					const int nx = cx + d[0];
+					const int nz = cz + d[1];
+					if (nx < 0 || nx >= N || nz < 0 || nz >= N)
+						continue;
+					const size_t ni = static_cast<size_t>(nz) * N + nx;
+					if (covered[ni] && m_viewGroup[ni] == 0)
+					{
+						m_viewGroup[ni] = id;
+						open.push_back(static_cast<int>(ni));
+					}
+				}
+			}
+		}
+		if ((z & 255) == 0)
+			PumpBusyFrame();
+	}
+	Log("BuildViewGroups: " + std::to_string(m_viewGroupCount) + " buildings over " +
+		std::to_string(coveredTiles) + " covered tiles");
+}
+
+int PathfindingSystem::GetViewGroupAt(int worldX, int worldZ) const
+{
+	if (worldX < 0 || worldX >= kWorldSize || worldZ < 0 || worldZ >= kWorldSize || m_viewGroup.empty())
+		return -1;
+	return static_cast<int>(m_viewGroup[static_cast<size_t>(worldZ) * kWorldSize + worldX]) - 1;
 }
 
 void PathfindingSystem::UpdateBuildingRoofVisibility(float avatarWorldX, float avatarWorldZ, float avatarWorldY)
@@ -3620,6 +3913,7 @@ void PathfindingSystem::InvalidateGroundCostMap()
 {
 	m_groundCostValid = false;
 	m_walkableCacheValid = false;
+	InvalidateGroundStand(0, 0, kWorldSize - 1, kWorldSize - 1);
 }
 
 void PathfindingSystem::RefreshGroundCostAround(int worldX, int worldZ, int radius)
@@ -3637,6 +3931,10 @@ void PathfindingSystem::RefreshGroundCostAround(int worldX, int worldZ, int radi
 	const int x1 = worldX + radius;
 	const int z0 = worldZ - radius;
 	const int z1 = worldZ + radius;
+
+	// Objects' footprints run west/north from their SE-corner position, so the
+	// stand cache clears a little further that way than the cost stamps.
+	InvalidateGroundStand(x0 - 4, z0 - 4, x1, z1);
 
 	for (int z = z0; z <= z1; ++z)
 	{
@@ -3667,10 +3965,12 @@ void PathfindingSystem::PopulateGroundCostMap()
 	m_walkableCacheValid = false;
 
 	m_groundCost.assign(kWorldSize, std::vector<float>(kWorldSize, 1.0f));
+	InvalidateGroundStand(0, 0, kWorldSize - 1, kWorldSize - 1);
 
 	const int worldZMax = std::min(kWorldSize, (int)g_World.size());
 	for (int z = 0; z < worldZMax; ++z)
 	{
+		PumpBusyFrame();
 		const int worldXMax = std::min(kWorldSize, (int)g_World[z].size());
 		for (int x = 0; x < worldXMax; ++x)
 			m_groundCost[z][x] = TerrainCostAt(x, z);
@@ -3695,6 +3995,7 @@ void PathfindingSystem::BakeBlockingObjectsIntoGroundCost()
 
 	for (const auto& pair : g_objectList)
 	{
+		PumpBusyFrame();
 		U7Object* obj = pair.second.get();
 		if (!ShouldStampObjectAsGroundBlocker(obj))
 			continue;
@@ -3780,6 +4081,7 @@ void PathfindingSystem::PopulateChunkPathfindingGrid()
 	// Connectivity: center→center is walkable iff every ground tile on the line is.
 	for (int cx = 0; cx < CHUNKS; ++cx)
 	{
+		PumpBusyFrame();
 		for (int cz = 0; cz < CHUNKS; ++cz)
 		{
 			ChunkInfo& info = m_chunkInfoMap[cx][cz];
@@ -3807,4 +4109,744 @@ void PathfindingSystem::PopulateChunkPathfindingGrid()
 
 	// Roof groups, types, and interior tiles (needs world objects present).
 	BuildChunkBuildingData();
+}
+
+// ============================================================================
+// NPC path search (schedules and activities, every NPC in the world)
+// ============================================================================
+
+namespace
+{
+	const float kNpcStepLimit = MAX_CLIMBABLE_HEIGHT + 0.05f;
+	constexpr float kNpcForeignInteriorCost = 1.5f;
+	constexpr float kNpcClimbCost = 1.0f;
+	// Expansions per search. Past this the walk is returned in legs (outPartial).
+	constexpr int kNpcNodeBudget = 20000;
+	// Half a body's width: straightened segments keep this clear of blocked tiles.
+	constexpr float kNpcBodyHalfWidth = 0.3f;
+	// Straightening looks this many waypoints ahead (keeps it cheap on long walks).
+	constexpr int kNpcSmoothLookahead = 24;
+
+	inline int NpcTileKey(int x, int z)
+	{
+		return z * PathfindingSystem::kWorldSize + x;
+	}
+
+	inline float NpcOctile(int x1, int z1, int x2, int z2)
+	{
+		const int dx = std::abs(x2 - x1);
+		const int dz = std::abs(z2 - z1);
+		const int mn = std::min(dx, dz);
+		const int mx = std::max(dx, dz);
+		return (float)(mx - mn) + 1.41421356f * (float)mn;
+	}
+}
+
+uint8_t PathfindingSystem::ComputeGroundStand(int worldX, int worldZ) const
+{
+	if (worldX < 0 || worldX >= kWorldSize || worldZ < 0 || worldZ >= kWorldSize)
+		return kStandBlocked;
+
+	const auto overlapping = GetOverlappingObjects(worldX, worldZ);
+	for (const auto& ov : overlapping)
+	{
+		if (ov.obj && ov.obj->m_objectData && ov.obj->m_objectData->m_isDoor)
+			return kStandDoor;
+	}
+
+	const auto heights = GetWalkableSurfaceHeightsFromObjects(overlapping);
+	float best = 0.0f;
+	float bestAbs = 1e9f;
+	for (float h : heights)
+	{
+		const float ah = fabsf(h);
+		if (ah > kNpcStepLimit || ah >= bestAbs)
+			continue;
+		if (CanStandOnSurface(worldX, worldZ, h, nullptr, overlapping))
+		{
+			best = h;
+			bestAbs = ah;
+		}
+	}
+	if (bestAbs > 1e8f)
+		return kStandBlocked;
+
+	const long code = std::lround(std::max(0.0f, best) * 10.0f);
+	return static_cast<uint8_t>(std::min(250L, code));
+}
+
+bool PathfindingSystem::GetGroundStand(int worldX, int worldZ, float& outY, bool& outHasDoor) const
+{
+	outY = 0.0f;
+	outHasDoor = false;
+	if (worldX < 0 || worldX >= kWorldSize || worldZ < 0 || worldZ >= kWorldSize)
+		return false;
+	if (g_World.empty())
+		return false;
+
+	if (m_groundStand.empty())
+		m_groundStand.assign((size_t)kWorldSize * kWorldSize, kStandUnknown);
+
+	uint8_t code = m_groundStand[(size_t)NpcTileKey(worldX, worldZ)];
+	if (code == kStandUnknown)
+	{
+		code = ComputeGroundStand(worldX, worldZ);
+		// Only keep answers built on a finished ground-cost map.
+		if (m_groundCostValid)
+			m_groundStand[(size_t)NpcTileKey(worldX, worldZ)] = code;
+	}
+
+	if (code == kStandBlocked)
+		return false;
+	if (code == kStandDoor)
+	{
+		outHasDoor = true;
+		return true;
+	}
+	outY = (float)code * 0.1f;
+	return true;
+}
+
+void PathfindingSystem::InvalidateGroundStand(int minX, int minZ, int maxX, int maxZ)
+{
+	if (m_groundStand.empty())
+		return;
+	minX = std::max(0, minX);
+	minZ = std::max(0, minZ);
+	maxX = std::min(kWorldSize - 1, maxX);
+	maxZ = std::min(kWorldSize - 1, maxZ);
+	if (minX > maxX || minZ > maxZ)
+		return;
+	for (int z = minZ; z <= maxZ; ++z)
+	{
+		std::memset(&m_groundStand[(size_t)NpcTileKey(minX, z)], kStandUnknown,
+			(size_t)(maxX - minX + 1));
+	}
+}
+
+U7Object* PathfindingSystem::FindDoorAt(int worldX, int worldZ) const
+{
+	for (const auto& ov : GetOverlappingObjects(worldX, worldZ))
+	{
+		if (ov.obj && ov.obj->m_objectData && ov.obj->m_objectData->m_isDoor)
+			return ov.obj;
+	}
+	return nullptr;
+}
+
+bool PathfindingSystem::IsDoorClosed(const U7Object* door)
+{
+	if (!door || !door->m_objectData || !door->m_objectData->m_isDoor || !g_pathfindingSystem)
+		return false;
+
+	const int w = std::max(1, (int)door->m_objectData->m_width);
+	const int d = std::max(1, (int)door->m_objectData->m_depth);
+	const int tx = (int)floorf(door->m_Pos.x);
+	const int tz = (int)floorf(door->m_Pos.z);
+
+	int beforeX, beforeZ, afterX, afterZ;
+	if (w > d)
+	{
+		beforeX = tx - w;
+		beforeZ = tz;
+		afterX = tx + 1;
+		afterZ = tz;
+	}
+	else
+	{
+		beforeX = tx;
+		beforeZ = tz - d;
+		afterX = tx;
+		afterZ = tz + 1;
+	}
+
+	// Walls are tall ground solids, stamped impassable in the ground-cost map.
+	// In a double door one side of each leaf is the other leaf, not a wall, so
+	// a closed leaf lying in line with this one counts as blocking that side.
+	const bool horizontal = w > d;
+	auto sideBlocked = [&](int x, int z)
+	{
+		if (!g_pathfindingSystem->IsGroundTerrainWalkable(x, z))
+			return true;
+		for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(x, z))
+		{
+			const U7Object* other = ov.obj;
+			if (!other || other == door || !other->m_objectData || !other->m_objectData->m_isDoor)
+				continue;
+			const int ow = std::max(1, (int)other->m_objectData->m_width);
+			const int od = std::max(1, (int)other->m_objectData->m_depth);
+			if ((ow > od) != horizontal)
+				continue;
+			// Same wall line: a horizontal leaf shares the row, a vertical one the column.
+			const int otx = (int)floorf(other->m_Pos.x);
+			const int otz = (int)floorf(other->m_Pos.z);
+			if (horizontal ? otz == tz : otx == tx)
+				return true;
+		}
+		return false;
+	};
+	return sideBlocked(beforeX, beforeZ) && sideBlocked(afterX, afterZ);
+}
+
+bool PathfindingSystem::CanAgentOpenDoors(const U7Object* agent)
+{
+	if (!agent)
+		return true;
+	if (agent->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC &&
+		agent->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+	{
+		return true;
+	}
+
+	// Shapes with no MONSTERS.DAT row use the default intelligence of 10.
+	int intelligence = 10;
+	for (const MonsterData& md : g_monsterData)
+	{
+		if ((int)md.m_shape == agent->m_ObjectType)
+		{
+			intelligence = (int)md.m_intelligence;
+			break;
+		}
+	}
+	return intelligence >= 6;
+}
+
+bool PathfindingSystem::DoorStepCost(int worldX, int worldZ, const U7Object* agent, float& outExtraCost) const
+{
+	outExtraCost = 0.0f;
+
+	// Locked doors and anything else solid on the tile.
+	if (!CheckTileWalkable(worldX, worldZ, 0.0f, nullptr))
+		return false;
+
+	U7Object* door = FindDoorAt(worldX, worldZ);
+	if (!door)
+		return true;
+
+	const bool closed = IsDoorClosed(door);
+	if (closed && !CanAgentOpenDoors(agent))
+		return false;
+
+	// Exult check_blocking: closed doors are passable but avoided.
+	outExtraCost = closed ? 2.0f : 0.5f;
+	return true;
+}
+
+bool PathfindingSystem::SameBuilding(int x1, int z1, int x2, int z2) const
+{
+	return GetRoofGroupAt(x1, z1) == GetRoofGroupAt(x2, z2);
+}
+
+bool PathfindingSystem::FindStandNear(int worldX, int worldZ, int radius, int preferGroup,
+	Vector3& outStand) const
+{
+	bool found = false;
+	float bestScore = 1e30f;
+	for (int r = 0; r <= radius; ++r)
+	{
+		for (int dz = -r; dz <= r; ++dz)
+		{
+			for (int dx = -r; dx <= r; ++dx)
+			{
+				if (std::max(std::abs(dx), std::abs(dz)) != r)
+					continue;
+				const int tx = worldX + dx;
+				const int tz = worldZ + dz;
+				float y;
+				bool door;
+				if (!GetGroundStand(tx, tz, y, door) || door)
+					continue;
+
+				// Same building first, then nearest ring, then straight-line distance.
+				const bool sameGroup = (GetRoofGroupAt(tx, tz) == preferGroup);
+				const float score = (sameGroup ? 0.0f : 1000.0f) + (float)r * 10.0f +
+					sqrtf((float)(dx * dx + dz * dz));
+				if (score < bestScore)
+				{
+					bestScore = score;
+					outStand = Vector3{ tx + 0.5f, y, tz + 0.5f };
+					found = true;
+				}
+			}
+		}
+	}
+	return found;
+}
+
+bool PathfindingSystem::CanNpcEnterTile(int worldX, int worldZ, float agentBaseY, const U7Object* agent,
+	float* outStandY) const
+{
+	if (agentBaseY <= kNpcStepLimit)
+	{
+		float y;
+		bool door;
+		if (!GetGroundStand(worldX, worldZ, y, door))
+			return false;
+		if (door)
+		{
+			float extra;
+			if (!DoorStepCost(worldX, worldZ, agent, extra))
+				return false;
+			y = 0.0f;
+		}
+		if (fabsf(y - agentBaseY) > kNpcStepLimit)
+			return false;
+		if (outStandY)
+			*outStandY = y;
+		return true;
+	}
+
+	// Upper floors / roofs: the live climb-aware test.
+	if (!CheckTileWalkable(worldX, worldZ, agentBaseY, nullptr))
+		return false;
+	if (outStandY)
+	{
+		*outStandY = PickClosestSurface(const_cast<PathfindingSystem*>(this), worldX, worldZ, agentBaseY);
+	}
+	return true;
+}
+
+bool PathfindingSystem::IsNpcSegmentClear(const Vector3& a, const Vector3& b) const
+{
+	if (fabsf(a.y - b.y) > 0.05f)
+		return false;
+
+	const float dx = b.x - a.x;
+	const float dz = b.z - a.z;
+	const float len = sqrtf(dx * dx + dz * dz);
+	if (len < 1e-4f)
+		return true;
+
+	const float px = -dz / len * kNpcBodyHalfWidth;
+	const float pz = dx / len * kNpcBodyHalfWidth;
+	const int steps = (int)ceilf(len / 0.1f);
+	int lastKey[3] = { -1, -1, -1 };
+
+	for (int i = 0; i <= steps; ++i)
+	{
+		const float t = (float)i / (float)steps;
+		const float cx = a.x + dx * t;
+		const float cz = a.z + dz * t;
+		for (int o = 0; o < 3; ++o)
+		{
+			const float side = (float)(o - 1);
+			const int tx = (int)floorf(cx + px * side);
+			const int tz = (int)floorf(cz + pz * side);
+			const int key = NpcTileKey(tx, tz);
+			if (key == lastKey[o])
+				continue;
+			lastKey[o] = key;
+
+			float y;
+			bool door;
+			// Doors stay explicit waypoints so the walker opens them in order.
+			if (!GetGroundStand(tx, tz, y, door) || door)
+				return false;
+			if (fabsf(y - a.y) > 0.05f)
+				return false;
+		}
+	}
+	return true;
+}
+
+std::vector<Vector3> PathfindingSystem::SmoothNpcPath(const std::vector<Vector3>& path) const
+{
+	if (path.size() <= 2)
+		return path;
+
+	std::vector<Vector3> out;
+	out.reserve(path.size());
+	out.push_back(path.front());
+
+	const size_t n = path.size();
+	size_t i = 0;
+	while (i < n - 1)
+	{
+		size_t farthest = i + 1;
+		const size_t limit = std::min(n - 1, i + (size_t)kNpcSmoothLookahead);
+		for (size_t j = limit; j > i + 1; --j)
+		{
+			if (IsNpcSegmentClear(path[i], path[j]))
+			{
+				farthest = j;
+				break;
+			}
+		}
+		out.push_back(path[farthest]);
+		i = farthest;
+	}
+	return out;
+}
+
+std::vector<Vector3> PathfindingSystem::FindNpcPath(Vector3 start, Vector3 goal, const U7Object* agent,
+	bool& outPartial)
+{
+	outPartial = false;
+	const double t0 = GetTime();
+
+	std::vector<Vector3> path;
+	if (start.y <= kNpcStepLimit && goal.y <= kNpcStepLimit)
+	{
+		path = FindNpcGroundPath(start, goal, agent, outPartial);
+	}
+	else
+	{
+		// Upstairs bedrooms, roofs: climb-aware search with the same door,
+		// building and goal rules (no chunk hops).
+		path = FindPathInternal(start, goal, agent, false, PathSearchKind::Full);
+	}
+
+	const uint64_t ms = (uint64_t)((GetTime() - t0) * 1000.0);
+	RecordPathCall(PathCallerTag::ScheduleFast, ms, m_lastPathDiag.nodesExplored);
+	return path;
+}
+
+namespace
+{
+	// Search window for one NPC ground search, reused between searches.
+	// 256x256 tiles covers town-sized detours around the start and goal; a walk
+	// that leaves the window comes back as a leg (outPartial) and continues
+	// from its end. Generation stamps make "clearing" it free.
+	struct NpcSearchWindow
+	{
+		static constexpr int kSize = 256;
+		static constexpr int kCells = kSize * kSize;
+
+		uint32_t generation = 0;
+		std::vector<uint32_t> nodeStamp = std::vector<uint32_t>(kCells, 0);
+		std::vector<float> g = std::vector<float>(kCells, 0.0f);
+		std::vector<float> y = std::vector<float>(kCells, 0.0f);
+		std::vector<int> parent = std::vector<int>(kCells, -1);
+		std::vector<uint8_t> closed = std::vector<uint8_t>(kCells, 0);
+
+		std::vector<uint32_t> tileStamp = std::vector<uint32_t>(kCells, 0);
+		std::vector<uint8_t> tileOk = std::vector<uint8_t>(kCells, 0);
+		std::vector<float> tileY = std::vector<float>(kCells, 0.0f);
+		std::vector<float> tileExtra = std::vector<float>(kCells, 0.0f);
+
+		void NextGeneration()
+		{
+			if (++generation == 0)
+			{
+				std::fill(nodeStamp.begin(), nodeStamp.end(), 0u);
+				std::fill(tileStamp.begin(), tileStamp.end(), 0u);
+				generation = 1;
+			}
+		}
+	};
+
+	NpcSearchWindow& GetNpcSearchWindow()
+	{
+		static NpcSearchWindow window;
+		return window;
+	}
+}
+
+std::vector<Vector3> PathfindingSystem::FindNpcGroundPath(Vector3 start, Vector3 goal, const U7Object* agent,
+	bool& outPartial)
+{
+	outPartial = false;
+
+	PathDiag diag{};
+	const int startX = (int)floorf(start.x);
+	const int startZ = (int)floorf(start.z);
+	int goalX = (int)floorf(goal.x);
+	int goalZ = (int)floorf(goal.z);
+	diag.startX = startX;
+	diag.startZ = startZ;
+	diag.goalX = goalX;
+	diag.goalZ = goalZ;
+	diag.manhattan = std::abs(goalX - startX) + std::abs(goalZ - startZ);
+
+	auto finish = [&](std::vector<Vector3> result) {
+		diag.success = !result.empty();
+		std::lock_guard<std::mutex> lk(m_findMutex);
+		m_visitedNodeKeys.clear();
+		m_finalPathKeys.clear();
+		m_lastPathDiag = diag;
+		return result;
+	};
+
+	if (startX < 0 || startX >= kWorldSize || startZ < 0 || startZ >= kWorldSize ||
+		goalX < 0 || goalX >= kWorldSize || goalZ < 0 || goalZ >= kWorldSize)
+	{
+		return finish({});
+	}
+
+	// Goal nobody can stand on: nearest stand in the goal's building.
+	const int goalGroup = GetRoofGroupAt(goalX, goalZ);
+	{
+		float y;
+		bool door;
+		float extra;
+		const bool goalOk = GetGroundStand(goalX, goalZ, y, door) &&
+			(!door || DoorStepCost(goalX, goalZ, agent, extra));
+		if (!goalOk)
+		{
+			Vector3 stand;
+			if (!FindStandNear(goalX, goalZ, 3, goalGroup, stand))
+				return finish({});
+			goalX = (int)floorf(stand.x);
+			goalZ = (int)floorf(stand.z);
+			diag.goalX = goalX;
+			diag.goalZ = goalZ;
+		}
+	}
+	diag.goalWalkable = true;
+	diag.startWalkable = true;
+
+	float startY = start.y;
+	{
+		float y;
+		bool door;
+		if (GetGroundStand(startX, startZ, y, door))
+			startY = door ? 0.0f : y;
+	}
+
+	if (startX == goalX && startZ == goalZ)
+	{
+		float y = 0.0f;
+		bool door;
+		GetGroundStand(goalX, goalZ, y, door);
+		diag.closestDistToGoal = 0.0f;
+		diag.closestX = goalX;
+		diag.closestZ = goalZ;
+		return finish({ Vector3{ goalX + 0.5f, door ? 0.0f : y, goalZ + 0.5f } });
+	}
+
+	// Place the window: centered between start and goal when both fit with a
+	// margin; otherwise reaching from the start toward the goal.
+	constexpr int kSize = NpcSearchWindow::kSize;
+	constexpr int kMargin = 32;
+	int centerX = (startX + goalX) / 2;
+	int centerZ = (startZ + goalZ) / 2;
+	const int half = kSize / 2 - kMargin;
+	if (std::abs(goalX - startX) > 2 * half || std::abs(goalZ - startZ) > 2 * half)
+	{
+		const float dx = (float)(goalX - startX);
+		const float dz = (float)(goalZ - startZ);
+		const float len = sqrtf(dx * dx + dz * dz);
+		centerX = startX + (int)(dx / len * (float)half);
+		centerZ = startZ + (int)(dz / len * (float)half);
+	}
+	const int originX = centerX - kSize / 2;
+	const int originZ = centerZ - kSize / 2;
+	auto inWindow = [&](int x, int z) {
+		return x >= originX && x < originX + kSize && z >= originZ && z < originZ + kSize &&
+			x >= 0 && x < kWorldSize && z >= 0 && z < kWorldSize;
+	};
+	auto cell = [&](int x, int z) { return (z - originZ) * kSize + (x - originX); };
+
+	NpcSearchWindow& win = GetNpcSearchWindow();
+	win.NextGeneration();
+	const uint32_t gen = win.generation;
+
+	// Per-search tile answers: passable?, stand height, extra (door) cost.
+	auto tileOk = [&](int x, int z) -> bool {
+		const int c = cell(x, z);
+		if (win.tileStamp[c] != gen)
+		{
+			win.tileStamp[c] = gen;
+			float y;
+			bool door;
+			float extra = 0.0f;
+			bool ok = GetGroundStand(x, z, y, door);
+			if (ok && door)
+			{
+				ok = DoorStepCost(x, z, agent, extra);
+				y = 0.0f;
+			}
+			win.tileOk[c] = ok ? 1 : 0;
+			win.tileY[c] = y;
+			win.tileExtra[c] = extra;
+		}
+		return win.tileOk[c] != 0;
+	};
+
+	const bool goalInWindow = inWindow(goalX, goalZ);
+	const int startGroup = GetRoofGroupAt(startX, startZ);
+
+	// Octile distance to the goal at unit cost. Roads (0.8) make this slightly
+	// optimistic-in-reverse, which keeps searches narrow; paths still prefer
+	// roads where they run the right way.
+	auto heuristic = [&](int x, int z) {
+		return NpcOctile(x, z, goalX, goalZ);
+	};
+
+	// Exult Actor_pathfinder_client::get_max_cost: about 3x the estimate.
+	const float maxCost = std::max(heuristic(startX, startZ) * 3.0f, 96.0f);
+
+	using OpenEntry = std::pair<float, int>;
+	std::priority_queue<OpenEntry, std::vector<OpenEntry>, std::greater<OpenEntry>> open;
+
+	auto touch = [&](int c) {
+		if (win.nodeStamp[c] != gen)
+		{
+			win.nodeStamp[c] = gen;
+			win.g[c] = 1e30f;
+			win.parent[c] = -1;
+			win.closed[c] = 0;
+		}
+	};
+
+	const int startCell = cell(startX, startZ);
+	touch(startCell);
+	win.g[startCell] = 0.0f;
+	win.y[startCell] = startY;
+	open.push({ heuristic(startX, startZ), startCell });
+
+	static const int kDirs[8][2] = {
+		{ 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 },
+		{ 1, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }
+	};
+
+	int expansions = 0;
+	bool found = false;
+	bool budgetHit = false;     // node budget ran out
+	bool reachedEdge = false;   // the search wanted to leave the window
+	const int goalCell = goalInWindow ? cell(goalX, goalZ) : -1;
+	int bestCell = startCell;
+	float bestH = heuristic(startX, startZ);
+
+	while (!open.empty())
+	{
+		const OpenEntry top = open.top();
+		open.pop();
+		const int c = top.second;
+		if (win.closed[c])
+			continue;
+
+		const int cx = originX + c % kSize;
+		const int cz = originZ + c / kSize;
+		const float h = heuristic(cx, cz);
+		// Stale queue entry (a cheaper route to this tile was found later).
+		if (top.first > win.g[c] + h + 1e-3f)
+			continue;
+
+		// Exult gives up once the cheapest open route would cost more than about
+		// 3x the straight-line estimate: the goal is walled off, or nearly so.
+		if (top.first > maxCost)
+			break;
+		// Node budget only: a long walk that is still going. Return a leg.
+		if (expansions >= kNpcNodeBudget)
+		{
+			budgetHit = true;
+			break;
+		}
+
+		win.closed[c] = 1;
+		++expansions;
+
+		if (c == goalCell)
+		{
+			found = true;
+			break;
+		}
+		if (h < bestH)
+		{
+			bestH = h;
+			bestCell = c;
+		}
+
+		const float curG = win.g[c];
+		const float curY = win.y[c];
+
+		for (int d = 0; d < 8; ++d)
+		{
+			const int nx = cx + kDirs[d][0];
+			const int nz = cz + kDirs[d][1];
+			if (!inWindow(nx, nz))
+			{
+				// The walk continues past the window: the best tile on this
+				// side of it becomes the end of a leg.
+				reachedEdge = true;
+				continue;
+			}
+
+			if (!tileOk(nx, nz))
+				continue;
+			const int nc = cell(nx, nz);
+			const float ny = win.tileY[nc];
+			if (fabsf(ny - curY) > kNpcStepLimit)
+				continue;
+
+			const bool diagonal = (d >= 4);
+			// No cutting wall corners: both orthogonal neighbors must be open.
+			if (diagonal && (!tileOk(nx, cz) || !tileOk(cx, nz)))
+				continue;
+
+			touch(nc);
+			if (win.closed[nc])
+				continue;
+
+			// Characters only matter right beside the walker; anyone further off
+			// will have moved by the time we get there.
+			if (nc != goalCell && agent &&
+				std::max(std::abs(nx - startX), std::abs(nz - startZ)) <= 2 &&
+				IsTileOccupiedByAnotherUnit(nx, nz, ny, agent))
+			{
+				continue;
+			}
+
+			float cost = GetGroundCost(nx, nz);
+			// 99 here means the terrain is water/void but an object (bridge,
+			// deck, floor) gives a surface to stand on.
+			if (cost >= kImpassableTerrainCost || cost <= 0.0f)
+				cost = 1.0f;
+			cost += win.tileExtra[nc];
+			const int group = GetRoofGroupAt(nx, nz);
+			if (group >= 0 && group != startGroup && group != goalGroup)
+				cost += kNpcForeignInteriorCost;
+			if (ny - curY > 0.05f)
+				cost += kNpcClimbCost;
+			if (diagonal)
+				cost *= 1.41421356f;
+
+			const float ng = curG + cost;
+			if (ng < win.g[nc])
+			{
+				win.g[nc] = ng;
+				win.y[nc] = ny;
+				win.parent[nc] = c;
+				open.push({ ng + heuristic(nx, nz), nc });
+			}
+		}
+	}
+	// A leg is worth walking when the search ran out of nodes, or the goal is
+	// beyond the window and the search reached its edge. A goal inside the
+	// window that the search could not reach is walled off: no path.
+	const bool walkLeg = budgetHit || (reachedEdge && !goalInWindow);
+
+	diag.nodesExplored = expansions;
+	diag.nodeBudget = kNpcNodeBudget;
+	diag.hitNodeBudget = budgetHit;
+	diag.closestX = originX + bestCell % kSize;
+	diag.closestZ = originZ + bestCell / kSize;
+	diag.closestDistToGoal = found ? 0.0f : bestH;
+
+	int endCell = -1;
+	if (found)
+	{
+		endCell = goalCell;
+	}
+	else if (walkLeg && bestCell != startCell &&
+		bestH < heuristic(startX, startZ) - 8.0f)
+	{
+		// Out of budget or window: walk the leg that got closest, then plan
+		// again from there.
+		endCell = bestCell;
+		outPartial = true;
+	}
+	if (endCell < 0)
+		return finish({});
+
+	std::vector<Vector3> tiles;
+	for (int c = endCell; c != -1; c = win.parent[c])
+	{
+		tiles.push_back(Vector3{ originX + c % kSize + 0.5f, win.y[c], originZ + c / kSize + 0.5f });
+		if ((int)tiles.size() > NpcSearchWindow::kCells)
+			return finish({});
+	}
+	std::reverse(tiles.begin(), tiles.end());
+	return finish(SmoothNpcPath(tiles));
 }

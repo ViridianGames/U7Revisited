@@ -5,11 +5,11 @@ function utility_shop_0936()
 
     save_answers()
     var_0000 = true
-    var_0001 = {"awakening", "healing", "invisibility", "protection", "sleep", "illumination", "curative", "poison", "nothing"}
+    var_0001 = {"nothing", "poison", "curative", "illumination", "sleep", "protection", "invisibility", "healing", "awakening"}
     var_0002 = 340
-    var_0003 = {4, 1, 7, 5, 0, 6, 2, 3, 359}
-    var_0004 = {30, 150, 100, 150, 15, 50, 150, 15, 0}
-    var_0005 = {"an ", "a ", "an ", "a ", "a ", "an ", "a ", "a ", ""}
+    var_0003 = {359, 3, 2, 6, 0, 5, 7, 1, 4}
+    var_0004 = {0, 15, 150, 50, 15, 150, 100, 150, 30}
+    var_0005 = {"", "a ", "a ", "an ", "a ", "a ", "an ", "a ", "an "}
     var_0006 = 0
     var_0007 = " for one potion"
     var_0008 = 1
@@ -20,11 +20,11 @@ function utility_shop_0936()
             add_dialogue("\"Fine.\"")
             var_0000 = false
         else
-            var_0010 = utility_shop_1051(var_0005[var_0009], var_0001[var_0009], var_0006, var_0004[var_0009], var_0007)
+            var_0010 = utility_shop_1051(var_0007, var_0004[var_0009], var_0006, var_0001[var_0009], var_0005[var_0009])
             var_0011 = 0
             add_dialogue("^" .. var_0010 .. " Dost thou still wish to trade?")
             var_0012 = ask_yes_no()
-            if not var_0012 then
+            if var_0012 then
                 add_dialogue("\"How many wouldst thou like?\"")
                 var_0011 = utility_shop_1016(false, 1, 20, var_0004[var_0009], var_0008, var_0003[var_0009], var_0002)
             end

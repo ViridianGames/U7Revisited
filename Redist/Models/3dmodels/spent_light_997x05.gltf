@@ -1,8 +1,11 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
+	"extensionsUsed":[
+		"KHR_materials_sheen"
+	],
 	"scene":0,
 	"scenes":[
 		{
@@ -15,13 +18,23 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"spent_light_997x05"
+			"name":"spent_light_997x05.001"
 		}
 	],
 	"materials":[
 		{
 			"alphaMode":"BLEND",
 			"doubleSided":true,
+			"extensions":{
+				"KHR_materials_sheen":{
+					"sheenColorFactor":[
+						1.0,
+						1.0,
+						1.0
+					],
+					"sheenRoughnessFactor":0.19620254635810852
+				}
+			},
 			"name":"336Light",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
@@ -34,7 +47,7 @@
 	],
 	"meshes":[
 		{
-			"name":"candle_336x04.006",
+			"name":"Cylinder.037",
 			"primitives":[
 				{
 					"attributes":{
@@ -57,69 +70,69 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"336light_source",
-			"uri":"336light_source.png"
+			"name":"candle_336",
+			"uri":"candle_336.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":979,
+			"count":1654,
 			"max":[
-				0.15247930586338043,
-				1.8002275228500366,
-				0.644275963306427
+				0.148772731423378,
+				1.6977472305297852,
+				0.6491583585739136
 			],
 			"min":[
-				-0.16642475128173828,
-				0.0030119293369352818,
-				-0.6511090397834778
+				-0.14673948287963867,
+				-0.002996683120727539,
+				-0.6462265849113464
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":979,
+			"count":1654,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":979,
+			"count":1654,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5123,
-			"count":1812,
+			"count":3258,
 			"type":"SCALAR"
 		}
 	],
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":11748,
+			"byteLength":19848,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":11748,
-			"byteOffset":11748,
+			"byteLength":19848,
+			"byteOffset":19848,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":7832,
-			"byteOffset":23496,
+			"byteLength":13232,
+			"byteOffset":39696,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":3624,
-			"byteOffset":31328,
+			"byteLength":6516,
+			"byteOffset":52928,
 			"target":34963
 		}
 	],
@@ -131,7 +144,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":34952,
+			"byteLength":59444,
 			"uri":"spent_light_997x05.bin"
 		}
 	]

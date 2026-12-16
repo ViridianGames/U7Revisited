@@ -22,10 +22,6 @@ public:
 	U7Player();
 	virtual ~U7Player(){};
 
-	int GetGold() { return m_Gold; }
-	void SpendGold(int amount) { m_Gold -= amount; }
-	void AddGold(int amount) { m_Gold += amount; }
-	void SetGold(int amount) { m_Gold = amount; }
 	void SetPartyMember(int index, int npc_id) { m_PartyMemberIDs[index] = npc_id; }
 	//void SetPartyMembers(std::vector<int> partyMembers) { m_PartyMemberIDs = partyMembers; }
 	void SetPlayerName(std::string name) { m_PlayerName = name; }
@@ -72,7 +68,6 @@ public:
 	void SetAvatarFemale();
 
 	private:
-	int m_Gold = 100;
 	int m_str = 18;
 	int m_dex = 18;
 	int m_int = 18;

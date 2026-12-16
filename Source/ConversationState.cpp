@@ -37,7 +37,7 @@ namespace
 	constexpr float kDialogueLineScale = 1.2f;
 	constexpr int kDialogueSpacing = 1;
 
-	constexpr int kMaxAnswersPerColumn = 10;
+	constexpr int kMaxAnswersPerColumn = 11; // 11 fits; keeps an 11-item shop list in one column
 	constexpr float kAnswerTextX0 = 190.f;
 	constexpr float kAnswerTextY0 = 135.f;
 	constexpr float kAnswerBoxXPad = 6.f; // text at 190, box historically at 184
@@ -623,6 +623,7 @@ void ConversationState::Init(const string& configfile)
 
 void ConversationState::OnEnter()
 {
+	m_scriptEnded = false;
 	m_answerPending = false;
 	m_waitingForAnswer = false;
 	m_scriptFinished = false;
@@ -633,7 +634,9 @@ void ConversationState::OnEnter()
 
 void ConversationState::OnExit()
 {
+	m_scriptEnded = false;
 	m_answers.clear();
+	m_savedAnswers.clear();
 	m_steps.clear();
 	m_answerPending = false;
 	m_waitingForAnswer = false;
@@ -655,19 +658,42 @@ void ConversationState::Shutdown()
 
 void ConversationState::SaveAnswers()
 {
-	m_savedAnswers.clear();
-	m_savedAnswers = m_answers;
+	m_savedAnswers.push_back(m_answers);
 }
 
 void ConversationState::RestoreAnswers()
 {
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = true; // Just in case a previous step set it to false.
+}
+
+// Back to the most recently saved list. With nothing saved the answers stay
+// as they are (an unmatched restore used to wipe them).
+void ConversationState::PopSavedAnswers()
+{
+	if (m_savedAnswers.empty())
+		return;
+	m_answers = m_savedAnswers.back();
+	m_savedAnswers.pop_back();
 }
 
 void ConversationState::Update()
 {
+	if (m_scriptEnded)
+	{
+		// The script is gone: show what it said before it ended, then close.
+		if (m_steps.empty() || m_steps[0].type != ConversationStepType::STEP_ADD_DIALOGUE)
+		{
+			m_scriptEnded = false;
+			g_StateMachine->PopState();
+			return;
+		}
+		m_currentDialogue = m_steps[0].dialog;
+		if (g_InputSystem->WasLButtonClicked())
+			EraseTopStep();
+		return;
+	}
+
 	if (m_steps.empty() && m_answers.empty())
 	{
 		g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {1}); // Lua arrays are 1-indexed
@@ -736,7 +762,9 @@ void ConversationState::Update()
 				SaveAnswers();
 				ClearAnswers();
 				m_GumpNumberBar->Setup(m_steps[0].data[0], m_steps[0].data[1], m_steps[0].data[2]);
-				m_currentDialogue = m_steps[0].dialog;
+				// No prompt of its own (shops' "How many?"): keep the line already shown.
+				if (!m_steps[0].dialog.empty() && m_steps[0].dialog != "0")
+					m_currentDialogue = m_steps[0].dialog;
 				m_waitingForAnswer = true;
 				m_numberBarPending = true;
 			}
@@ -763,6 +791,7 @@ void ConversationState::Update()
 			EraseTopStep();
 			m_secondSpeakerActive = false;
 			g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {}); // Lua arrays are 1-indexed
+			CheckScriptEnded();
 		}
 	}
 
@@ -857,11 +886,14 @@ void ConversationState::Update()
 
 			// Auto-close conversation if script forgot to call end_conversation()
 			// Check if coroutine is actually finished (not just yielded again)
+			// Lines it said on the way out (Batlin's "mission", "late for a
+			// performance") still show; CheckScriptEnded drains them, then closes,
+			// as the yes/no and number-bar paths already do.
 			if (m_conversationActive && !g_ScriptingSystem->IsCoroutineActive(m_luaFunction))
 			{
 				DebugPrint("Script finished without calling end_conversation(), auto-closing conversation");
 				m_conversationActive = false;
-				g_StateMachine->PopState();
+				CheckScriptEnded();
 			}
 		}
 		catch (const std::exception&)
@@ -999,17 +1031,29 @@ void ConversationState::EraseTopStep()
 	}
 }
 
+void ConversationState::CheckScriptEnded()
+{
+	if (m_luaFunction.empty() || g_ScriptingSystem->IsCoroutineActive(m_luaFunction))
+		return;
+
+	m_scriptEnded = true;
+	m_answers.clear();
+	m_savedAnswers.clear();
+	m_waitingForAnswer = false;
+	m_numberBarPending = false;
+}
+
 void ConversationState::SelectYesNo(bool yes)
 {
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	DebugPrint("SelectYesNo returned: " + (yes ? string("Yes") : string("No")));
 	g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {yes});
+	CheckScriptEnded();
 }
 
 void ConversationState::ReturnMultipleChoice(std::string choice)
@@ -1017,12 +1061,12 @@ void ConversationState::ReturnMultipleChoice(std::string choice)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	DebugPrint("ReturnMultipleChoice returned: " + choice);
 	g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {choice});
+	CheckScriptEnded();
 }
 
 void ConversationState::ReturnGetPurchaseOption(int choice)
@@ -1030,11 +1074,11 @@ void ConversationState::ReturnGetPurchaseOption(int choice)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	EraseTopStep();
 	g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {choice}); // Lua arrays are 1-indexed
+	CheckScriptEnded();
 }
 
 void ConversationState::ReturnAmountFromNumberBar(int amount)
@@ -1042,12 +1086,12 @@ void ConversationState::ReturnAmountFromNumberBar(int amount)
 	if (!m_waitingForAnswer)
 		return;
 
-	m_answers = m_savedAnswers;
-	m_savedAnswers.clear();
+	PopSavedAnswers();
 	m_waitingForAnswer = false;
 	m_numberBarPending = false;
 	EraseTopStep();
 	DebugPrint("Number bar returned amount: " + to_string(amount));
 
 	g_ScriptingSystem->ResumeCoroutine(m_luaFunction, {amount}); // Lua arrays are 1-indexed
+	CheckScriptEnded();
 }

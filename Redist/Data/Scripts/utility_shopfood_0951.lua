@@ -6,13 +6,13 @@ function utility_shopfood_0951()
     var_0000 = get_lord_or_lady()
     save_answers()
     var_0001 = true
-    var_0002 = {"wine", "ale", "cake", "bread", "Silverleaf", "ham", "trout", "mead", "beef", "mutton", "nothing"}
-    var_0003 = {616, 616, 377, 377, 377, 377, 377, 616, 377, 377, 0}
-    var_0004 = {5, 3, 4, 0, 31, 11, 12, 0, 9, 8, 359}
-    var_0005 = {5, 5, 3, 4, 50, 20, 5, 15, 20, 6, 0}
+    var_0002 = {"nothing", "mutton", "beef", "mead", "trout", "ham", "Silverleaf", "bread", "cake", "ale", "wine"}
+    var_0003 = {0, 377, 377, 616, 377, 377, 377, 377, 377, 616, 616}
+    var_0004 = {359, 8, 9, 0, 12, 11, 31, 0, 4, 3, 5}
+    var_0005 = {0, 6, 20, 15, 5, 20, 50, 4, 3, 5, 5}
     var_0006 = ""
     var_0007 = 0
-    var_0008 = {" for a bottle", " for a bottle", " for one piece", " for a loaf", " for one portion", " for one slice", " for one portion", " for a bottle", " for a rack", " for one portion", ""}
+    var_0008 = {"", " for one portion", " for a rack", " for a bottle", " for one portion", " for one slice", " for one portion", " for a loaf", " for one piece", " for a bottle", " for a bottle"}
     var_0009 = 1
     var_0010 = -37
     add_dialogue("\"What wouldst thou like to buy?\"")
@@ -26,11 +26,11 @@ function utility_shopfood_0951()
                 add_dialogue("\"Oh, I am so terribly sorry, " .. var_0000 .. ", but there is no more. The logger in Yew refuses to chop down any more Silverleaf trees. I, personally, thinks it is a dreadful decision.\"")
             end
         else
-            var_0012 = utility_shop_1051(var_0006, var_0002[var_0011], var_0007, var_0005[var_0011], var_0008[var_0011])
+            var_0012 = utility_shop_1051(var_0008[var_0011], var_0005[var_0011], var_0007, var_0002[var_0011], var_0006)
             var_0013 = 0
             add_dialogue("^" .. var_0012 .. " Dost thou still want it?")
             var_0014 = ask_yes_no()
-            if not var_0014 then
+            if var_0014 then
                 if var_0003[var_0011] == 377 then
                     add_dialogue("\"How many wouldst thou like?\"")
                     var_0013 = utility_shop_1016(true, 1, 20, var_0005[var_0011], var_0009, var_0004[var_0011], var_0003[var_0011])

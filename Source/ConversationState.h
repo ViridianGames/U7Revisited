@@ -62,6 +62,19 @@ public:
 	{
 		m_npcId = npcId;
 		m_npcFrame = frame;
+		m_mainNpcId = npcId;
+		m_mainNpcFrame = frame;
+	}
+
+	// reset_conv_face: back to the NPC the conversation was started with.
+	void ResetToMainSpeaker()
+	{
+		ConversationStep step;
+		step.type = ConversationStepType::STEP_CHANGE_PORTRAIT;
+		step.dialog = "";
+		step.npcId = m_mainNpcId;
+		step.frame = m_mainNpcFrame;
+		AddStep(step);
 	}
 
 	void AddStep(ConversationStep step) { m_steps.push_back(step); }
@@ -75,8 +88,11 @@ public:
 	void ClearAnswers() { m_answers.clear(); }
 	void GetAnswers(const std::string& func_name);
 	void SetAnswer(const std::string& func_name, const std::string& answer);
+	// Usecode push_answers / pop_answers: a stack, so a question asked inside
+	// another (an examination inside a conversation) gets back the right list.
 	void SaveAnswers();
 	void RestoreAnswers();
+	void PopSavedAnswers();
 	void SetLuaFunction(const std::string& func_name) { m_luaFunction = func_name; }
 
 	void SelectYesNo(bool yes);
@@ -85,6 +101,9 @@ public:
 	void ReturnAmountFromNumberBar(int amount);
 
 	void EraseTopStep();
+	// After resuming the script: if it has returned or aborted, it can take no
+	// more answers, so drop them and let Update close once its last lines are read.
+	void CheckScriptEnded();
 
 	Gui* m_Gui;
 
@@ -92,6 +111,8 @@ public:
 
 	int m_npcId;
 	int m_npcFrame;
+	int m_mainNpcId = 0;     // who the conversation was started with
+	int m_mainNpcFrame = 0;
 	int m_secondSpeakerId;
 	int m_secondSpeakerFrame;
 
@@ -100,7 +121,7 @@ public:
 	bool m_numberBarPending = false;
 
 	std::vector<std::string> m_answers;
-	std::vector<std::string> m_savedAnswers;
+	std::vector<std::vector<std::string>> m_savedAnswers;
 	std::string m_currentDialogue;
 	std::string m_secondSpeakerDialogue;
 
@@ -109,6 +130,7 @@ public:
 	std::vector<ConversationStep> m_steps;
 
 	bool m_scriptFinished = false;
+	bool m_scriptEnded = false;
 	bool m_conversationActive = false;
 	bool m_secondSpeakerActive = false;
 };

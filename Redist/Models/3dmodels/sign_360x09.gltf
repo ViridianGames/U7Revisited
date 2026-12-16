@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v5.1.18",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,7 +15,7 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"sign_360x09"
+			"name":"sign_360x09.001"
 		}
 	],
 	"materials":[
@@ -34,7 +34,7 @@
 	],
 	"meshes":[
 		{
-			"name":"ShipwrightSign",
+			"name":"ShipwrightSign.007",
 			"primitives":[
 				{
 					"attributes":{
@@ -57,15 +57,15 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"360_shipwrightSign",
-			"uri":"360_shipwrightSign.png"
+			"name":"sign_360x09",
+			"uri":"sign_360x09.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":1082,
+			"count":1084,
 			"max":[
 				2.9733622074127197,
 				0.005212416872382164,
@@ -81,13 +81,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":1082,
+			"count":1084,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":1082,
+			"count":1084,
 			"type":"VEC2"
 		},
 		{
@@ -100,26 +100,26 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":12984,
+			"byteLength":13008,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":12984,
-			"byteOffset":12984,
+			"byteLength":13008,
+			"byteOffset":13008,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":8656,
-			"byteOffset":25968,
+			"byteLength":8672,
+			"byteOffset":26016,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":4320,
-			"byteOffset":34624,
+			"byteOffset":34688,
 			"target":34963
 		}
 	],
@@ -131,7 +131,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":38944,
+			"byteLength":39008,
 			"uri":"sign_360x09.bin"
 		}
 	]

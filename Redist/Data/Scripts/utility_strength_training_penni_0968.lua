@@ -4,7 +4,8 @@ function utility_strength_training_penni_0968(var_0000, var_0001)
     local var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_0010, var_0011, var_0012
 
     var_0002 = utility_select_party_member_for_training_1056()
-    var_0003 = get_npc_name(var_0002)
+    -- -356 for the Avatar, -N for NPC N, 0 for "Nobody" (usecode 0x8C8).
+    var_0003 = utility_get_character_name_1039(var_0002)
     if var_0002 == 0 then
         return
     end
@@ -26,7 +27,7 @@ function utility_strength_training_penni_0968(var_0000, var_0001)
     end
     var_0007 = remove_party_items(true, 359, 359, 644, var_0000)
     add_dialogue("You pay " .. var_0000 .. " gold, and the training session begins.")
-    if var_0002 == 356 then
+    if var_0002 == -356 then
         var_0008 = "You"
         var_0009 = "you"
         var_0010 = ""
@@ -35,7 +36,7 @@ function utility_strength_training_penni_0968(var_0000, var_0001)
         var_0009 = var_0003
         var_0010 = "s"
     end
-    add_dialogue(var_0008 .. " and Penni work out and spar for some time. After stretching, " .. var_0009 .. " feel" .. var_0010 .. " a335 little stronger and a bit more skilled in combat.")
+    add_dialogue(var_0008 .. " and Penni work out and spar for some time. After stretching, " .. var_0009 .. " feel" .. var_0010 .. " a little stronger and a bit more skilled in combat.")
     var_0011 = utility_get_training_level_1040(0, var_0002)
     if var_0011 < 30 then
         utility_init_training_0_3_1044(1, var_0002)

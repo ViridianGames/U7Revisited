@@ -12,7 +12,7 @@ function object_clock_display_0159(eventid, objectref)
             var_0000 = 12
             var_0001 = "am"
         end
-        var_0002 = game_minute()
+        var_0002 = get_current_minute()
         if var_0002 <= 9 then
             var_0002 = "0" .. var_0002
         end

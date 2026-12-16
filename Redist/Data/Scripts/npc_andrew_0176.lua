@@ -6,7 +6,7 @@ function npc_andrew_0176(eventid, objectref)
     if eventid == 1 then
         switch_talk_to(NPC_ANDREW)
         var_0000 = get_lord_or_lady()
-        var_0001 = get_schedule(NPC_ANDREW)
+        var_0001 = get_schedule_time() -- part of the day (0-7)
         var_0002 = get_schedule_type(get_npc_name(NPC_ANDREW))
         var_0003 = false
         add_answer({"bye", "job", "name"})
@@ -54,7 +54,7 @@ function npc_andrew_0176(eventid, objectref)
                                     end
                                 else
                                     add_dialogue("\"Thou hast not the room for the jug.\"")
-                                    var_0007 = add_party_items(true, 359, 644, 359, 3)
+                                    var_0007 = add_party_items(true, 359, 359, 644, 3)
                                     buy_more = false
                                 end
                             else
@@ -77,7 +77,7 @@ function npc_andrew_0176(eventid, objectref)
                         add_dialogue("\"How many dost thou want?\"")
                         var_0008 = input_numeric_value(1, 1, 20, 1)
                         var_0009 = var_0008 * 2
-                        var_000A = count_objects(359, 644, 359, 357)
+                        var_000A = count_objects(-357, 644, -359, -359)
                         if var_000A >= var_0009 then
                             var_000B = add_party_items(true, 27, 359, 377, var_0008)
                             if var_000B then

@@ -14,8 +14,8 @@ function utility_party_mana_status_fx_1082(P0, P1)
             clear_item_flag(2, var_0002)
             clear_item_flag(0, var_0002)
             clear_item_flag(9, var_0002)
-            func_093B(P1, 0, 3, var_0002)
-            func_093B(P1 * -1, 6, 5, var_0002)
+            utility_adjust_npc_property_1083(P1, 0, 3, var_0002)
+            utility_adjust_npc_property_1083(P1 * -1, 6, 5, var_0002)
             var_0003 = set_npc_quality(P1 * -1, 9, var_0002)
         end
     end

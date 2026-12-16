@@ -5,6 +5,7 @@
 #include "OptionsState.h"
 #include "U7Globals.h"
 #include "CombatMode.h"
+#include "MainState.h"
 #include "rlgl.h"
 #include <list>
 #include <string>
@@ -37,11 +38,12 @@ void OptionsState::OnEnter()
 	SetFirstPersonMouseLook(false);
 
 	m_openedFromTitle = (g_StateMachine && g_StateMachine->GetPreviousState() == STATE_TITLESTATE);
+	m_hideSaveLoad = m_openedFromTitle || (g_mainState && !g_mainState->IsSaveLoadAllowed());
 
 	if (auto* saveBtn = m_Gui->GetElement(GUI_OPTIONS_SAVE_GAME_BUTTON).get())
 	{
-		saveBtn->m_Visible = !m_openedFromTitle;
-		saveBtn->m_Active = !m_openedFromTitle;
+		saveBtn->m_Visible = !m_hideSaveLoad;
+		saveBtn->m_Active = !m_hideSaveLoad;
 	}
 
 	SyncCombatStyleRadios();
@@ -67,7 +69,7 @@ void OptionsState::SetActiveTab(OptionsTab tab)
 		auto el = m_Gui->GetElement(id);
 		if (!el)
 			continue;
-		if (id == GUI_OPTIONS_SAVE_GAME_BUTTON && m_openedFromTitle)
+		if (id == GUI_OPTIONS_SAVE_GAME_BUTTON && m_hideSaveLoad)
 		{
 			el->m_Visible = false;
 			el->m_Active = false;
@@ -261,7 +263,7 @@ void OptionsState::Update()
 			}
 		}
 
-		if (activeId == GUI_OPTIONS_SAVE_GAME_BUTTON && !m_openedFromTitle)
+		if (activeId == GUI_OPTIONS_SAVE_GAME_BUTTON && !m_hideSaveLoad)
 		{
 			g_StateMachine->PopState();
 			g_StateMachine->PushState(STATE_LOADSAVESTATE);

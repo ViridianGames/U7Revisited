@@ -1,6 +1,6 @@
 {
 	"asset":{
-		"generator":"Khronos glTF Blender I/O v4.4.55",
+		"generator":"Khronos glTF Blender I/O v5.2.39",
 		"version":"2.0"
 	},
 	"scene":0,
@@ -15,14 +15,13 @@
 	"nodes":[
 		{
 			"mesh":0,
-			"name":"candle_338x06"
+			"name":"candle_338x06.001"
 		}
 	],
 	"materials":[
 		{
-			"alphaMode":"BLEND",
 			"doubleSided":true,
-			"name":"336Light",
+			"name":"bottle_texture.004",
 			"pbrMetallicRoughness":{
 				"baseColorTexture":{
 					"index":0
@@ -34,7 +33,7 @@
 	],
 	"meshes":[
 		{
-			"name":"candle_336x06.001",
+			"name":"Candle.003",
 			"primitives":[
 				{
 					"attributes":{
@@ -57,69 +56,69 @@
 	"images":[
 		{
 			"mimeType":"image/png",
-			"name":"336light_source",
-			"uri":"336light_source.png"
+			"name":"bottle",
+			"uri":"bottle.png"
 		}
 	],
 	"accessors":[
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":393,
+			"count":278,
 			"max":[
-				0.25425004959106445,
-				1.0446627140045166,
-				0.30896618962287903
+				0.1726289987564087,
+				0.5484540462493896,
+				0.1726289987564087
 			],
 			"min":[
-				-0.25424376130104065,
-				0.0024044185411185026,
-				-0.32727769017219543
+				-0.1726289987564087,
+				-1.749497791081467e-08,
+				-0.25936898589134216
 			],
 			"type":"VEC3"
 		},
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":393,
+			"count":278,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":393,
+			"count":278,
 			"type":"VEC2"
 		},
 		{
 			"bufferView":3,
 			"componentType":5123,
-			"count":840,
+			"count":936,
 			"type":"SCALAR"
 		}
 	],
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":4716,
+			"byteLength":3336,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":4716,
-			"byteOffset":4716,
+			"byteLength":3336,
+			"byteOffset":3336,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":3144,
-			"byteOffset":9432,
+			"byteLength":2224,
+			"byteOffset":6672,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":1680,
-			"byteOffset":12576,
+			"byteLength":1872,
+			"byteOffset":8896,
 			"target":34963
 		}
 	],
@@ -131,7 +130,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":14256,
+			"byteLength":10768,
 			"uri":"candle_338x06.bin"
 		}
 	]

@@ -5,37 +5,37 @@ function utility_shop_0965()
 
     save_answers()
     var_0000 = true
-    var_0001 = {195, 165, 145, 125, 95, 85, 55, 35}
+    var_0001 = {35, 55, 85, 95, 125, 145, 165, 195}
     while var_0000 do
         add_dialogue("\"In which circle dost thou wish to study?\"")
-        var_0002 = utility_select_option_index_1036({"Eighth", "Seventh", "Sixth", "Fifth", "Fourth", "Third", "Second", "First", "none"})
+        var_0002 = utility_select_option_index_1036({"none", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"})
         var_0002 = var_0002 - 1
         if var_0002 == 0 then
             break
         elseif var_0002 == 1 then
-            var_0003 = {"Locate", "Light", "Great Douse", "Create Food", "nothing"}
-            var_0004 = {14, 13, 11, 8, 0}
+            var_0003 = {"nothing", "Create Food", "Great Douse", "Light", "Locate"}
+            var_0004 = {0, 8, 11, 13, 14}
         elseif var_0002 == 2 then
-            var_0003 = {"Telekinesis", "Protection", "Mass Cure", "Enchant", "nothing"}
-            var_0004 = {22, 21, 20, 17, 0}
+            var_0003 = {"nothing", "Enchant", "Mass Cure", "Protection", "Telekinesis"}
+            var_0004 = {0, 17, 20, 21, 22}
         elseif var_0002 == 3 then
-            var_0003 = {"Sleep", "Protect All", "Swarm", "Heal", "nothing"}
-            var_0004 = {31, 27, 26, 25, 0}
+            var_0003 = {"nothing", "Heal", "Swarm", "Protect All", "Sleep"}
+            var_0004 = {0, 25, 26, 27, 31}
         elseif var_0002 == 4 then
-            var_0003 = {"Unlock Magic", "Reveal", "Mass Curse", "Conjure", "nothing"}
-            var_0004 = {39, 37, 35, 32, 0}
+            var_0003 = {"nothing", "Conjure", "Mass Curse", "Reveal", "Unlock Magic"}
+            var_0004 = {0, 32, 35, 37, 39}
         elseif var_0002 == 5 then
-            var_0003 = {"Fire Field", "Invisibility", "Great Heal", "Dispel Field", "nothing"}
-            var_0004 = {46, 45, 44, 42, 0}
+            var_0003 = {"nothing", "Dispel Field", "Great Heal", "Invisibility", "Fire Field"}
+            var_0004 = {0, 42, 44, 45, 46}
         elseif var_0002 == 6 then
-            var_0003 = {"Sleep Field", "Flame Strike", "Fire Ring", "Cause Fear", "nothing"}
-            var_0004 = {54, 51, 50, 48, 0}
+            var_0003 = {"nothing", "Cause Fear", "Fire Ring", "Flame Strike", "Sleep Field"}
+            var_0004 = {0, 48, 50, 51, 54}
         elseif var_0002 == 7 then
-            var_0003 = {"Mass Might", "Energy Mist", "Energy Field", "Death Bolt", "nothing"}
-            var_0004 = {62, 60, 59, 57, 0}
+            var_0003 = {"nothing", "Death Bolt", "Energy Field", "Energy Mist", "Mass Might"}
+            var_0004 = {0, 57, 59, 60, 62}
         else
-            var_0003 = {"Time Stop", "Invisible All", "Mass Death", "Death Vortex", "nothing"}
-            var_0004 = {71, 67, 66, 65, 0}
+            var_0003 = {"nothing", "Death Vortex", "Mass Death", "Invisible All", "Time Stop"}
+            var_0004 = {0, 65, 66, 67, 71}
         end
         add_dialogue("\"What spell wouldst thou like to buy?\"")
         var_0005 = utility_select_option_index_1036(var_0003)

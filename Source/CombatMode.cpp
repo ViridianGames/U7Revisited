@@ -33,6 +33,24 @@ namespace
 	}
 }
 
+const char* AttackModeName(int mode)
+{
+	switch (mode)
+	{
+	case static_cast<int>(AttackMode::Nearest): return "nearest";
+	case static_cast<int>(AttackMode::Weakest): return "weakest";
+	case static_cast<int>(AttackMode::Strongest): return "strongest";
+	case static_cast<int>(AttackMode::Berserk): return "berserk";
+	case static_cast<int>(AttackMode::Protect): return "protect";
+	case static_cast<int>(AttackMode::Defend): return "defend";
+	case static_cast<int>(AttackMode::Flank): return "flank";
+	case static_cast<int>(AttackMode::Flee): return "flee";
+	case static_cast<int>(AttackMode::Random): return "random";
+	case static_cast<int>(AttackMode::Manual): return "manual";
+	default: return "nearest";
+	}
+}
+
 const char* CombatStyleDisplayName(CombatStyle style)
 {
 	switch (style)
@@ -779,9 +797,72 @@ void TurnBasedCombatMode::CollectInitiativeOrder(MainState& main, std::vector<in
 		out.push_back(e.id);
 }
 
+double TurnBasedCombatMode::TurnPeriod(const U7Object* unit) const
+{
+	int dex = GetCombatDexterity(unit);
+	// Incapacitated units report 0; they still take (skipped) turns at a normal pace.
+	if (dex <= 0)
+		dex = 10;
+	return kTurnRoundTime * static_cast<double>(kTurnReferenceDex) / static_cast<double>(dex);
+}
+
+void TurnBasedCombatMode::ScheduleMissingUnits()
+{
+	for (int id : m_initiative)
+	{
+		if (m_nextTurnTime.find(id) != m_nextTurnTime.end())
+			continue;
+		const U7Object* unit = GetObjectFromID(id);
+		// A newcomer waits one full period from now, so it can't jump the queue.
+		m_nextTurnTime[id] = m_turnClock + (unit ? TurnPeriod(unit) : kTurnRoundTime);
+	}
+}
+
+bool TurnBasedCombatMode::SelectNextScheduled(bool countRounds)
+{
+	ScheduleMissingUnits();
+
+	int bestIndex = -1;
+	double bestTime = 0.0;
+	for (int i = 0; i < static_cast<int>(m_initiative.size()); ++i)
+	{
+		const int id = m_initiative[static_cast<size_t>(i)];
+		const U7Object* unit = GetObjectFromID(id);
+		if (!unit || !IsLivingCombatant(unit))
+			continue;
+		const double t = m_nextTurnTime[id];
+		// Ties keep initiative order (higher DEX, then party, then id).
+		if (bestIndex < 0 || t < bestTime - 1e-9)
+		{
+			bestIndex = i;
+			bestTime = t;
+		}
+	}
+	if (bestIndex < 0)
+		return false;
+
+	const double oldClock = m_turnClock;
+	m_turnClock = std::max(m_turnClock, bestTime);
+	if (countRounds)
+	{
+		// Fire fields and other per-round effects tick once per elapsed round.
+		const long long before = static_cast<long long>(std::floor(oldClock / kTurnRoundTime));
+		const long long after = static_cast<long long>(std::floor(m_turnClock / kTurnRoundTime));
+		for (long long r = before; r < after; ++r)
+			AdvanceFireFieldRounds();
+	}
+
+	const int id = m_initiative[static_cast<size_t>(bestIndex)];
+	m_nextTurnTime[id] = m_turnClock + TurnPeriod(GetObjectFromID(id));
+	m_initiativeIndex = bestIndex;
+	return true;
+}
+
 void TurnBasedCombatMode::RebuildInitiative(MainState& main)
 {
 	CollectInitiativeOrder(main, m_initiative);
+	m_nextTurnTime.clear();
+	m_turnClock = 0.0;
 
 	m_initiativeIndex = 0;
 	m_activeUnitId = -1;
@@ -790,6 +871,10 @@ void TurnBasedCombatMode::RebuildInitiative(MainState& main)
 	m_phase = Phase::Planning;
 	m_pendingMoveApCost = 0.0f;
 	ClearReachableTiles();
+
+	// Everyone's first turn is one period in: the fastest goes first.
+	ScheduleMissingUnits();
+	SelectNextScheduled(false);
 }
 
 void TurnBasedCombatMode::SyncInitiativeFromParticipants(MainState& main)
@@ -822,6 +907,7 @@ void TurnBasedCombatMode::SyncInitiativeFromParticipants(MainState& main)
 
 	const int activeId = m_activeUnitId;
 	m_initiative = std::move(fresh);
+	ScheduleMissingUnits();
 
 	if (activeId > 0)
 	{
@@ -1005,23 +1091,12 @@ void TurnBasedCombatMode::AdvanceToNextLiving(MainState& main)
 		return;
 	}
 
-	const int n = static_cast<int>(m_initiative.size());
-	const int start = m_initiativeIndex;
-	for (int step = 0; step < n; ++step)
+	// DEX timeline: whoever's next turn comes up first acts, party and enemies
+	// interleaved. A unit with twice the DEX gets twice as many turns.
+	if (SelectNextScheduled(true))
 	{
-		m_initiativeIndex = (start + 1 + step) % n;
-		const int id = m_initiative[static_cast<size_t>(m_initiativeIndex)];
-		auto it = g_objectList.find(id);
-		if (it == g_objectList.end() || !it->second)
-			continue;
-		if (IsLivingCombatant(it->second.get()))
-		{
-			// Index wrapped back through the list: one full round.
-			if (m_initiativeIndex <= start)
-				AdvanceFireFieldRounds();
-			StartUnitTurn(main);
-			return;
-		}
+		StartUnitTurn(main);
+		return;
 	}
 
 	m_activeUnitId = -1;
@@ -1091,6 +1166,186 @@ void TurnBasedCombatMode::EndActiveTurn()
 
 	BeginInterTurnPause();
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// Original stance-based combat
+////////////////////////////////////////////////////////////////////////////////
+
+bool OriginalCombatMode::IsSimulationPaused() const
+{
+	return m_main ? m_main->m_combatPaused : true;
+}
+
+void OriginalCombatMode::OnEnter(MainState& main)
+{
+	m_main = &main;
+	m_wasCameraLocked = IsCameraLocked();
+
+	// Unlock for battlefield pan/zoom; Avatar-on-screen leash runs in Update.
+	if (IsCameraLocked())
+		g_cameraLockObjectId = -1;
+
+	main.m_combatPaused = true;
+
+	// Frame the fight: look-at between Avatar and nearest threat, Avatar kept on-screen.
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	U7Object* threat = nullptr;
+	float bestDistSqr = 1.0e12f;
+	for (int pid : main.m_combatParticipants)
+	{
+		auto it = g_objectList.find(pid);
+		if (it == g_objectList.end() || !it->second)
+			continue;
+		U7Object* obj = it->second.get();
+		if (!IsHostileCombatUnit(obj))
+			continue;
+		if (!avatar)
+		{
+			threat = obj;
+			break;
+		}
+		const float distSqr = Vector2DistanceSqr(
+			{ obj->m_Pos.x, obj->m_Pos.z },
+			{ avatar->m_Pos.x, avatar->m_Pos.z });
+		if (distSqr < bestDistSqr)
+		{
+			bestDistSqr = distSqr;
+			threat = obj;
+		}
+	}
+	if (!threat)
+		threat = FindNearestHostileInAggroRange();
+
+	if (avatar && threat)
+	{
+		// Bias slightly toward the Avatar so the party stays readable.
+		constexpr float kTowardThreat = 0.35f;
+		g_camera.target.x = avatar->m_Pos.x + (threat->m_Pos.x - avatar->m_Pos.x) * kTowardThreat;
+		g_camera.target.z = avatar->m_Pos.z + (threat->m_Pos.z - avatar->m_Pos.z) * kTowardThreat;
+		g_camera.target.y = avatar->m_Pos.y;
+		g_CameraMoved = true;
+
+		// Prefer a slightly wider tactical view when still zoomed in.
+		if (g_Engine)
+		{
+			const float farLimit = g_Engine->m_EngineConfig.GetNumber("camera_far_limit");
+			const float prefer = std::min(farLimit, std::max(g_cameraDistance, 28.0f));
+			g_cameraDistance = prefer;
+		}
+	}
+	else if (avatar)
+	{
+		g_camera.target = avatar->m_Pos;
+		g_CameraMoved = true;
+	}
+
+	ClampCombatCameraKeepAvatarOnScreen();
+
+	AddCombatConsoleString("Combat! Game is paused. Press Space to fight.", YELLOW);
+	if (main.AvatarHasManualOrders())
+	{
+		main.SelectAvatarForOriginalOrders();
+		AddCombatConsoleString("Companions fight on their own. You control the Avatar.", WHITE);
+		AddCombatConsoleString("The Avatar is selected. Click an enemy or the ground. Press C or Escape to leave.", WHITE);
+	}
+	else
+	{
+		main.m_combatSelectedPartyMemberObjectId = -1;
+		AddCombatConsoleString("Everyone fights on their own, including the Avatar.", WHITE);
+		AddCombatConsoleString("Set the Avatar to manual to give orders. Press C or Escape to leave.", WHITE);
+	}
+	Log("OriginalCombatMode::OnEnter");
+}
+
+void OriginalCombatMode::SaveState(nlohmann::ordered_json& out) const
+{
+	out["wasCameraLocked"] = m_wasCameraLocked;
+}
+
+void OriginalCombatMode::RestoreState(MainState& main, const nlohmann::ordered_json& in)
+{
+	m_main = &main;
+	m_wasCameraLocked = in.value("wasCameraLocked", false);
+	Log("OriginalCombatMode::RestoreState paused=" + std::string(main.m_combatPaused ? "1" : "0"));
+}
+
+void OriginalCombatMode::OnLeave(MainState& main)
+{
+	(void)main;
+	if (m_wasCameraLocked)
+		LockCameraToAvatar();
+	m_main = nullptr;
+	m_wasCameraLocked = false;
+	Log("OriginalCombatMode::OnLeave");
+}
+
+void OriginalCombatMode::Update(MainState& main)
+{
+	(void)main;
+	// Avatar-on-screen leash runs after the late CameraUpdate in MainState so
+	// pan input cannot push past the border for a frame and bounce.
+}
+
+void OriginalCombatMode::HandleInput(MainState& main)
+{
+	if (!IsKeyPressed(KEY_SPACE))
+		return;
+
+	if (main.m_combatPaused)
+		main.BeginCombatFighting();
+	else
+		main.PauseCombatForOrders();
+}
+
+void OriginalCombatMode::DrawHud(MainState& main)
+{
+	Font* font = g_SmallFont ? g_SmallFont.get() : nullptr;
+	if (!font)
+		return;
+
+	const bool paused = main.m_combatPaused;
+	const std::string title = paused ? "PAUSED" : "FIGHTING";
+	const std::string hint = paused
+		? "Space: fight   C/Esc: leave"
+		: "Space: pause   C/Esc: leave";
+
+	const float fontSize = static_cast<float>(font->baseSize);
+	const float titleW = MeasureTextEx(*font, title.c_str(), fontSize, 1).x;
+	const float hintW = MeasureTextEx(*font, hint.c_str(), fontSize, 1).x;
+	const float boxW = std::max(titleW, hintW) + 24.0f;
+	const float boxH = fontSize * 2.6f + 16.0f;
+	const float boxX = (640.0f - boxW) * 0.5f;
+	const float boxY = 8.0f;
+	const Color accent = paused ? YELLOW : Color{ 220, 60, 60, 255 };
+
+	DrawRectangle(static_cast<int>(boxX), static_cast<int>(boxY),
+	              static_cast<int>(boxW), static_cast<int>(boxH),
+	              Color{ 0, 0, 0, 160 });
+	DrawRectangleLines(static_cast<int>(boxX), static_cast<int>(boxY),
+	                   static_cast<int>(boxW), static_cast<int>(boxH), accent);
+
+	DrawTextEx(*font, title.c_str(),
+	           Vector2{ boxX + (boxW - titleW) * 0.5f, boxY + 6.0f },
+	           fontSize, 1, accent);
+	DrawTextEx(*font, hint.c_str(),
+	           Vector2{ boxX + (boxW - hintW) * 0.5f, boxY + 6.0f + fontSize * 1.25f },
+	           fontSize, 1, WHITE);
+
+	if (paused && main.m_combatSelectedPartyMemberObjectId >= 0)
+	{
+		auto it = g_objectList.find(main.m_combatSelectedPartyMemberObjectId);
+		if (it != g_objectList.end() && it->second)
+		{
+			const std::string sel = "Selected: " + it->second->m_name
+				+ " - " + main.DescribeCombatOrder(it->second.get());
+			const float selW = MeasureTextEx(*font, sel.c_str(), fontSize, 1).x;
+			DrawTextEx(*font, sel.c_str(),
+			           Vector2{ (640.0f - selW) * 0.5f, boxY + boxH + 4.0f },
+			           fontSize, 1, SKYBLUE);
+		}
+	}
+}
+
 
 namespace
 {
@@ -1602,9 +1857,8 @@ bool TurnBasedCombatMode::IsInAttackRange(const U7Object* attacker, const U7Obje
 	if (!attacker || !target)
 		return false;
 	const float range = GetUnitEngageRange(attacker);
-	const float distSqr = Vector2DistanceSqr(
-		{ attacker->m_Pos.x, attacker->m_Pos.z },
-		{ target->m_Pos.x, target->m_Pos.z });
+	// Any part of a large creature's body can be struck, not only its anchor tile.
+	const float distSqr = CombatBodyDistanceSqr(attacker, target);
 	return distSqr <= range * range;
 }
 
@@ -1622,16 +1876,17 @@ bool TurnBasedCombatMode::TryMoveTowardTarget(U7Object* unit, U7Object* target, 
 	if (reach.empty())
 		return false;
 
-	const float tx = target->m_Pos.x;
-	const float tz = target->m_Pos.z;
 	const int startX = static_cast<int>(std::floor(unit->m_Pos.x));
 	const int startZ = static_cast<int>(std::floor(unit->m_Pos.z));
 
 	auto distSqrFromTile = [&](int x, int z) -> float {
 		const float cx = static_cast<float>(x) + 0.5f;
 		const float cz = static_cast<float>(z) + 0.5f;
-		const float dx = cx - tx;
-		const float dz = cz - tz;
+		// Nearest part of the target's body, so large creatures can be reached
+		// from any side.
+		const Vector3 aim = CombatBodyNearestPoint(target, cx, cz);
+		const float dx = cx - aim.x;
+		const float dz = cz - aim.z;
 		return dx * dx + dz * dz;
 	};
 
@@ -1798,6 +2053,13 @@ void TurnBasedCombatMode::UpdateResolvingAttack(MainState& main, U7Object* unit)
 
 	const float dt = g_Engine ? g_Engine->LastFrameInSeconds() : (1.0f / 60.0f);
 	unit->UpdateNpcAnim(dt);
+
+	// One swing per turn. EngageCombatTarget starts a swing whenever the
+	// cooldown has run out and no clip is playing; with high DEX the cooldown
+	// ((31 - DEX) * 0.15 s) is shorter than the swing clip, so it would chain
+	// swings until the resolve timed out. Hold the cooldown once we've swung.
+	if (m_attackSwingStarted && unit->m_cooldownTimer < 1.0f)
+		unit->m_cooldownTimer = 1.0f;
 
 	// Drive one EngageCombatTarget tick: starts swing, applies hit / spawns bolt.
 	unit->EngageCombatTarget();
@@ -2060,6 +2322,17 @@ void TurnBasedCombatMode::SaveState(nlohmann::ordered_json& out) const
 	out["wasCameraLocked"] = m_wasCameraLocked;
 	out["initiative"] = m_initiative;
 	out["initiativeIndex"] = m_initiativeIndex;
+	out["turnClock"] = m_turnClock;
+	{
+		nlohmann::ordered_json times = nlohmann::ordered_json::array();
+		for (int id : m_initiative)
+		{
+			auto it = m_nextTurnTime.find(id);
+			if (it != m_nextTurnTime.end())
+				times.push_back({ id, it->second });
+		}
+		out["nextTurnTimes"] = times;
+	}
 	out["activeUnitId"] = m_activeUnitId;
 	out["apRemaining"] = m_apRemaining;
 	out["apBudget"] = m_apBudget;
@@ -2119,6 +2392,19 @@ void TurnBasedCombatMode::RestoreState(MainState& main, const nlohmann::ordered_
 			}
 		}
 	}
+
+	m_turnClock = in.value("turnClock", 0.0);
+	m_nextTurnTime.clear();
+	if (in.contains("nextTurnTimes") && in["nextTurnTimes"].is_array())
+	{
+		for (const auto& entry : in["nextTurnTimes"])
+		{
+			if (entry.is_array() && entry.size() == 2)
+				m_nextTurnTime[entry[0].get<int>()] = entry[1].get<double>();
+		}
+	}
+	// Saves from before the timeline: everyone gets a fresh slot from now.
+	ScheduleMissingUnits();
 
 	m_activeUnitId = in.value("activeUnitId", -1);
 	if (!GetObjectFromID(m_activeUnitId))
@@ -2224,6 +2510,8 @@ void TurnBasedCombatMode::OnLeave(MainState& main)
 	m_wasCameraLocked = false;
 	m_initiative.clear();
 	m_initiativeIndex = 0;
+	m_nextTurnTime.clear();
+	m_turnClock = 0.0;
 	m_activeUnitId = -1;
 	m_apRemaining = 0.0f;
 	m_apBudget = 0.0f;

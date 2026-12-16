@@ -78,15 +78,17 @@ function utility_finnigan_report()
         var_884_0004 = ask_multiple_choice(var_884_0002)
         if var_884_0004 == "Crown Jewel" then
             set_flag(99, true)
-            add_dialogue("The Mayor is pleased...")
+            add_dialogue("The Mayor is pleased.")
+            add_dialogue("\"It seems that thou art pursuing thine investigation with genuine fervor. Methinks thou shouldst go to Britain and see if thou canst find this Man with a Hook.\"")
             if not get_flag(68) then
-                add_dialogue("\"Here is half of thy reward money...\"")
-                var_884_0005 = add_object_to_npc_inventory(0, 644, 1, 100)
+                add_dialogue("\"Here is half of thy reward money. Thou wilt receive the rest when thou dost prove that the killer hath been brought to justice!\"")
+                -- 100 gold coins into the party's packs, as in the original (0x884).
+                var_884_0005 = add_party_items(100, 644, -359, -359, true)
                 if not var_884_0005 then
-                    add_dialogue("\"Thou dost not have enough companions to carry thy reward!...\"")
+                    add_dialogue("\"Thou dost not have enough companions to carry thy reward! Thou must return to me later, and I will give thee thy gold.\"")
                     set_flag(69, true)
                 else
-                    add_dialogue("\"The Mayor hands you 100 gold coins.\"")
+                    add_dialogue("The Mayor hands you 100 gold coins.")
                     set_flag(68, true)
                     set_flag(69, false)
                 end
@@ -97,7 +99,7 @@ function utility_finnigan_report()
                add_dialogue("\"Excellent! I have no doubt now that thou art the one true Avatar!\"")
                add_dialogue("\"Oh-- I almost forgot! The password to leave or enter the town is 'Blackbird'!\"")
                set_flag(61, true)
-                 --start_quest(100) --- Guess: Starts quest
+               utility_set_party_quest_prop8_1041(100)
             else
                add_dialogue("\"All right then. Thou dost know that thou must have the password to leave or enter our town?...\"")
                add_dialogue("\"All right, " .. var_884_0000 .. ". I thank thee for all thine help.\"")

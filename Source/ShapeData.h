@@ -28,8 +28,10 @@ enum class CuboidTexture
 	CUBOID_DRAW_TOP_INVERTED,
 	CUBOID_DRAW_FRONT_INVERTED,
 	CUBOID_DRAW_RIGHT_INVERTED,
-	CUBOID_DRAW_LAST,
-	CUBOID_INVALID,
+	// 7 is unused in shapetable.dat. 8 stays CUBOID_INVALID (saved on many frames).
+	CUBOID_DRAW_BLACK = 7,
+	CUBOID_INVALID = 8,
+	CUBOID_DRAW_LAST = 9,
 };
 
 enum class ShapeDrawType
@@ -80,6 +82,19 @@ public:
 	void SetupDrawTypes();
 	void UpdateTextures();
 
+	// Image the cuboid face rects are cut from. A loaded custom texture wins;
+	// otherwise this is the shape/frame sprite.
+	ModTexture* GetCuboidSource();
+	Texture* GetCuboidSourceTexture();
+
+	// Empty path restores the sprite and clamps the face rects to it.
+	// A loaded texture sets each face to the footprint in that direction, 8 pixels
+	// per tile, from the texture origin. A 1x5x1 is top 8x8, front 8x40, right 40x8.
+	// Returns false when a non-empty path cannot be loaded (the previous path stays).
+	bool SetCuboidTexturePath(const std::string& path);
+	bool LoadCuboidSource();
+	void RebuildCuboidAtlas();
+
 	void Serialize(std::ofstream& outputStream );
 	void Deserialize(std::ifstream& inputStream);
 
@@ -99,6 +114,19 @@ public:
 	// applied only by the billboard draw.
 	void DrawAsFlat(const Vector3& pos, Color color = Color{ 255, 255, 255, 255 },
 		Vector3 scaling = Vector3{ 1, 1, 1 }, bool centerOnPos = false);
+
+	// Lay this frame flat, centred on `center`, turned `yawDegrees` about the
+	// vertical axis. 0 lies it as DrawAsFlat does (top of the image to the
+	// north); 90 turns the top to the west, 180 to the south.
+	void DrawAsFlatTurned(const Vector3& center, float yawDegrees,
+		Color color = Color{ 255, 255, 255, 255 });
+
+	// Size of this frame laid flat, in tiles: x = image width, y = image height.
+	Vector2 GetFlatSize() const;
+
+	// World box of this frame's custom mesh drawn at `pos` (offset, turn and
+	// scale applied as Draw applies them). False for other draw types.
+	bool GetMeshWorldBounds(const Vector3& pos, BoundingBox& out);
 
 	// World AABB matching DrawAsFlat coverage (texture dims + hotspot + scale re-anchor).
 	// height is the pick-box thickness in Y (flats are visually coplanar with the ground).
@@ -135,6 +163,8 @@ public:
 	void SetDefaultTexture(Image image);
 	void SetIndexTexture(Image indexImage);
 	bool HasPaletteAnimation() const { return m_hasPaletteAnim; }
+	// Flat or animflat art the flatLit shaders can draw (lit per terrain tile).
+	bool CanDrawCellLitFlat() const;
 	Texture2D* GetIndexTexture() { return m_hasPaletteAnim ? &m_indexTexture : nullptr; }
 
 	Image GetDefaultTextureImage() { return m_texture->m_Image; }
@@ -230,9 +260,34 @@ public:
 
 	bool m_meshOutline = true;
 
+	// Mesh spin: each axis (X, Y, Z) can turn on its own, in degrees per second
+	// (negative turns the other way). It turns around the center of the mesh,
+	// in the game and in the shape editor. Saved as an optional "spin:" token.
+	static constexpr float kDefaultSpinSpeed = 90.0f;
+	bool m_spinEnabled[3] = { false, false, false };
+	float m_spinSpeed[3] = { kDefaultSpinSpeed, kDefaultSpinSpeed, kDefaultSpinSpeed };
+
+	bool HasSpin() const;
+	// The spin for this moment, in the mesh's own space (applied before model.transform).
+	Matrix GetSpinMatrix(const Model& model);
+	// "spin:<on>,<speed>,<on>,<speed>,<on>,<speed>" for X, Y, Z.
+	std::string SpinToken() const;
+	void ParseSpinToken(const std::string& token);
+
+	Vector3 m_spinCenter = { 0, 0, 0 };
+	const Model* m_spinCenterModel = nullptr; // the model m_spinCenter was measured from
+
 	std::string m_luaScript;
 
+	// Optional cuboid face source. Empty means the shape/frame sprite.
+	// Stored as one shapetable token after modelPaletteCycle, relative to Redist
+	// (for example Models/3dmodels/dirtwall.png).
+	std::string m_cuboidTexturePath;
+	std::unique_ptr<ModTexture> m_cuboidSourceTexture;
+
 	RaylibModel* m_flatModel = nullptr;
+	// Draw m_flatModel with this frame's texture (palette-animated or RGB).
+	void DrawFlatModel(const Vector3& finalPos, float rotation, const Vector3& scale, Color color);
 	RaylibModel* m_uprightFlatModel = nullptr;
 
 };

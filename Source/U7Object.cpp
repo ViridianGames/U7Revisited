@@ -88,7 +88,8 @@ void U7Object::Init(const string& configfile, int unitType, int frame)
 	m_objectData = &g_objectDataTable[m_ObjectType];
 	m_drawType = m_shapeData->GetDrawType();
 	// Desync looping FX so every instance does not pop on the same frame.
-	// Surf tiles stay locked to frame 0 so shoreline strips stay continuous.
+	// Shoreline pieces (surf, delta, waves) are time-synched as in Exult: the
+	// phase is the frame the map placed them at, so neighbouring strips line up.
 	m_animFrameOffset = 0;
 	// TFA ambient props / lit lights loop; craft tools, casino wheels, doors stay
 	// Frozen until a usecode script drives frames.
@@ -96,14 +97,17 @@ void U7Object::Init(const string& configfile, int unitType, int frame)
 	if (m_objectData && m_objectData->m_isAnimated)
 	{
 		const int animFrames = g_shapeTable[m_ObjectType][0].m_numFrames;
-		// Exact TEXT.FLX name "surf" (shoreline strips must stay in phase).
-		const std::string& animName = m_objectData->m_name;
-		const bool isSurf = (animName.size() == 4 &&
-			std::tolower(static_cast<unsigned char>(animName[0])) == 's' &&
-			std::tolower(static_cast<unsigned char>(animName[1])) == 'u' &&
-			std::tolower(static_cast<unsigned char>(animName[2])) == 'r' &&
-			std::tolower(static_cast<unsigned char>(animName[3])) == 'f');
-		if (animFrames > 1 && !isSurf)
+		// Exact TEXT.FLX names of the shoreline animations.
+		std::string animName = m_objectData->m_name;
+		for (char& ch : animName)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		const bool isShoreline = animName == "surf" || animName == "delta" || animName == "waves";
+		if (isShoreline && animFrames > 1)
+		{
+			// Exult FA_TIMESYNCHED: frame = clock + placed frame.
+			m_animFrameOffset = m_Frame % animFrames;
+		}
+		else if (animFrames > 1)
 		{
 			m_animFrameOffset = g_NonVitalRNG
 				? (int)g_NonVitalRNG->RandomRange(0, (unsigned)animFrames - 1)
@@ -231,16 +235,34 @@ bool RealTimeCombatOrdersPaused()
 		&& g_mainState->m_combatPaused;
 }
 
+namespace
+{
+	float s_spellClockPausedAccum = 0.0f;
+	float s_spellClockPauseBegan = -1.0f;
+	int s_spellClockHolds = 0;
+}
+
+void HoldSpellClock(bool hold)
+{
+	// Latch the clock on both sides of the change so no time is lost or gained.
+	SpellClockNow();
+	if (hold)
+		++s_spellClockHolds;
+	else if (s_spellClockHolds > 0)
+		--s_spellClockHolds;
+	SpellClockNow();
+}
+
 float SpellClockNow()
 {
 	// Orders pause holds every spell duration at the moment the fight was paused.
 	// Unpausing continues from the time that was left. Turn-based planning
-	// leaves this clock running. The offset is not saved.
-	static float pausedAccum = 0.0f;
-	static float pauseBegan = -1.0f;
+	// leaves this clock running. The offset is not saved. A load also holds it.
+	float& pausedAccum = s_spellClockPausedAccum;
+	float& pauseBegan = s_spellClockPauseBegan;
 
 	const float real = static_cast<float>(GetTime());
-	if (RealTimeCombatOrdersPaused())
+	if (RealTimeCombatOrdersPaused() || s_spellClockHolds > 0)
 	{
 		if (pauseBegan < 0.0f)
 			pauseBegan = real;
@@ -441,8 +463,32 @@ static bool Shape200FieldPlateTripped(U7Object* egg)
 	return FieldPlateActorNear(egg, g_Player->GetAvatarObject());
 }
 
+// Living party, including the Avatar when the party list does not already have them.
+static int LivingParty(U7Object** out, int cap);
+
+// Same Euclidean reach these eggs already use for the Avatar, on each living
+// party member. sameLift is the teleporter rule (feet on the egg's floor).
+static bool EuclideanPartyNear(const U7Object* egg, float reach, bool sameLift)
+{
+	if (!egg)
+		return false;
+	U7Object* party[16];
+	const int count = LivingParty(party, 16);
+	for (int i = 0; i < count; ++i)
+	{
+		U7Object* who = party[i];
+		if (!who)
+			continue;
+		if (sameLift && fabsf(who->m_Pos.y - egg->m_Pos.y) > 0.15f)
+			continue;
+		if (Vector2Distance({ egg->m_Pos.x, egg->m_Pos.z }, { who->m_Pos.x, who->m_Pos.z }) <= reach)
+			return true;
+	}
+	return false;
+}
+
 // Party-near usecode. Same Euclidean reach the Avatar already uses, applied
-// to each living party member. Weather, voice, and monster eggs stay on the Avatar.
+// to each living party member.
 static bool UsecodePartyNear(U7Object* egg)
 {
 	if (!egg || !g_Player)
@@ -502,9 +548,43 @@ void U7Object::EggUpdate()
 					&& m_eggData.m_type == EggType::MonsterSpawner;
 				const bool partyUsecode = m_eggData.m_type == EggType::Usecode
 					&& m_eggData.m_criteria == EggCriteria::PartyNear;
-				const bool outside = fieldPlate
-					? !Shape200FieldPlateTripped(this)
-					: (partyUsecode ? !UsecodePartyNear(this) : dist > (float)m_eggData.m_distance);
+				// Monster, weather, and teleporter PartyNear hatch for any
+				// companion. Reset only after the whole party has left.
+				const bool partyProximity = m_eggData.m_criteria == EggCriteria::PartyNear
+					&& (m_eggData.m_type == EggType::MonsterSpawner
+						|| m_eggData.m_type == EggType::Weather
+						|| m_eggData.m_type == EggType::Teleporter);
+				bool outside = false;
+				if (fieldPlate)
+				{
+					outside = !Shape200FieldPlateTripped(this);
+				}
+				else if (partyUsecode)
+				{
+					outside = !UsecodePartyNear(this);
+				}
+				else if (partyProximity && m_eggData.m_type == EggType::Teleporter)
+				{
+					const float radius = (m_eggData.m_distance > 0)
+						? static_cast<float>(m_eggData.m_distance)
+						: 2.0f;
+					outside = !EuclideanPartyNear(this, radius, true);
+				}
+				else if (partyProximity && m_eggData.m_type == EggType::Weather)
+				{
+					const float radius = (m_eggData.m_distance > 0)
+						? static_cast<float>(m_eggData.m_distance)
+						: 2.0f;
+					outside = !EuclideanPartyNear(this, radius, false);
+				}
+				else if (partyProximity)
+				{
+					outside = !EuclideanPartyNear(this, static_cast<float>(m_eggData.m_distance), false);
+				}
+				else
+				{
+					outside = dist > static_cast<float>(m_eggData.m_distance);
+				}
 				if (outside)
 				{
 					m_eggData.m_rolledThisVisit = false;
@@ -588,6 +668,54 @@ static bool IsPartyCombatant(const U7Object* unit)
 		&& unit->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC
 		&& g_Player
 		&& g_Player->NPCIDInParty(unit->m_NPCID);
+}
+
+// A companion still in the fight: health left, not a corpse, not packed away.
+// Spell sleep with HP remaining counts. A knockout does not.
+static bool AnotherPartyMemberIsUp(const U7Object* avatar)
+{
+	if (!avatar || !g_Player)
+		return false;
+	for (int npcId : g_Player->GetPartyMemberIds())
+	{
+		if (npcId == avatar->m_NPCID)
+			continue;
+		auto it = g_NPCData.find(npcId);
+		if (it == g_NPCData.end() || !it->second)
+			continue;
+		U7Object* member = GetObjectFromID(it->second->m_objectID);
+		if (!member || member->m_isContained)
+			continue;
+		if (member->GetIsDead() || member->IsDeathStatus())
+			continue;
+		if (member->m_hp <= 0.0f)
+			continue;
+		return true;
+	}
+	return false;
+}
+
+// The next hostile update acquires someone still standing.
+static void RetargetEnemiesOffAvatar(const U7Object* avatar)
+{
+	if (!avatar)
+		return;
+	const int avatarId = static_cast<int>(avatar->m_ID);
+	for (auto& entry : g_objectList)
+	{
+		U7Object* unit = entry.second.get();
+		if (!unit || unit->m_target != avatarId)
+			continue;
+		if (!IsHostileCombatant(unit))
+			continue;
+		unit->m_target = 0;
+		unit->m_combatPathTargetId = 0;
+		unit->m_pathWaypoints.clear();
+		unit->m_currentWaypointIndex = 0;
+		unit->m_pathfindingPending = false;
+		unit->m_isMoving = false;
+		unit->SetDest(unit->m_Pos);
+	}
 }
 
 namespace
@@ -796,6 +924,182 @@ namespace
 	}
 }
 
+namespace
+{
+	// Everything an NPC carries, bags included (not inside locked containers).
+	void CollectCarriedItems(U7Object* container, std::vector<U7Object*>& out, int depth)
+	{
+		if (!container || depth > 8)
+			return;
+		for (int id : container->m_inventory)
+		{
+			U7Object* item = GetObjectFromID(id);
+			if (!item || item->GetIsDead())
+				continue;
+			out.push_back(item);
+			if (item->m_isContainer && !item->m_inventory.empty() && !item->IsLocked())
+				CollectCarriedItems(item, out, depth + 1);
+		}
+	}
+
+	bool IsReadiedBy(const NPCData* npc, int objectId)
+	{
+		for (int slot = 0; slot < static_cast<int>(EquipmentSlot::SLOT_COUNT); ++slot)
+		{
+			if (npc->GetEquippedItem(static_cast<EquipmentSlot>(slot)) == objectId)
+				return true;
+		}
+		return false;
+	}
+
+	// Moves an item out of whatever bag holds it onto the NPC's body.
+	void MoveOntoBody(U7Object* body, U7Object* item)
+	{
+		if (item->m_containingObjectId == body->m_ID)
+			return;
+		if (U7Object* parent = GetObjectFromID(item->m_containingObjectId))
+			parent->RemoveObjectFromInventory(item->m_ID);
+		AddObjectToContainer(item->m_ID, body->m_ID);
+	}
+
+	U7Object* FindCarriedAmmo(U7Object* body, int weaponShape)
+	{
+		std::vector<U7Object*> items;
+		CollectCarriedItems(body, items, 0);
+		for (U7Object* item : items)
+		{
+			if (item->m_shapeData && IsCompatibleAmmoShape(weaponShape, item->m_shapeData->m_shape))
+				return item;
+		}
+		return nullptr;
+	}
+
+	// Bows and crossbows: put matching ammo in the ammo slot if it is empty.
+	// Returns false only when the weapon needs ammo and none is carried.
+	bool ReadyAmmoFor(NPCData* npc, U7Object* body, int weaponShape)
+	{
+		if (!WeaponUsesBolts(weaponShape) && !WeaponUsesArrows(weaponShape))
+			return true;
+		const int current = npc->GetEquippedItem(EquipmentSlot::SLOT_AMMO);
+		if (current >= 0)
+		{
+			U7Object* ammo = GetObjectFromID(current);
+			if (ammo && ammo->m_shapeData && IsCompatibleAmmoShape(weaponShape, ammo->m_shapeData->m_shape))
+				return true;
+			return false;   // something else is in the ammo slot; leave it
+		}
+		U7Object* ammo = FindCarriedAmmo(body, weaponShape);
+		if (!ammo)
+			return false;
+		MoveOntoBody(body, ammo);
+		npc->SetEquippedItem(EquipmentSlot::SLOT_AMMO, ammo->m_ID);
+		return true;
+	}
+
+	bool IsHandSlot(EquipmentSlot slot)
+	{
+		return slot == EquipmentSlot::SLOT_RIGHT_HAND || slot == EquipmentSlot::SLOT_LEFT_HAND;
+	}
+}
+
+// Like Exult's Actor::ready_best_weapon. If the NPC has no weapon in hand,
+// readies the best one it carries (bags included), plus ammo for a bow or
+// crossbow. An NPC already holding a weapon only gets its ammo readied.
+// Torches are left alone; lighting one is the player's choice.
+bool ReadyBestWeapon(int npcId)
+{
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return false;
+	NPCData* npc = it->second.get();
+	U7Object* body = GetObjectFromID(npc->m_objectID);
+	if (!body)
+		return false;
+
+	if (U7Object* held = GetEquippedWeapon(body))
+	{
+		if (held->m_shapeData)
+			ReadyAmmoFor(npc, body, held->m_shapeData->m_shape);
+		return true;
+	}
+
+	constexpr int kShapeTorch = 595;
+	constexpr int kShapeLitTorch = 701;
+
+	std::vector<U7Object*> items;
+	CollectCarriedItems(body, items, 0);
+
+	U7Object* best = nullptr;
+	std::vector<EquipmentSlot> bestSlots;
+	int bestScore = -1000;
+	for (U7Object* item : items)
+	{
+		if (!item->m_shapeData)
+			continue;
+		const int shape = item->m_shapeData->m_shape;
+		if (shape == kShapeTorch || shape == kShapeLitTorch)
+			continue;
+		const WeaponData* w = GetWeaponData(shape);
+		if (!w || IsReadiedBy(npc, item->m_ID))
+			continue;
+
+		// Must go in a hand, and every slot it fills must be free.
+		std::vector<EquipmentSlot> slots = GetEquipmentSlotsFilled(shape);
+		if (slots.empty())
+		{
+			for (EquipmentSlot slot : GetEquipmentSlotsForShape(shape))
+			{
+				if (IsHandSlot(slot) && npc->GetEquippedItem(slot) == -1)
+				{
+					slots.push_back(slot);
+					break;
+				}
+			}
+		}
+		if (slots.empty())
+			continue;
+		bool free = true;
+		for (EquipmentSlot slot : slots)
+		{
+			if (!IsHandSlot(slot) || npc->GetEquippedItem(slot) != -1)
+			{
+				free = false;
+				break;
+			}
+		}
+		if (!free)
+			continue;
+
+		// A bow or crossbow is only worth readying with ammo to shoot.
+		if ((WeaponUsesBolts(shape) || WeaponUsesArrows(shape)) && !FindCarriedAmmo(body, shape))
+			continue;
+		// Weapons that run on charges need some left (Exult uses_charges).
+		if (w->ammoFamily == -2 && (item->m_Quality & 0x7f) == 0)
+			continue;
+
+		// Exult ranks by weapon strength plus reach.
+		const int score = static_cast<int>(w->damage) + static_cast<int>(w->range);
+		if (score > bestScore)
+		{
+			best = item;
+			bestSlots = slots;
+			bestScore = score;
+		}
+	}
+
+	if (!best)
+		return false;
+
+	MoveOntoBody(body, best);
+	for (EquipmentSlot slot : bestSlots)
+		npc->SetEquippedItem(slot, best->m_ID);
+	ReadyAmmoFor(npc, body, best->m_shapeData->m_shape);
+
+	Log("ReadyBestWeapon: NPC " + std::to_string(npcId) + " readied shape " +
+		std::to_string(best->m_shapeData->m_shape) + " (id=" + std::to_string(best->m_ID) + ")");
+	return true;
+}
+
 void U7Object::NotifyAttackedBy(U7Object* attacker)
 {
 	if (!attacker || attacker->m_ID == m_ID || attacker->m_hp <= 0.0f || attacker->IsDeathStatus())
@@ -882,6 +1186,9 @@ bool U7Object::EngageCombatTarget()
 		if (wasParty)
 		{
 			m_combatMoveOrder = false;
+			// Stance combat picks the next foe. Do not Hold or pause the fight.
+			if (UsesOriginalStanceCombat())
+				return false;
 			// Ranged: keep Attack mode with no target and finish cooldown / shot anim
 			// before auto-pausing, so a newly issued target can fire immediately.
 			U7Object* weapon = GetEquippedWeapon(this);
@@ -927,13 +1234,15 @@ bool U7Object::EngageCombatTarget()
 	const float engageRange = m_attackRange + kEngageRangeSlack;
 	const float standOffRange = std::max(0.6f, m_attackRange - kStandoffInset);
 
-	float distSqr = Vector2DistanceSqr({ m_Pos.x, m_Pos.z }, { target->m_Pos.x, target->m_Pos.z });
+	// Reach any part of a large creature's body, not just its anchor tile.
+	const Vector3 aimPos = CombatBodyNearestPoint(target, m_Pos.x, m_Pos.z);
+	float distSqr = CombatBodyDistanceSqr(this, target);
 	float combatRangeSqr = engageRange * engageRange;
 
 	// In weapon range but a wall blocks the shot — reposition instead of firing through.
 	if (distSqr <= combatRangeSqr && !HasCombatLineOfSight(this, target))
 	{
-		const Vector3 standoff = GetStandoffPosition(m_Pos, target->m_Pos, standOffRange);
+		const Vector3 standoff = GetStandoffPosition(m_Pos, aimPos, standOffRange);
 		const bool hasPath = !m_pathWaypoints.empty() && m_currentWaypointIndex < (int)m_pathWaypoints.size();
 		if (!hasPath && g_pathfindingSystem && !m_pathfindingPending)
 		{
@@ -1005,6 +1314,14 @@ bool U7Object::EngageCombatTarget()
 				U7Object* ammo = FindCombatAmmo(this, weaponShape, needsAmmo);
 				if (needsAmmo && !ammo)
 				{
+					// Stance combat keeps going. Running dry must not pause the battle
+					// or log every frame.
+					if (UsesOriginalStanceCombat())
+					{
+						m_cooldownTimer = 2.0f;
+						++g_perf.engageCombatCalls;
+						return true;
+					}
 					const char* ammoName = WeaponUsesBolts(weaponShape) ? "bolts" : "arrows";
 					if (g_mainState)
 					{
@@ -1019,7 +1336,8 @@ bool U7Object::EngageCombatTarget()
 				(void)ammo;
 			}
 			StartNpcAttackAnim();
-			m_cooldownTimer = m_attackCooldown > 0.1f ? m_attackCooldown : 1.5f;
+			// Dexterity sets the swing rate, as in Exult.
+			m_cooldownTimer = GetCombatAttackCooldown(this);
 			enterPausedCombatFromHostileAttack();
 			// No strike frames (common for simple monster shapes): land melee now.
 			if (!isRanged && m_npcAnimHitPhase < 0)
@@ -1073,7 +1391,7 @@ bool U7Object::EngageCombatTarget()
 	}
 	else
 	{
-		const Vector3 standoff = GetStandoffPosition(m_Pos, target->m_Pos, standOffRange);
+		const Vector3 standoff = GetStandoffPosition(m_Pos, aimPos, standOffRange);
 		const float now = GetTime();
 		const float goalDx = standoff.x - m_combatPathGoal.x;
 		const float goalDz = standoff.z - m_combatPathGoal.z;
@@ -1173,13 +1491,22 @@ void U7Object::HostileCombatUpdate()
 		return;
 	}
 
-	// Quas Wis. Turn-based flees on that unit's own turn. Real time runs here.
+	// Quas Wis runs from its oppressor. A flee stance runs from the nearest foe.
+	// Turn-based flees on that unit's own turn.
 	if (IsFleeing())
 	{
 		const bool turnBased = g_isCombatMode && g_mainState && g_mainState->m_combatMode
 			&& g_mainState->m_combatMode->GetStyle() == CombatStyle::TurnBased;
 		if (!turnBased)
-			UpdateFearFlee();
+		{
+			if (m_fearOppressorId != 0)
+				UpdateFearFlee();
+			else
+			{
+				const int foeId = SelectAttackModeTarget(true);
+				UpdateFleeFrom(foeId > 0 ? GetObjectFromID(foeId) : nullptr);
+			}
+		}
 		return;
 	}
 
@@ -1201,6 +1528,11 @@ void U7Object::HostileCombatUpdate()
 
 	auto isValidPartyTarget = [&](U7Object* candidate) -> bool {
 		if (!candidate || candidate->GetIsDead() || candidate->IsDeathStatus())
+			return false;
+		// Unconscious, not a corpse, while a companion is still up. An enemy
+		// who already has her may finish her once the rest of the party is down.
+		if (candidate->m_NPCID == 0 && candidate->m_hp <= 0.0f
+			&& AnotherPartyMemberIsUp(candidate))
 			return false;
 		if (candidate->IsInvisible() && !CanSeeInvisible())
 			return false;
@@ -1258,8 +1590,12 @@ void U7Object::HostileCombatUpdate()
 	};
 
 	auto selectPreferredTarget = [&]() -> int {
-		// New targets stay on the party. An insect pulls aggro only when its
-		// harass roll in NotifyAttackedBy succeeds; that target stays valid above.
+		// Original combat: stance (nearest, berserk, flee, …) picks the foe.
+		// RTwP and turn-based stay on the nearest party member. An insect pulls
+		// aggro only when its harass roll in NotifyAttackedBy succeeds.
+		if (g_isCombatMode && g_mainState && g_mainState->m_combatMode
+			&& g_mainState->m_combatMode->GetStyle() == CombatStyle::Original)
+			return SelectAttackModeTarget(true);
 		return selectNearestPartyTarget();
 	};
 
@@ -1281,6 +1617,420 @@ void U7Object::HostileCombatUpdate()
 	{
 		// Target may have died during engage validation — retarget once this frame.
 		m_target = selectPreferredTarget();
+		if (m_target != 0)
+			EngageCombatTarget();
+	}
+	UpdateMovement();
+}
+
+namespace
+{
+	void HaltCombatChase(U7Object* unit)
+	{
+		if (!unit)
+			return;
+		unit->m_combatMoveOrder = false;
+		unit->m_pathWaypoints.clear();
+		unit->m_currentWaypointIndex = 0;
+		unit->m_pathfindingPending = false;
+		unit->m_isMoving = false;
+		unit->SetDest(unit->m_Pos);
+	}
+
+	int CombatStrength(U7Object* unit)
+	{
+		if (!unit)
+			return 1;
+		if (unit->m_NPCID == 0 && g_Player)
+			return g_Player->GetStr();
+		if (unit->m_NPCData && unit->m_NPCData->str > 0)
+			return static_cast<int>(unit->m_NPCData->str);
+		if (unit->m_BaseMaxHP > 0.0f)
+			return static_cast<int>(unit->m_BaseMaxHP);
+		return 1;
+	}
+
+	int CombatRoll(int count)
+	{
+		if (count <= 1)
+			return 0;
+		if (g_NonVitalRNG)
+			return static_cast<int>(g_NonVitalRNG->Random(static_cast<unsigned int>(count)));
+		return 0;
+	}
+
+	void CollectPartyMembers(std::vector<U7Object*>& out)
+	{
+		if (!g_Player)
+			return;
+		for (int npcId : g_Player->GetPartyMemberIds())
+		{
+			auto it = g_NPCData.find(npcId);
+			if (it == g_NPCData.end() || !it->second)
+				continue;
+			if (U7Object* member = GetObjectFromID(it->second->m_objectID))
+				out.push_back(member);
+		}
+		U7Object* avatar = g_Player->GetAvatarObject();
+		if (!avatar)
+			return;
+		for (U7Object* member : out)
+		{
+			if (member == avatar)
+				return;
+		}
+		out.push_back(avatar);
+	}
+
+	U7Object* FindCombatProtectedPartyMember()
+	{
+		std::vector<U7Object*> party;
+		CollectPartyMembers(party);
+		for (U7Object* member : party)
+		{
+			if (!member || !member->m_combatProtected)
+				continue;
+			if (member->GetIsDead() || member->IsDeathStatus())
+				continue;
+			return member;
+		}
+		return nullptr;
+	}
+
+	bool AllyIsAttacking(const U7Object* self, int foeId, bool selfHuntsParty)
+	{
+		if (!self || foeId <= 0)
+			return false;
+		auto hitting = [&](U7Object* ally) -> bool {
+			return ally && ally != self && ally->m_target == foeId;
+		};
+		if (!g_mainState)
+			return false;
+		if (selfHuntsParty)
+		{
+			for (int id : g_mainState->m_combatParticipants)
+			{
+				U7Object* ally = GetObjectFromID(id);
+				if (ally && ally->m_Team == 1 && hitting(ally))
+					return true;
+			}
+			return false;
+		}
+		std::vector<U7Object*> party;
+		CollectPartyMembers(party);
+		for (U7Object* ally : party)
+		{
+			if (hitting(ally))
+				return true;
+		}
+		for (int id : g_mainState->m_combatParticipants)
+		{
+			U7Object* ally = GetObjectFromID(id);
+			if (ally && ally->m_Team == 2 && hitting(ally))
+				return true;
+		}
+		return false;
+	}
+
+	// Knocked out, not a corpse. Party original combat keeps swinging at these.
+	bool IsDownedHostile(U7Object* foe)
+	{
+		if (!foe || foe->m_isContained)
+			return false;
+		if (foe->GetIsDead() || foe->IsDeathStatus() || foe->m_hp > 0.0f)
+			return false;
+		if (foe->m_Team != 1)
+			return false;
+		return foe->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER
+			|| foe->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC;
+	}
+
+	bool AttackModeFoeOk(const U7Object* self, U7Object* foe, bool requireLos, bool allowDowned)
+	{
+		if (!self || !foe || foe == self || foe->m_isContained)
+			return false;
+		if (foe->GetIsDead() || foe->IsDeathStatus())
+			return false;
+		// Hostiles still ignore a downed party member. Party members do not
+		// ignore a downed hostile: they finish them.
+		if (!allowDowned && foe->m_hp <= 0.0f)
+			return false;
+		if (foe->IsInvisible() && !self->CanSeeInvisible())
+			return false;
+		if (!AreUnitsOnSameDungeonLayer(self, foe))
+			return false;
+		const float distSqr = Vector2DistanceSqr(
+			{ self->m_Pos.x, self->m_Pos.z },
+			{ foe->m_Pos.x, foe->m_Pos.z });
+		if (distSqr > kHostileAggroRangeSqr)
+			return false;
+		if (requireLos && self->m_target != static_cast<int>(foe->m_ID)
+			&& !HasCombatLineOfSight(self, foe))
+			return false;
+		return true;
+	}
+
+	struct AttackModeFoe
+	{
+		U7Object* obj = nullptr;
+		float dist = 0.0f;
+		int str = 1;
+		bool allyOnThem = false;
+	};
+
+	U7Object* NearestFoe(const std::vector<AttackModeFoe>& foes)
+	{
+		U7Object* best = nullptr;
+		float bestScore = 1.0e12f;
+		for (const AttackModeFoe& foe : foes)
+		{
+			float score = foe.dist;
+			if (foe.allyOnThem)
+				score += 16.0f;
+			if (foe.obj->IsFleeing())
+				score += 32.0f;
+			if (score < bestScore)
+			{
+				bestScore = score;
+				best = foe.obj;
+			}
+		}
+		return best;
+	}
+
+	U7Object* WeakestFoe(const std::vector<AttackModeFoe>& foes)
+	{
+		U7Object* best = nullptr;
+		int bestStr = 100000;
+		float bestDist = 1.0e12f;
+		for (const AttackModeFoe& foe : foes)
+		{
+			if (foe.str < bestStr || (foe.str == bestStr && foe.dist < bestDist))
+			{
+				bestStr = foe.str;
+				bestDist = foe.dist;
+				best = foe.obj;
+			}
+		}
+		return best;
+	}
+
+	U7Object* StrongestFoe(const std::vector<AttackModeFoe>& foes)
+	{
+		U7Object* best = nullptr;
+		int bestStr = -1;
+		float bestDist = 1.0e12f;
+		for (const AttackModeFoe& foe : foes)
+		{
+			if (foe.str > bestStr || (foe.str == bestStr && foe.dist < bestDist))
+			{
+				bestStr = foe.str;
+				bestDist = foe.dist;
+				best = foe.obj;
+			}
+		}
+		return best;
+	}
+
+	U7Object* RandomFoe(const std::vector<AttackModeFoe>& foes)
+	{
+		for (int attempt = 0; attempt < 3; ++attempt)
+		{
+			const AttackModeFoe& foe = foes[static_cast<size_t>(CombatRoll(static_cast<int>(foes.size())))];
+			if (!foe.allyOnThem)
+				return foe.obj;
+		}
+		return WeakestFoe(foes);
+	}
+}
+
+int U7Object::SelectAttackModeTarget(bool foesAreParty)
+{
+	std::vector<U7Object*> raw;
+	if (foesAreParty)
+	{
+		CollectPartyMembers(raw);
+	}
+	else
+	{
+		const int chunkX = static_cast<int>(m_Pos.x) / 16;
+		const int chunkZ = static_cast<int>(m_Pos.z) / 16;
+		for (int dz = -2; dz <= 2; ++dz)
+		{
+			for (int dx = -2; dx <= 2; ++dx)
+			{
+				const int cx = chunkX + dx;
+				const int cz = chunkZ + dz;
+				if (cx < 0 || cz < 0 || cx >= 192 || cz >= 192)
+					continue;
+				for (U7Object* obj : g_chunkObjectMap[cx][cz])
+				{
+					// Standing hostiles, plus knocked-out ones the party can finish.
+					if (!IsHostileCombatUnit(obj) && !IsDownedHostile(obj))
+						continue;
+					bool seen = false;
+					for (U7Object* have : raw)
+					{
+						if (have == obj)
+						{
+							seen = true;
+							break;
+						}
+					}
+					if (!seen)
+						raw.push_back(obj);
+				}
+			}
+		}
+	}
+
+	std::vector<AttackModeFoe> foes;
+	for (U7Object* obj : raw)
+	{
+		// foesAreParty: a hostile is picking. Do not hand them a downed companion.
+		if (!AttackModeFoeOk(this, obj, true, !foesAreParty))
+			continue;
+		if (foesAreParty)
+		{
+			if (obj->m_UnitType != UnitTypes::UNIT_TYPE_NPC)
+				continue;
+			const bool avatar = obj->m_NPCID == 0;
+			if (!avatar && (!g_Player || !g_Player->NPCIDInParty(obj->m_NPCID)))
+				continue;
+		}
+		AttackModeFoe foe;
+		foe.obj = obj;
+		foe.dist = std::sqrt(Vector2DistanceSqr(
+			{ m_Pos.x, m_Pos.z },
+			{ obj->m_Pos.x, obj->m_Pos.z }));
+		foe.str = CombatStrength(obj);
+		foe.allyOnThem = AllyIsAttacking(this, static_cast<int>(obj->m_ID), foesAreParty);
+		foes.push_back(foe);
+	}
+	if (foes.empty())
+		return 0;
+
+	int mode = m_attackMode;
+	if (mode == static_cast<int>(AttackMode::Flee)
+		|| mode == static_cast<int>(AttackMode::Manual))
+		mode = static_cast<int>(AttackMode::Nearest);
+
+	U7Object* chosen = nullptr;
+	switch (mode)
+	{
+	case static_cast<int>(AttackMode::Weakest):
+		chosen = WeakestFoe(foes);
+		break;
+	case static_cast<int>(AttackMode::Strongest):
+		chosen = StrongestFoe(foes);
+		break;
+	case static_cast<int>(AttackMode::Berserk):
+		chosen = (CombatRoll(2) == 0) ? RandomFoe(foes) : NearestFoe(foes);
+		break;
+	case static_cast<int>(AttackMode::Random):
+		chosen = RandomFoe(foes);
+		break;
+	case static_cast<int>(AttackMode::Defend):
+	{
+		const int maxHp = CombatStrength(this);
+		const int currHp = static_cast<int>(m_hp);
+		chosen = (maxHp <= 2 * currHp) ? NearestFoe(foes) : WeakestFoe(foes);
+		break;
+	}
+	case static_cast<int>(AttackMode::Flank):
+	{
+		std::vector<AttackModeFoe> ganged;
+		for (const AttackModeFoe& foe : foes)
+		{
+			if (foe.allyOnThem)
+				ganged.push_back(foe);
+		}
+		chosen = ganged.empty() ? NearestFoe(foes) : NearestFoe(ganged);
+		break;
+	}
+	case static_cast<int>(AttackMode::Protect):
+	{
+		U7Object* ward = FindCombatProtectedPartyMember();
+		if (ward)
+		{
+			U7Object* best = nullptr;
+			float bestDist = 1.0e12f;
+			const int wardId = static_cast<int>(ward->m_ID);
+			for (const AttackModeFoe& foe : foes)
+			{
+				if (foe.obj->m_target == wardId && foe.dist < bestDist)
+				{
+					bestDist = foe.dist;
+					best = foe.obj;
+				}
+			}
+			chosen = best;
+		}
+		if (!chosen)
+			chosen = NearestFoe(foes);
+		break;
+	}
+	case static_cast<int>(AttackMode::Nearest):
+	default:
+		chosen = NearestFoe(foes);
+		break;
+	}
+
+	return chosen ? static_cast<int>(chosen->m_ID) : 0;
+}
+
+bool U7Object::UsesOriginalStanceCombat() const
+{
+	if (!g_isCombatMode || !g_mainState || !g_mainState->m_combatMode)
+		return false;
+	if (g_mainState->m_combatMode->GetStyle() != CombatStyle::Original)
+		return false;
+	// Manual is the Avatar's click-order stance. Everyone else, and an Avatar
+	// on any other stance, fights from m_attackMode.
+	if (m_NPCID == 0 && m_attackMode == static_cast<int>(AttackMode::Manual))
+		return false;
+	return true;
+}
+
+void U7Object::UpdateOriginalCombat()
+{
+	if (IsDeathStatus() || GetIsDead())
+		return;
+	if ((m_flags & kObjFlagAsleep) != 0 || (m_flags & kObjFlagParalyzed) != 0 || IsKnockedOut())
+		return;
+
+	RefreshPartyAttackRangeFromWeapon(this);
+
+	if (m_attackMode == static_cast<int>(AttackMode::Flee))
+	{
+		if (m_fearOppressorId != 0)
+			UpdateFearFlee();
+		else
+		{
+			const int foeId = SelectAttackModeTarget(false);
+			UpdateFleeFrom(foeId > 0 ? GetObjectFromID(foeId) : nullptr);
+		}
+		return;
+	}
+
+	U7Object* current = (m_target > 0) ? GetObjectFromID(m_target) : nullptr;
+	// Stay on a foe who just went down. Death, or leaving range, is what clears it.
+	const bool finishable = IsHostileCombatUnit(current) || IsDownedHostile(current);
+	if (!AttackModeFoeOk(this, current, false, true) || !finishable)
+		m_target = 0;
+	if (m_target == 0)
+		m_target = SelectAttackModeTarget(false);
+
+	if (m_target == 0)
+	{
+		HaltCombatChase(this);
+		UpdateMovement();
+		return;
+	}
+
+	if (!EngageCombatTarget())
+	{
+		m_target = SelectAttackModeTarget(false);
 		if (m_target != 0)
 			EngageCombatTarget();
 	}
@@ -1812,8 +2562,8 @@ void U7Object::StartSleepTimer()
 	const float now = SpellClockNow();
 	m_sleepNextMendCheckAt = now + g_secsPerMinute * 0.5f;
 
-	// Knockout stays on the real-time timer. Combat already refuses to mend,
-	// so HP <= 0 does not stand back up mid-fight.
+	// Knockout stays on the real-time timer. Hostiles do not mend during
+	// combat, so they stay down. Party members do mend, and stand once HP >= 1.
 	if (m_hp <= 0.0f || !InTurnBasedCombat())
 	{
 		m_sleepTurnsRemaining = 0;
@@ -1882,9 +2632,10 @@ void U7Object::UpdateSleepTimer()
 	const float now = SpellClockNow();
 	const bool inParty = g_Player && g_Player->NPCIDInParty(m_NPCID);
 
-	// While health <= 0, mend toward wake. Do not regenerate during combat —
-	// otherwise KO'd enemies stand up mid-fight (especially noticeable in TB).
-	if (m_hp <= 0.0f && !g_isCombatMode)
+	// While health <= 0, mend toward wake. Hostiles stay down for the whole
+	// fight, or a KO'd pirate stands back up. A party member at 0 is
+	// unconscious, not dead, and still mends while companions are fighting.
+	if (m_hp <= 0.0f && (!g_isCombatMode || inParty))
 	{
 		if (now >= m_sleepNextMendCheckAt)
 		{
@@ -2230,9 +2981,23 @@ void U7Object::SetAttackMode(int mode)
 {
 	if (mode < 0)
 		mode = 0;
+	if (mode > static_cast<int>(AttackMode::Manual))
+		mode = static_cast<int>(AttackMode::Manual);
 	m_attackMode = mode;
-	if (mode != 7)
+	if (mode != static_cast<int>(AttackMode::Flee))
 		m_fearOppressorId = 0;
+}
+
+bool U7Object::IsFleeing() const
+{
+	if (m_attackMode != static_cast<int>(AttackMode::Flee))
+		return false;
+	// Quas Wis always runs. A flee stance only takes over during original combat,
+	// so RTwP and turn-based enemies keep their existing chase.
+	if (m_fearOppressorId != 0)
+		return true;
+	return g_isCombatMode && g_mainState && g_mainState->m_combatMode
+		&& g_mainState->m_combatMode->GetStyle() == CombatStyle::Original;
 }
 
 U7Object* U7Object::FearOppressor() const
@@ -2264,16 +3029,28 @@ void U7Object::StartFear(int oppressorId)
 
 void U7Object::UpdateFearFlee()
 {
-	if (IsDeathStatus() || GetIsDead())
-		return;
+	UpdateFleeFrom(FearOppressor());
+}
 
-	U7Object* from = FearOppressor();
-	if (!from)
+void U7Object::UpdateFleeFrom(U7Object* from)
+{
+	if (IsDeathStatus() || GetIsDead())
 		return;
 
 	m_target = 0;
 	m_combatMoveOrder = false;
 	m_combatPathTargetId = 0;
+
+	if (!from)
+	{
+		m_pathWaypoints.clear();
+		m_currentWaypointIndex = 0;
+		m_pathfindingPending = false;
+		m_isMoving = false;
+		SetDest(m_Pos);
+		UpdateMovement();
+		return;
+	}
 
 	const float dx = m_Pos.x - from->m_Pos.x;
 	const float dz = m_Pos.z - from->m_Pos.z;
@@ -4380,10 +5157,14 @@ void U7Object::AlliedMonsterUpdate()
 	// Swarm keeps acting while combat orders are paused — autonomous distraction.
 
 	// Summons despawn outside the loaded terrain window. A charmed creature
-	// keeps their body until the charm wears off.
+	// keeps their body until the charm wears off. A good creature from a monster
+	// egg (paladins) stays and waits: eggs hatch well beyond that window, and
+	// despawning them on the spot meant they never appeared.
 	if ((m_flags & kObjFlagCharmed) == 0)
 	{
 		int cellx = 0, celly = 0;
+		if (m_eggAlly && !WorldToTerrainCell(static_cast<int>(m_Pos.x), static_cast<int>(m_Pos.z), cellx, celly))
+			return;
 		if (!WorldToTerrainCell(static_cast<int>(m_Pos.x), static_cast<int>(m_Pos.z), cellx, celly))
 		{
 			if (g_SoundSystem)
@@ -4541,8 +5322,7 @@ void U7Object::AlliedMonsterUpdate()
 	m_combatPathTargetId = m_target;
 
 	constexpr float kHarassRange = MELEE_RANGE_TILES + 0.85f;
-	const float distToHostile = Vector2Distance(
-		{ m_Pos.x, m_Pos.z }, { hostile->m_Pos.x, hostile->m_Pos.z });
+	const float distToHostile = sqrtf(CombatBodyDistanceSqr(this, hostile));
 	const Vector3 slot = buzzSlotAround(hostile);
 	const float distToSlot = Vector2Distance({ m_Pos.x, m_Pos.z }, { slot.x, slot.z });
 
@@ -4753,6 +5533,20 @@ void U7Object::InteractiveDraw()
 				m_fireFieldPlayStartup, m_fireFieldAnimStart, frames, frames / 2);
 		}
 		else if (m_animMode == ObjectAnimMode::Auto
+			&& m_objectData->m_isAnimated && animFrames > 2
+			&& m_objectData->m_tfaAnimType == 11)
+		{
+			// TFA animation type 11 (shafts 862/880, mill saw 933): frame 0 is the
+			// resting frame and never advances; frames 1..n-1 loop among
+			// themselves and never return to 0 (Exult: freeze_first 0, recycle n-1).
+			if (m_Frame != 0)
+			{
+				const float timePerFrame = 1.0f / 8.0f;
+				currentFrame = 1 + static_cast<int>((static_cast<unsigned int>(float(GetTime()) / timePerFrame)
+					+ (unsigned)m_animFrameOffset) % (unsigned)(animFrames - 1));
+			}
+		}
+		else if (m_animMode == ObjectAnimMode::Auto
 			&& m_objectData->m_isAnimated && animFrames > 1
 			// Flag cloth: flutter is the shared glTF idle, scaled by wind — do not
 			// cycle TFA frames (all frames share one mesh; cycling looked like the
@@ -4773,7 +5567,13 @@ void U7Object::InteractiveDraw()
 	}
 
 	// Roofs → ambient; wall cuboids → per-face lights; other walls → camera-side.
-	Color renderColor = g_Terrain
+	// Other flats light per tile in their shader (terrain light map), so they
+	// start from white here and keep only tints and fades in the color.
+	const bool cellLitFlat = g_Terrain && m_shapeData
+		&& g_flatLitShader.id > 0 && g_flatLitPaletteShader.id > 0
+		&& m_shapeData->CanDrawCellLitFlat()
+		&& g_Terrain->UsesCellLightingForFlat(this);
+	Color renderColor = (g_Terrain && !cellLitFlat)
 		? g_Terrain->GetLightingForObject(this, g_camera.position)
 		: Color{ 255, 255, 255, 255 };
 
@@ -4871,8 +5671,10 @@ void U7Object::InteractiveDraw()
 			freezeFrame = m_meshPoseFrame;
 		}
 
+		g_flatCellLighting = cellLitFlat;
 		m_shapeData->Draw(m_Pos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
 			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip);
+		g_flatCellLighting = false;
 	}
 }
 
@@ -4888,6 +5690,9 @@ void U7Object::EggDraw()
 
 void U7Object::MonsterDraw()
 {
+	if (DrawSleepingInBed())
+		return;
+
 	if (ShouldLieFlat())
 	{
 		DrawCorpseFlat();
@@ -5007,6 +5812,12 @@ void U7Object::HandleMonsterSpawnerEgg()
 			if (m_ObjectType == 200)
 			{
 				if (!egg.m_hasTriggered && Shape200FieldPlateTripped(this))
+					shouldActivate = true;
+			}
+			else if (egg.m_criteria == EggCriteria::PartyNear)
+			{
+				if (!egg.m_hasTriggered
+					&& EuclideanPartyNear(this, static_cast<float>(egg.m_distance), false))
 					shouldActivate = true;
 			}
 			else if (dist <= (float)egg.m_distance && !egg.m_hasTriggered)
@@ -5187,6 +5998,27 @@ void U7Object::HatchMonsterEggNow()
 	int desiredCount = std::max(1, egg.m_spawnCount);
 	int existingCount = 0;
 
+	// The side this egg's creatures fight on (same rule as the hatch below).
+	// Creatures that hatched before that rule (saved as neutral) are put on it
+	// here, because they also stop this egg from hatching replacements.
+	int eggAlignment = egg.m_monsterAlignment & 3;
+	if (eggAlignment == 0)
+	{
+		for (const MonsterData& md : g_monsterData)
+		{
+			if (static_cast<int>(md.m_shape) == shapeToSpawn)
+			{
+				eggAlignment = md.m_alignmentFlags & 3;
+				break;
+			}
+		}
+	}
+	int eggTeam = 0;
+	if (eggAlignment == 2 || eggAlignment == 3)
+		eggTeam = 1;
+	else if (eggAlignment == 1 && egg.m_monsterWorkType == 0)
+		eggTeam = 2;
+
 	for (const auto& [id, objPtr] : g_objectList)
 	{
 		if (!objPtr)
@@ -5200,7 +6032,14 @@ void U7Object::HatchMonsterEggNow()
 
 		float dist = Vector2Distance({ m_Pos.x, m_Pos.z }, { obj->m_Pos.x, obj->m_Pos.z });
 		if (dist <= MONSTER_SPAWN_CHECK_RADIUS)
+		{
 			++existingCount;
+			if (obj->m_Team == 0 && eggTeam != 0 && (obj->m_flags & kObjFlagCharmed) == 0)
+			{
+				obj->m_Team = eggTeam;
+				obj->m_eggAlly = (eggTeam == 2);
+			}
+		}
 	}
 
 	if (existingCount >= desiredCount)
@@ -5262,17 +6101,31 @@ void U7Object::HatchMonsterEggNow()
 				? 12u
 				: egg.m_monsterWorkType;
 
-			// Hostile if combat schedule OR evil/chaotic egg alignment (2/3).
-			const bool hostile =
-				egg.m_monsterWorkType == 0 ||
-				egg.m_monsterAlignment == 2 ||
-				egg.m_monsterAlignment == 3;
+			// Exult Monster_actor::create: a neutral egg (0) gives the monster its
+			// MONSTERS.DAT alignment. Combat_schedule only treats evil and chaotic
+			// creatures as the party's foes, so the combat schedule byte alone does
+			// not make a creature hostile (sheep and other grazers are neutral).
+			int alignment = egg.m_monsterAlignment & 3;
+			if (alignment == 0 && monData)
+				alignment = monData->m_alignmentFlags & 3;
+			const bool hostile = alignment == 2 || alignment == 3;
 			if (hostile)
 			{
 				spawned->m_Team = 1; // 0 = neutral/player, 1 = hostile
 
 				if (g_isCombatMode && g_mainState)
 					g_mainState->EnsureCombatParticipant(static_cast<int>(newId));
+			}
+			else if (alignment == 1 && egg.m_monsterWorkType == 0)
+			{
+				// A good creature on the combat schedule fights evil and chaotic ones
+				// (Exult Combat_schedule::is_enemy) and never the party: the paladins
+				// south of Yew against the bandit fighters and mage. Team 2 is the
+				// engine's side for creatures that fight hostiles alongside the party.
+				spawned->m_Team = 2;
+				spawned->m_eggAlly = true;
+				if (g_isCombatMode && g_mainState)
+					g_mainState->EnsureCombatParticipant(static_cast<int>(newId), false);
 			}
 
 			spawned->MonsterInit();
@@ -5331,12 +6184,22 @@ static void JukeboxAcquire(int track, bool continuous)
 	if (!music)
 		return;
 
-	// A second continuous egg of the track already playing joins it.
-	// A one-shot always starts, including when this egg is entered again.
-	if (continuous && g_jukeboxTrack == track && g_SoundSystem->GetCurrentMusicName() == path)
+	// PlayMusic restarts the stream. Any egg whose song is already playing
+	// leaves the playhead where it is. A continuous egg still joins the hold
+	// and keeps the track looping until the last one is left.
+	if (g_SoundSystem->GetCurrentMusicName() == path)
 	{
-		++g_jukeboxHolders;
-		g_SoundSystem->SetMusicLooping(true);
+		if (continuous)
+		{
+			if (g_jukeboxTrack == track)
+				++g_jukeboxHolders;
+			else
+			{
+				g_jukeboxTrack = track;
+				g_jukeboxHolders = 1;
+			}
+			g_SoundSystem->SetMusicLooping(true);
+		}
 		return;
 	}
 
@@ -5428,6 +6291,46 @@ static std::string CapitalizeMonsterName(const std::string& name)
 	return out;
 }
 
+static int RollMonsterAttackMode(unsigned char categoryByte)
+{
+	// Exult Monster_info: low 3 bits, with 0 remapped to the unpredictable row.
+	int cat = categoryByte & 7;
+	if (cat == 0)
+		cat = 2;
+	else
+		--cat;
+	if (cat < 0)
+		cat = 0;
+	if (cat > 4)
+		cat = 4;
+
+	static const int odds[5][4] = {
+		{ 20, 45, 70, 100 },
+		{ 50, 100, 0, 0 },
+		{ 35, 70, 100, 0 },
+		{ 35, 55, 70, 100 },
+		{ 50, 100, 0, 0 }
+	};
+	static const int modes[5][4] = {
+		{ static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Random), static_cast<int>(AttackMode::Flee), static_cast<int>(AttackMode::Nearest) },
+		{ static_cast<int>(AttackMode::Weakest), static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Nearest) },
+		{ static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Random), static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Nearest) },
+		{ static_cast<int>(AttackMode::Flank), static_cast<int>(AttackMode::Defend), static_cast<int>(AttackMode::Weakest), static_cast<int>(AttackMode::Strongest) },
+		{ static_cast<int>(AttackMode::Berserk), static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Nearest), static_cast<int>(AttackMode::Nearest) }
+	};
+
+	int prob = 0;
+	if (g_NonVitalRNG)
+		prob = static_cast<int>(g_NonVitalRNG->Random(100u));
+	int i = 0;
+	for (; i < 3; ++i)
+	{
+		if (prob < odds[cat][i])
+			break;
+	}
+	return modes[cat][i];
+}
+
 void U7Object::MonsterInit()
 {
 	m_speed = 5.0f;
@@ -5450,6 +6353,7 @@ void U7Object::MonsterInit()
 			// with their WEAPONS.DAT row instead of this value.
 			if (m_BaseAttack <= 0.0f && md.m_damage > 0)
 				m_BaseAttack = static_cast<float>(md.m_damage);
+			m_attackMode = RollMonsterAttackMode(md.m_monsterCategory);
 			break;
 		}
 	}
@@ -5462,20 +6366,13 @@ void U7Object::MonsterInit()
 			m_attackCooldown = 0.5f;
 	}
 
-	// Build full action texture set + legacy walk table from this shape.
-	m_walkTexturesUpright = false;
-	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
+	// Build full action texture set + legacy walk table from this shape, then
+	// the type's character sheet over it when there is one.
+	BuildMonsterWalkTextures();
+	if (m_walkTextures.empty() && (g_LuaDebug || g_showEggs))
 	{
-		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
-	}
-	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
-	{
-		m_walkTextures.clear();
-		if (g_LuaDebug || g_showEggs)
-		{
-			DebugPrint("MonsterInit: shape " + std::to_string(m_ObjectType) +
-				" missing walk frames; falling back to InteractiveDraw");
-		}
+		DebugPrint("MonsterInit: shape " + std::to_string(m_ObjectType) +
+			" missing walk frames; falling back to InteractiveDraw");
 	}
 
 	// DrawWalkBillboard draws at m_Pos with no +0.5 offset (same as NPCs). Spawn
@@ -5491,6 +6388,30 @@ void U7Object::MonsterInit()
 	ApplyMonsterEquipment(this);
 }
 
+void U7Object::BuildMonsterWalkTextures()
+{
+	// SHAPES.VGA clips always: actions a sheet leaves out still have frames.
+	m_walkTexturesUpright = false;
+	m_sheetActionTextures = NpcActionTextures{};
+	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
+		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
+	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
+		m_walkTextures.clear();
+
+	// Humanoid monsters (headless, troll, pirate, ...) share the NPCs' type sheets.
+	if (const std::string* typeStem = WalkSheetTypeStem(m_ObjectType))
+	{
+		std::vector<std::vector<Texture*>> walk;
+		NpcActionTextures actions;
+		if (LoadCharacterSheet("Images/WalkSheets/Types/" + *typeStem + ".png", walk, actions))
+		{
+			m_walkTextures = std::move(walk);
+			m_sheetActionTextures = actions;
+			m_walkTexturesUpright = true;
+		}
+	}
+}
+
 void U7Object::InitUsecodeObjectSchedule()
 {
 	// Do not convert this to UNIT_TYPE_NPC or spawn an npc.dat slot.
@@ -5501,13 +6422,7 @@ void U7Object::InitUsecodeObjectSchedule()
 	if (m_speed <= 0.0f)
 		m_speed = 5.0f;
 	if (m_walkTextures.empty())
-	{
-		m_walkTexturesUpright = false;
-		if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
-			CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
-		else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
-			m_walkTextures.clear();
-	}
+		BuildMonsterWalkTextures();
 	// Default combat (0) is for npc.dat. Wait until usecode picks loiter/sit/patrol.
 	if (m_currentActivity == 0)
 		m_currentActivity = 15;
@@ -5617,8 +6532,16 @@ void U7Object::HandleWeatherEgg()
 			justTriggered = true;
 		}
 		break;
-	case EggCriteria::AvatarNear:
 	case EggCriteria::PartyNear:
+		{
+			const float radius = (egg.m_distance > 0)
+				? static_cast<float>(egg.m_distance)
+				: 2.0f;
+			if (EuclideanPartyNear(this, radius, false))
+				justTriggered = true;
+		}
+		break;
+	case EggCriteria::AvatarNear:
 	default:
 		{
 			const float radius = (egg.m_distance > 0)
@@ -5726,8 +6649,17 @@ void U7Object::HandleTeleporterEgg()
 		}
 		break;
 
-	case EggCriteria::AvatarNear:
 	case EggCriteria::PartyNear:
+		{
+			const float radius = (m_eggData.m_distance > 0)
+				? static_cast<float>(m_eggData.m_distance)
+				: 2.0f;
+			if (EuclideanPartyNear(this, radius, true))
+				justTriggered = true;
+		}
+		break;
+
+	case EggCriteria::AvatarNear:
 	default:
 		// Default: proximity radius (Exult: any tile in area, exact lift).
 		{
@@ -6733,6 +7665,9 @@ void U7Object::Shutdown()
 
 void U7Object::NPCDraw()
 {
+	if (DrawSleepingInBed())
+		return;
+
 	if (ShouldLieFlat())
 	{
 		DrawCorpseFlat();
@@ -6806,6 +7741,17 @@ namespace
 		return sd.IsValid() && sd.m_texture != nullptr && sd.m_texture->m_Texture.id > 0;
 	}
 
+	// The body shape a creature leaves when it dies (bodies.c), or -1.
+	int RemainsShapeForCreature(int creatureShape)
+	{
+		for (const BodyRemains& entry : kBodyRemains)
+		{
+			if (entry.type == creatureShape)
+				return entry.shape;
+		}
+		return -1;
+	}
+
 	// KO and sleep: the creature's lie frame. Death: the remains sprite, when one exists.
 	void ResolveLieFlatArt(const U7Object& obj, int& shape, int& frame)
 	{
@@ -6826,6 +7772,31 @@ namespace
 			return;
 		}
 	}
+}
+
+// A downed or dead creature lies flat. Its pick box is set when it falls, but
+// the art may not be loaded yet then, which left a single tile beside the body
+// as the only clickable spot. Rebuild it from the art that is drawn now.
+void U7Object::RefreshLieFlatPickBox()
+{
+	if (m_UnitType != UnitTypes::UNIT_TYPE_NPC && m_UnitType != UnitTypes::UNIT_TYPE_MONSTER)
+		return;
+	if (!ShouldLieFlat())
+		return;
+	Vector3 bedCenter;
+	float bedYaw = 0.0f;
+	int bedFrame = 0;
+	if (GetSleepingInBedPlacement(bedCenter, bedYaw, bedFrame))
+		return;
+
+	int shape = 0;
+	int frame = 0;
+	ResolveLieFlatArt(*this, shape, frame);
+	if (!FlatFrameDrawable(shape, frame))
+		return;
+	ShapeData& art = g_shapeTable[shape][frame];
+	const bool centerOnPos = (art.GetDrawType() == ShapeDrawType::OBJECT_DRAW_BILLBOARD);
+	m_boundingBox = art.GetAsFlatBoundingBox(m_Pos, 0.15f, Vector3{ 1, 1, 1 }, centerOnPos);
 }
 
 void U7Object::DrawCorpseFlat()
@@ -6904,6 +7875,7 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	Texture* finalTexture = nullptr;
 	float billboardAngle = -45.0f;
 	bool drawingUprightSheet = false;
+	int legacyPhase = 0;
 
 	Vector3 cameraAngle = Vector3Subtract(g_camera.position, g_camera.target);
 	Vector3 cameraVector = Vector3{ cameraAngle.x, 0, cameraAngle.z };
@@ -6926,12 +7898,77 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	int finalAngle = (int(angle) + 7) % 8;
 
 	const NpcActionTextures* actions = GetNpcActionTextures();
+	// Character-sheet art for the other actions. Only with a sheet's walk strip.
+	// NPCs keep theirs in NPCData; monsters on the object.
+	const NpcActionTextures& sheetSource = m_NPCData ? m_NPCData->m_sheetActionTextures : m_sheetActionTextures;
+	const NpcActionTextures* sheets = (uprightSheet && sheetSource.valid) ? &sheetSource : nullptr;
+	auto sheetTexture = [&](NpcAnimAction action, int phase) -> Texture*
+	{
+		if (!sheets)
+			return nullptr;
+		const int count = actions ? GetNpcActionPhaseCount(*actions, action, finalAngle) : 0;
+		return GetNpcSheetTexture(*sheets, action, finalAngle, phase, count);
+	};
+
+	// Standing still with a stand sheet: it replaces the walk sheet's first column.
+	// More than one column is an idle loop.
+	Texture* standSheet = nullptr;
+	if (sheets && !poseOverride && !m_isMoving && m_npcAnimAction == NpcAnimAction::Stand)
+	{
+		const auto& clip = sheets->textures[static_cast<size_t>(NpcAnimAction::Stand)][finalAngle];
+		if (!clip.empty())
+		{
+			const bool paused = g_mainState && g_mainState->m_paused;
+			const size_t idle = paused ? 0 : static_cast<size_t>(int(GetTime() * 1000) / 200) % clip.size();
+			standSheet = clip[idle];
+		}
+	}
+
+	// An action (attack, cast, kneel, ...) with its own sheet.
+	Texture* actionSheet = nullptr;
+	if (sheets && !poseOverride && m_npcAnimAction != NpcAnimAction::Walk &&
+	    m_npcAnimAction != NpcAnimAction::Stand)
+		actionSheet = sheetTexture(m_npcAnimAction, m_npcAnimPhase);
+
+	// A usecode pose frame (sit, kneel, ...) with a sheet for that pose.
+	Texture* poseSheet = nullptr;
+	if (sheets && poseOverride)
+	{
+		NpcAnimAction poseAction = NpcAnimAction::Stand;
+		int posePhase = 0;
+		NpcPoseToAction(m_overrideFrame & 15, poseAction, posePhase);
+		poseSheet = sheetTexture(poseAction, posePhase);
+		if (!poseSheet && poseAction == NpcAnimAction::Stand &&
+		    walkTextures.size() > static_cast<size_t>(finalAngle) && !walkTextures[finalAngle].empty())
+			poseSheet = walkTextures[finalAngle][0];
+		else if (!poseSheet && poseAction == NpcAnimAction::Walk)
+			poseSheet = GetNpcSheetTexture(*sheets, NpcAnimAction::Walk, finalAngle, posePhase, 0);
+	}
+
 	const bool useActionTable = actions && actions->valid &&
 		!(uprightSheet && (m_npcAnimAction == NpcAnimAction::Walk ||
 		                   m_npcAnimAction == NpcAnimAction::Stand));
 
+	if (poseSheet)
+	{
+		finalTexture = poseSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
+	else if (standSheet)
+	{
+		finalTexture = standSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
+	else if (actionSheet)
+	{
+		finalTexture = actionSheet;
+		billboardAngle = 0.0f;
+		drawingUprightSheet = true;
+	}
 	// Pose override (sleeping, sitting, knocked out) — the shape's own frame.
-	if (poseOverride)
+	else if (poseOverride)
 	{
 		finalTexture = &g_shapeTable[m_ObjectType][m_overrideFrame].m_texture->m_Texture;
 		billboardAngle = m_overrideFrame % 2 ? 45.0f : 0.0f;
@@ -6961,10 +7998,10 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		// Legacy walk-table path (WalkSheets for walk/stand, or missing action bake).
 		const int framerate = 200;
 		const int frameCount = int(walkTextures[finalAngle].size());
-		int thisTime = (int(GetTime() * 1000) / framerate) % frameCount;
-		if (!m_isMoving || (g_mainState && g_mainState->m_paused)) thisTime = 0;
+		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
+		if (!m_isMoving || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
 
-		finalTexture = walkTextures[finalAngle][thisTime];
+		finalTexture = walkTextures[finalAngle][legacyPhase];
 		if (uprightSheet)
 		{
 			billboardAngle = 0.0f;
@@ -6978,21 +8015,25 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		}
 	}
 
-	// U7 shape frames: 8 pixels = 1 tile. Replacement sheets are upright art at
-	// arbitrary resolution — scale to a fixed 4-tile character height instead.
+	// U7 shape frames: 8 pixels = 1 tile. Walk sheets are upright art drawn at
+	// one fixed pixel scale for every NPC, so a boy stays smaller than a man.
 	Vector3 dims;
 	Vector3 finalPos = m_Pos;
 	if (drawingUprightSheet)
 	{
-		constexpr float kUprightWorldHeight = 4.5f;
-		constexpr float kUprightWidthScale = 1.5f; // WalkSheet art reads thin; fatten width only.
+		// Sheet pixels per tile. Tools/make_test_walksheets.py writes the original
+		// art at 4x; at 28 an adult's cell (~150 px) stands about 5.4 tiles tall.
+		// Replacement art must use one scale across all its sheets.
+		constexpr float kSheetPixelsPerTile = 28.0f;
+		// Width per pixel relative to height; the sheet art reads thin at 1:1.
+		constexpr float kSheetWidthRatio = 0.875f;
 		const float aspect = float(finalTexture->width) / float(finalTexture->height);
-		dims = { kUprightWorldHeight * aspect * kUprightWidthScale, kUprightWorldHeight, 1.0f };
+		dims.y = float(finalTexture->height) / kSheetPixelsPerTile;
+		dims.x = dims.y * aspect * kSheetWidthRatio;
+		dims.z = 1.0f;
 		// DrawBillboardPro origin {0,0} is the billboard center; lift by half height
-		// so the bottom of the sprite sits on the ground at m_Pos.
-		finalPos.y += dims.y * 0.6f;
-		dims.x = dims.x * .70f;
-		dims.y = dims.y * 1.2f;
+		// so the bottom of the sprite (the ground line of every sheet) sits at m_Pos.
+		finalPos.y += dims.y * 0.5f;
 	}
 	else if (poseOverride && IsSleepingPose())
 	{
@@ -7011,12 +8052,59 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	if (!(poseOverride && IsSleepingPose()))
 		finalPos.y += m_drawHeightOffset;
 
+	// Billboard tweak pos / size / rot from the frame on screen. Stored Rot is an
+	// offset on the facing angle already chosen; 0 leaves ±45 alone. Defaults
+	// (scale 1, pos 0, rot 0) do not move the sprite.
+	// Upright character sheets are not VGA frames, so they use the object's
+	// frame. Sheet art is already upright, so a stored rotation turns it away
+	// from upright, and one turn tips a right-facing row nose-down and a
+	// left-facing one nose-up.
+	{
+		const ShapeData* tweakFrame = nullptr;
+		if (poseOverride && !drawingUprightSheet)
+		{
+			tweakFrame = &g_shapeTable[m_ObjectType][m_overrideFrame];
+		}
+		else if (!drawingUprightSheet && m_ObjectType >= 0 && m_ObjectType < 1024)
+		{
+			const NpcAnimAction action = useActionTable ? m_npcAnimAction : NpcAnimAction::Walk;
+			const int phase = useActionTable ? m_npcAnimPhase : legacyPhase;
+			const int frame = GetNpcActionSourceFrame(m_ObjectType, action, finalAngle, phase);
+			if (frame >= 0 && frame < 32)
+				tweakFrame = &g_shapeTable[m_ObjectType][frame];
+		}
+		else if (m_shapeData != nullptr)
+		{
+			tweakFrame = m_shapeData;
+		}
+
+		if (tweakFrame != nullptr)
+		{
+			dims.x *= tweakFrame->m_Scaling.x;
+			dims.y *= tweakFrame->m_Scaling.y;
+			finalPos = Vector3Add(finalPos, tweakFrame->m_TweakPos);
+			billboardAngle += tweakFrame->m_rotation;
+		}
+	}
+
 	const float viewFade = GetFirstPersonViewFade(m_Pos);
 	if (viewFade <= 0.02f)
 		return;
 
 	constexpr float kDropShadowScale = 1.5f;
-	const Vector3 shadowPos = FlatUnderFeetOrigin(m_Pos, kDropShadowScale, 0.02f);
+	Vector3 shadowFeet = m_Pos;
+	if (drawingUprightSheet)
+	{
+		// An upright walk-sheet card covers the back half of the shadow, so the
+		// half left showing sits in front of the feet and the figure seems to
+		// float. Slide the shadow away from the camera so the feet sit in it.
+		constexpr float kUprightShadowBack = 0.35f; // tiles
+		Vector3 away = Vector3Subtract(g_camera.target, g_camera.position);
+		away.y = 0.0f;
+		if (Vector3LengthSqr(away) > 0.0001f)
+			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(Vector3Normalize(away), kUprightShadowBack));
+	}
+	const Vector3 shadowPos = FlatUnderFeetOrigin(shadowFeet, kDropShadowScale, 0.02f);
 	SetMaterialTexture(&g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, *g_ResourceManager->GetTexture("Images/dropshadow.png"));
 	Color shadowTint = BLACK;
 	shadowTint.a = static_cast<unsigned char>(std::clamp(
@@ -7100,6 +8188,9 @@ void U7Object::DrawMeshId()
 	// Match InteractiveDraw → ShapeData::Draw (shape scale, not object m_Scaling).
 	m_shapeData->DrawMeshId(m_Pos, m_Angle, idColor);
 }
+
+// Exult Schedule::wait. schedule_npcs does not move an NPC who is already waiting.
+static constexpr int kActivityWait = 15;
 
 // Helper function to convert activity ID to script name
 static std::string GetActivityScriptName(int activityId)
@@ -7296,19 +8387,12 @@ void U7Object::NPCUpdate()
 	bool isPartyMember = (m_NPCID == 0) || (g_Player && g_Player->NPCIDInParty(m_NPCID));
 	bool skipScheduleActivities = isPartyMember; // Avatar + companions
 
-	// Entering the Avatar interest bubble after being out of range (or first tick):
-	// force a fresh "most recent schedule slot" apply on the next activity batch.
-	constexpr unsigned int kDormantUpdateGap = 90; // ~1.5s at 60fps
-	const bool wakingIntoInterest =
-		(m_lastNpcUpdateFrame == 0) ||
-		(g_CurrentUpdate > m_lastNpcUpdateFrame + kDormantUpdateGap);
+	// First tick (new game or load): resolve the schedule slot and start the
+	// activity fresh. Every NPC in the world is simulated every frame now, so
+	// there is no dormant "wake into the Avatar bubble" (and no teleport snap).
+	const bool wakingIntoInterest = (m_lastNpcUpdateFrame == 0);
 	if (wakingIntoInterest)
 	{
-		// Only arm wake-snap when actually schedule-following. Otherwise a later
-		// start_npc_schedule (e.g. Petre/Finnigan after the intro) inherits a stale
-		// snap flag and teleports across town instead of pathfinding.
-		if (m_followingSchedule && !skipScheduleActivities)
-			m_scheduleWakeSnapPending = true;
 		// Re-resolve schedule even if the clock slot hasn't changed since we last ran.
 		m_lastSchedule = -1;
 		// Restart activity scripts when coming back online (stale coroutines from
@@ -7361,6 +8445,13 @@ void U7Object::NPCUpdate()
 				UpdateMovement();
 				return;
 			}
+			return;
+		}
+
+		// Original: stance combat, including the Avatar unless they are on Manual.
+		if (UsesOriginalStanceCombat())
+		{
+			UpdateOriginalCombat();
 			return;
 		}
 
@@ -7494,7 +8585,15 @@ void U7Object::NPCUpdate()
 		// Time changed, first apply, or wake-into-range (m_lastSchedule forced to -1).
 		if (m_lastSchedule != (int)g_scheduleTime)
 		{
-			if (!npcData->m_schedule.empty())
+			// Exult schedule_npcs skips Wait. Gilberto's npc.dat Wait is the healer;
+			// his 6:00 sleep entry is his own house, and must not pull him there.
+			if (npcData->m_currentActivity == kActivityWait)
+			{
+				m_lastSchedule = (int)g_scheduleTime;
+				m_pendingScheduleTime = -1;
+				m_scheduleWakeSnapPending = false;
+			}
+			else if (!npcData->m_schedule.empty())
 			{
 				// Exact slot if listed; else continue the most recent earlier slot
 				// (Paul/Meryl/Dustin only define times 0 and 2).
@@ -7512,36 +8611,35 @@ void U7Object::NPCUpdate()
 						float(activeSchedule->m_destY) + 0.5f
 					};
 
-					// Schedule coords often land on tables/chairs — snap to nearest ground-walkable.
+					// Schedule spots often sit on a table, chair or bed. Use the nearest
+					// tile a character can stand on, in the same building as the spot
+					// (the old ring search could pick a tile outside the wall, or in
+					// the house next door).
 					if (g_pathfindingSystem)
 					{
 						const int gx = (int)floorf(dest.x);
 						const int gz = (int)floorf(dest.z);
-						if (!g_pathfindingSystem->GetCachedGroundWalkable(gx, gz))
+						float standY;
+						bool standDoor;
+						if (!g_pathfindingSystem->GetGroundStand(gx, gz, standY, standDoor) || standDoor)
 						{
-							bool found = false;
-							for (int r = 1; r <= 8 && !found; ++r)
+							Vector3 stand;
+							if (g_pathfindingSystem->FindStandNear(gx, gz, 8,
+								g_pathfindingSystem->GetRoofGroupAt(gx, gz), stand))
 							{
-								for (int dz = -r; dz <= r && !found; ++dz)
-								{
-									for (int dx = -r; dx <= r && !found; ++dx)
-									{
-										if (abs(dx) != r && abs(dz) != r)
-											continue;
-										const int tx = gx + dx;
-										const int tz = gz + dz;
-										if (g_pathfindingSystem->GetCachedGroundWalkable(tx, tz))
-										{
-											dest = { tx + 0.5f, 0.0f, tz + 0.5f };
-											found = true;
-										}
-									}
-								}
+								dest = stand;
 							}
 						}
 					}
 
 					const float distToSched = Vector2Distance({ m_Pos.x, m_Pos.z }, { dest.x, dest.z });
+
+					// A new slot starts its failure count over.
+					if (m_pendingScheduleTime != (int)g_scheduleTime)
+					{
+						m_schedulePathFailures = 0;
+						m_scheduleGaveUp = false;
+					}
 
 					// Already at (or next to) schedule destination — commit slot, allow activity.
 					if (distToSched <= 2.5f)
@@ -7551,44 +8649,42 @@ void U7Object::NPCUpdate()
 						m_isSchedulePath = false;
 						m_pathfindingPending = false;
 						m_scheduleWakeSnapPending = false;
+						m_schedulePathFailures = 0;
 					}
 					else if (g_mainState->IsNpcSchedulesEnabled() && g_mainState->m_npcPathfindingEnabled)
 					{
-						// Snap on wake into the Avatar bubble (or teleport-in). Continuously
-						// simulated NPCs pathfind — don't teleport Spark to lunch mid-walk.
-						constexpr float kScheduleSnapTiles = 16.0f;
-						if (m_scheduleWakeSnapPending && distToSched > kScheduleSnapTiles)
+						constexpr int kMaxSchedulePathFailures = 4;
+						if (m_schedulePathFailures >= kMaxSchedulePathFailures)
 						{
-							if (IsSittingPose() || IsSleepingPose() || m_furnitureObjectId >= 0)
-								ClearOverrideFrame(&dest);
-							SetPos(dest);
-							SetDest(dest);
+							// No way there. The original falls back to wandering; here the
+							// NPC takes up the slot's activity where it stands and tries
+							// again at the next slot. Nobody teleports.
 							m_lastSchedule = (int)g_scheduleTime;
 							m_pendingScheduleTime = -1;
-							m_isSchedulePath = false;
-							m_pathfindingPending = false;
-							m_pathWaypoints.clear();
-							m_currentWaypointIndex = 0;
-							m_isMoving = false;
-							m_scheduleWakeSnapPending = false;
+							m_scheduleGaveUp = true;
+							NPCDebugPrint("Schedule: NPC " + std::to_string(m_NPCID) + " gave up walking to (" +
+								std::to_string((int)dest.x) + "," + std::to_string((int)dest.z) + ")");
 						}
-						// Don't commit m_lastSchedule until a path succeeds — otherwise a single
-						// failure (Spark→inn) never retries and eat_at_inn paths to a house chair.
 						else
 						{
-							m_scheduleWakeSnapPending = false;
+							// Don't commit m_lastSchedule until the walk arrives — otherwise a single
+							// failure (Spark→inn) never retries and eat_at_inn paths to a house chair.
 							const float now = GetTime();
 							if (!m_pathfindingPending && !m_isSchedulePath && now >= m_schedulePathRetryAt)
 							{
-								// Stand up immediately toward the new schedule dest — don't wait for
-								// the background path result (that delay looked like stand-up lag).
-								if (IsSittingPose() || IsSleepingPose() || m_furnitureObjectId >= 0)
-									ClearOverrideFrame(&dest);
+								// The old slot's activity ends here; the new one starts on arrival.
+								if (npcData->m_lastActivity >= 0 && g_ScriptingSystem)
+								{
+									const std::string oldScript =
+										GetActivityScriptName(npcData->m_lastActivity) + "_" + std::to_string(m_NPCID);
+									if (g_ScriptingSystem->IsCoroutineActive(oldScript))
+										g_ScriptingSystem->CleanupCoroutine(oldScript);
+									npcData->m_lastActivity = -1;
+								}
 
-								m_pathfindingPending = true;
 								m_pendingScheduleTime = (int)g_scheduleTime;
 								m_schedulePathRetryAt = now + 2.0f;
-								g_mainState->EnqueueSchedulePathRequest(m_NPCID, GetPos(), dest);
+								g_mainState->EnqueueNpcPathRequest(this, dest, /*activity=*/false, /*continuation=*/false);
 							}
 						}
 					}
@@ -7652,18 +8748,13 @@ void U7Object::NPCUpdate()
 				}
 			}
 
-			// Only start activity once near the schedule destination. Otherwise
-			// eat_at_inn finds a chair in the NPC's house (west of Spark) instead of the inn.
-			bool nearScheduleDest = true;
-			if (const NPCSchedule* active =
-					FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
-			{
-				Vector3 schedDest = {
-					float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
-				};
-				nearScheduleDest =
-					Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
-			}
+			// Only start the activity once the schedule walk has arrived (the slot is
+			// committed on arrival, or when the walk was given up). Starting it on the
+			// way let eat_at_inn find a chair in the NPC's own house instead of the
+			// inn, and sleep pick a bed in the house next door.
+			// Wait is already where npc.dat left him; schedule.dat is not that spot.
+			const bool nearScheduleDest = (currentActivity == kActivityWait) ||
+				(m_lastSchedule == (int)g_scheduleTime);
 
 			if (!m_pathfindingPending && !m_isSchedulePath && nearScheduleDest)
 			{
@@ -7715,16 +8806,10 @@ void U7Object::NPCUpdate()
 		// Activity hasn't changed - resume if not on schedule path and near dest
 		else if (currentActivity >= 0 && !m_pathfindingPending && !m_isSchedulePath)
 		{
-			bool nearForResume = true;
-			if (const NPCSchedule* active =
-					FindActiveScheduleEntry(npcData->m_schedule, (int)g_scheduleTime))
-			{
-				Vector3 schedDest = {
-					float(active->m_destX) + 0.5f, 0.0f, float(active->m_destY) + 0.5f
-				};
-				nearForResume =
-					Vector2Distance({ m_Pos.x, m_Pos.z }, { schedDest.x, schedDest.z }) <= 10.0f;
-			}
+			// Activities roam (loiter walks 12 tiles out), so resuming no longer
+			// requires standing near the schedule spot, only that its walk is done.
+			const bool nearForResume = (m_lastSchedule == (int)g_scheduleTime) ||
+				(currentActivity == kActivityWait);
 			if (nearForResume)
 			{
 				std::string script_name = GetActivityScriptName(currentActivity) + "_" + std::to_string(m_NPCID);
@@ -7777,6 +8862,101 @@ void U7Object::NPCUpdate()
 	UpdateMovement();
 }
 
+// Someone else already has this square. Step to a free neighbor so an
+// in-range hold cannot freeze a pile. Combat pause never reaches here.
+// Returns true when a step off was armed (Dest set, old path dropped).
+static bool TryStepOffSharedSquare(U7Object* unit)
+{
+	if (!unit || !g_pathfindingSystem)
+		return false;
+	if (unit->m_isContained || unit->m_Team == 2)
+		return false;
+	if (unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC
+		&& unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+		return false;
+	if (unit->GetIsDead() || unit->IsDeathStatus() || unit->IsKnockedOut())
+		return false;
+	if ((unit->m_flags & kObjFlagAsleep) != 0 || (unit->m_flags & kObjFlagParalyzed) != 0)
+		return false;
+	// A chair or a bed owns this tile with the sitter. A usecode script owns the body.
+	if (unit->GetFurnitureObjectId() >= 0 || unit->IsSittingPose() || unit->IsSleepingPose())
+		return false;
+	if (unit->IsInUsecodeScript())
+		return false;
+
+	const int tileX = (int)floorf(unit->m_Pos.x);
+	const int tileZ = (int)floorf(unit->m_Pos.z);
+	if (!g_pathfindingSystem->IsTileOccupiedByAnotherUnit(tileX, tileZ, unit->m_Pos.y, unit))
+		return false;
+
+	U7Object* focus = (unit->m_target > 0) ? GetObjectFromID(unit->m_target) : nullptr;
+
+	struct StepOff
+	{
+		int x;
+		int z;
+		float score;
+	};
+	std::vector<StepOff> cands;
+	cands.reserve(8);
+
+	const int dirs[8][2] = {
+		{0, -1}, {0, 1}, {1, 0}, {-1, 0},
+		{1, -1}, {1, 1}, {-1, -1}, {-1, 1}
+	};
+	for (int i = 0; i < 8; ++i)
+	{
+		const int nx = tileX + dirs[i][0];
+		const int nz = tileZ + dirs[i][1];
+		const bool diagonal = (dirs[i][0] != 0 && dirs[i][1] != 0);
+		if (diagonal)
+		{
+			if (!g_pathfindingSystem->IsPositionWalkable(tileX + dirs[i][0], tileZ, unit->m_Pos.y, unit))
+				continue;
+			if (!g_pathfindingSystem->IsPositionWalkable(tileX, tileZ + dirs[i][1], unit->m_Pos.y, unit))
+				continue;
+		}
+		if (!g_pathfindingSystem->IsPositionWalkable(nx, nz, unit->m_Pos.y, unit))
+			continue;
+
+		float score = (float)nx * 4096.0f + (float)nz;
+		if (focus)
+		{
+			const float dx = (nx + 0.5f) - focus->m_Pos.x;
+			const float dz = (nz + 0.5f) - focus->m_Pos.z;
+			score = dx * dx + dz * dz;
+		}
+		cands.push_back(StepOff{ nx, nz, score });
+	}
+	if (cands.empty())
+		return false;
+
+	std::sort(cands.begin(), cands.end(), [](const StepOff& a, const StepOff& b) {
+		if (a.score != b.score)
+			return a.score < b.score;
+		if (a.x != b.x)
+			return a.x < b.x;
+		return a.z < b.z;
+	});
+
+	int pool = (int)cands.size();
+	if (focus)
+		pool = std::max(1, (pool + 1) / 2);
+	int id = unit->m_ID;
+	if (id < 0)
+		id = -id;
+	const StepOff& chosen = cands[id % pool];
+
+	unit->m_pathWaypoints.clear();
+	unit->m_currentWaypointIndex = 0;
+	unit->m_pathfindingPending = false;
+	unit->m_isSchedulePath = false;
+	const Vector3 dest{ chosen.x + 0.5f, unit->m_Pos.y, chosen.z + 0.5f };
+	unit->SetDest(dest);
+	unit->m_isMoving = true;
+	return true;
+}
+
 void U7Object::UpdateMovement()
 {
 	// Shared movement for NPCs, monsters, and avatar path-follow.
@@ -7786,10 +8966,27 @@ void U7Object::UpdateMovement()
 	// After standing up, drop the furniture collision-ignore once clear of the seat.
 	ReleaseFurnitureIfClear();
 
+	// Pirates (and anyone else) already sharing a square walk off before the
+	// waypoint snap or an in-range hold can pin them there. Crow-fly cancel
+	// below must not drop this one-tile step.
+	const bool steppingOffShared = TryStepOffSharedSquare(this);
+
 	// Walk-to-use: close enough to operate → cancel pathfinding and fire.
 	// (Stand tiles between furniture are often unreachable; don't wait for exact arrival.)
 	if (m_hasPendingUsecode && TryCompletePendingUsecodeByProximity(kPathRunUseRange))
 		return;
+
+	// Doors this NPC opened close behind it once it walks on.
+	UpdateHeldDoor();
+
+	// NPCs walk their planned tiles with the planner's own walkability test,
+	// so a planned path is always a walkable path (no wall-sliding, no
+	// waypoint skipping, no bounding-box disagreements with the planner).
+	if (UsesNpcPathMovement() && !m_pathWaypoints.empty() && !steppingOffShared)
+	{
+		if (UpdateNpcPathMovement())
+			return;
+	}
 
 	auto advanceWaypoint = [this]() {
 		const bool isLast = (m_currentWaypointIndex >= static_cast<int>(m_pathWaypoints.size()) - 1);
@@ -7826,9 +9023,18 @@ void U7Object::UpdateMovement()
 
 		if (distXZ < threshold)
 		{
-			SetPos(wp);
-			SetDest(wp);
-			advanceWaypoint();
+			// Arrival used to SetPos onto the waypoint with no occupancy test,
+			// so a whole crew could land on one shared standoff tile.
+			const int wpX = (int)floorf(wp.x);
+			const int wpZ = (int)floorf(wp.z);
+			const bool occupied = g_pathfindingSystem
+				&& g_pathfindingSystem->IsTileOccupiedByAnotherUnit(wpX, wpZ, m_Pos.y, this);
+			if (!occupied)
+			{
+				SetPos(wp);
+				SetDest(wp);
+				advanceWaypoint();
+			}
 		}
 	}
 
@@ -7846,7 +9052,7 @@ void U7Object::UpdateMovement()
 	// walks still require waypoints.
 	const bool combatHostileChase = m_target != 0 && IsHostileCombatUnit(this);
 	const bool alliedSummonMove = IsAlliedSummonUnit(this);
-	if (!isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove &&
+	if (!steppingOffShared && !isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove &&
 	    (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
 	    m_pathWaypoints.empty())
 	{
@@ -8325,6 +9531,278 @@ void U7Object::UpdateMovement()
 	}
 }
 
+// ============================================================================
+// NPC walking (schedules and activities)
+// ============================================================================
+
+namespace
+{
+	// A long walk is planned in legs; this caps how many before giving up.
+	constexpr int kMaxNpcPathLegs = 30;
+	// Replans per walk when the world changes under the path.
+	constexpr int kMaxNpcRepaths = 4;
+	// Waiting on a character in the next tile: replan after this long...
+	constexpr float kNpcBlockedRepathSec = 0.75f;
+	// ...and walk through them after this long, rather than deadlock in a doorway.
+	constexpr float kNpcBlockedPassSec = 3.0f;
+}
+
+bool U7Object::UsesNpcPathMovement() const
+{
+	if (m_UnitType != UnitTypes::UNIT_TYPE_NPC)
+		return false;
+	if (m_NPCID == 0)
+		return false;
+	if (g_Player)
+	{
+		if (g_Player->GetAvatarObject() == this)
+			return false;
+		if (m_NPCID > 0 && g_Player->NPCIDInParty(m_NPCID))
+			return false;
+	}
+	if (m_target != 0 && IsHostileCombatUnit(this))
+		return false;
+	if (IsAlliedSummonUnit(this))
+		return false;
+	return true;
+}
+
+void U7Object::StopNpcWalk(bool failed)
+{
+	if (failed && m_isSchedulePath)
+		++m_schedulePathFailures;
+	m_pathWaypoints.clear();
+	m_currentWaypointIndex = 0;
+	m_pathfindingPending = false;
+	m_pathIsPartial = false;
+	m_isSchedulePath = false;
+	m_isMoving = false;
+	m_npcBlockedTime = 0.0f;
+	m_npcRepathedForBlock = false;
+	SetDest(m_Pos);
+}
+
+bool U7Object::RequestNpcRepath()
+{
+	if (!g_pathfindingSystem || m_npcRepathCount >= kMaxNpcRepaths)
+		return false;
+	++m_npcRepathCount;
+
+	bool partial = false;
+	auto path = g_pathfindingSystem->FindNpcPath(m_Pos, m_pathFinalGoal, this, partial);
+	if (path.empty())
+		return false;
+
+	const bool wasSchedule = m_isSchedulePath;
+	ApplyPathWaypoints(std::move(path));
+	if (!m_pathWaypoints.empty())
+	{
+		m_isSchedulePath = wasSchedule;
+		m_pathIsPartial = partial;
+	}
+	return true;
+}
+
+void U7Object::FinishNpcPathLeg()
+{
+	m_pathWaypoints.clear();
+	m_currentWaypointIndex = 0;
+	m_isMoving = false;
+	m_moveStuckFrames = 0;
+
+	if (m_pathIsPartial && g_mainState)
+	{
+		m_pathIsPartial = false;
+		if (m_pathLegs < kMaxNpcPathLegs)
+		{
+			// Plan the next leg from here; m_isSchedulePath stays set meanwhile.
+			g_mainState->EnqueueNpcPathRequest(this, m_pathFinalGoal, m_pathIsActivity, true);
+			return;
+		}
+		StopNpcWalk(true);
+		return;
+	}
+
+	m_pathIsPartial = false;
+	m_isSchedulePath = false;
+	SetDest(m_Pos);
+	// Exult path_run_usecode: run target usecode when the walk finishes.
+	FirePendingUsecodeIfAny();
+}
+
+void U7Object::OpenDoorOnTile(int worldX, int worldZ)
+{
+	if (!g_pathfindingSystem)
+		return;
+	U7Object* door = g_pathfindingSystem->FindDoorAt(worldX, worldZ);
+	if (!door || door->IsLocked() || !PathfindingSystem::IsDoorClosed(door))
+		return;
+	if (!PathfindingSystem::CanAgentOpenDoors(this))
+		return;
+
+	door->Interact(1);  // Event 1 = double-click / open
+	m_heldDoorId = door->m_ID;
+	m_heldDoorNearest = 999;
+	m_heldDoorTime = 0.0f;
+}
+
+void U7Object::UpdateHeldDoor()
+{
+	if (m_heldDoorId < 0)
+		return;
+
+	U7Object* door = GetObjectFromID(m_heldDoorId);
+	if (!door || door->GetIsDead() || !door->m_objectData || !g_pathfindingSystem)
+	{
+		m_heldDoorId = -1;
+		return;
+	}
+
+	m_heldDoorTime += g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f;
+
+	// Distance in tiles from this NPC to the door's footprint.
+	const int w = std::max(1, (int)door->m_objectData->m_width);
+	const int d = std::max(1, (int)door->m_objectData->m_depth);
+	const int maxX = (int)floorf(door->m_Pos.x);
+	const int maxZ = (int)floorf(door->m_Pos.z);
+	const int minX = maxX - w + 1;
+	const int minZ = maxZ - d + 1;
+	const int tx = (int)floorf(m_Pos.x);
+	const int tz = (int)floorf(m_Pos.z);
+	const int ddx = tx < minX ? minX - tx : (tx > maxX ? tx - maxX : 0);
+	const int ddz = tz < minZ ? minZ - tz : (tz > maxZ ? tz - maxZ : 0);
+	const int dist = std::max(ddx, ddz);
+
+	if (dist < m_heldDoorNearest)
+		m_heldDoorNearest = dist;
+
+	// Original Route::checkDoorDistance: shut it once the walker is 2 tiles
+	// further away than its closest approach. Also shut it if the walk ended
+	// beside the door and the NPC has stood clear of the doorway for a while.
+	const bool walkedOn = dist > m_heldDoorNearest + 2;
+	const bool lingering = m_heldDoorTime > 20.0f && dist >= 1;
+	if (!walkedOn && !lingering)
+		return;
+
+	m_heldDoorId = -1;
+	if (PathfindingSystem::IsDoorClosed(door))
+		return;
+
+	// Never shut a door on someone standing in it.
+	for (int z = minZ; z <= maxZ; ++z)
+	{
+		for (int x = minX; x <= maxX; ++x)
+		{
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this))
+				return;
+		}
+	}
+	door->Interact(1);
+}
+
+bool U7Object::UpdateNpcPathMovement()
+{
+	if (m_pathWaypoints.empty() || !g_pathfindingSystem)
+		return false;
+	if (m_currentWaypointIndex < 0 || m_currentWaypointIndex >= (int)m_pathWaypoints.size())
+	{
+		FinishNpcPathLeg();
+		return true;
+	}
+
+	const float dt = g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f;
+	float budget = m_speed * dt;
+	if (budget < 1e-6f)
+		budget = 0.001f;
+
+	bool moved = false;
+	for (int guard = 0; guard < 8 && budget > 1e-5f; ++guard)
+	{
+		const Vector3 wp = m_pathWaypoints[m_currentWaypointIndex];
+		const float dx = wp.x - m_Pos.x;
+		const float dz = wp.z - m_Pos.z;
+		const float dist = sqrtf(dx * dx + dz * dz);
+
+		if (dist <= 1e-3f)
+		{
+			// On the waypoint: snap to its surface and go on to the next one.
+			if (fabsf(wp.y - m_Pos.y) > 1e-4f)
+				SetPos(wp);
+			if (m_currentWaypointIndex >= (int)m_pathWaypoints.size() - 1)
+			{
+				FinishNpcPathLeg();
+				return true;
+			}
+			++m_currentWaypointIndex;
+			SetDest(m_pathWaypoints[m_currentWaypointIndex]);
+			continue;
+		}
+
+		const float step = std::min(budget, dist);
+		const float t = step / dist;
+		Vector3 next = {
+			m_Pos.x + dx * t,
+			m_Pos.y + (wp.y - m_Pos.y) * t,
+			m_Pos.z + dz * t
+		};
+		m_Direction = Vector3{ dx / dist, 0.0f, dz / dist };
+
+		const int curTx = (int)floorf(m_Pos.x);
+		const int curTz = (int)floorf(m_Pos.z);
+		const int nextTx = (int)floorf(next.x);
+		const int nextTz = (int)floorf(next.z);
+		if (nextTx != curTx || nextTz != curTz)
+		{
+			// Stepping into a new tile: same test the planner used.
+			float standY = next.y;
+			if (!g_pathfindingSystem->CanNpcEnterTile(nextTx, nextTz, m_Pos.y, this, &standY))
+			{
+				// The world changed under the plan (a door was locked, a crate
+				// was moved). Plan again from here, or give up the walk.
+				if (!RequestNpcRepath())
+					StopNpcWalk(true);
+				return true;
+			}
+
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this))
+			{
+				m_npcBlockedTime += dt;
+				if (m_npcBlockedTime < kNpcBlockedRepathSec)
+				{
+					m_isMoving = false;
+					return true;
+				}
+				if (!m_npcRepathedForBlock)
+				{
+					// The planner treats characters next to the walker as walls,
+					// so this finds a way around them if there is one.
+					m_npcRepathedForBlock = true;
+					if (RequestNpcRepath())
+						return true;
+				}
+				if (m_npcBlockedTime < kNpcBlockedPassSec)
+				{
+					m_isMoving = false;
+					return true;
+				}
+				// Still blocked: walk through rather than deadlock in a doorway.
+			}
+
+			OpenDoorOnTile(nextTx, nextTz);
+			m_npcBlockedTime = 0.0f;
+			m_npcRepathedForBlock = false;
+		}
+
+		SetPos(next);
+		SetDest(wp);
+		budget -= step;
+		moved = true;
+	}
+
+	m_isMoving = moved || !m_pathWaypoints.empty();
+	return true;
+}
+
 void U7Object::SetInitialPos(Vector3 pos)
 {
 	m_Pos = pos;
@@ -8333,11 +9811,77 @@ void U7Object::SetInitialPos(Vector3 pos)
 	SetDest(pos);
 }
 
-void U7Object::SetPos(Vector3 pos)
+// Wall-step detector (temporary diagnostic). When an NPC on the NPC path
+// system steps onto a tile the planner's own test calls blocked, log who moved
+// it and what is on that tile to debuglog.txt. Capped so it cannot flood.
+static void DiagnoseNpcWallStep(U7Object* npc, const Vector3& from, const Vector3& to)
+{
+	static int s_logged = 0;
+	if (s_logged >= 300 || !g_pathfindingSystem || !g_pathfindingSystem->m_groundCostValid)
+		return;
+	if (!npc || npc->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC || !npc->UsesNpcPathMovement())
+		return;
+
+	const int fx = (int)floorf(from.x);
+	const int fz = (int)floorf(from.z);
+	const int tx = (int)floorf(to.x);
+	const int tz = (int)floorf(to.z);
+	if (fx == tx && fz == tz)
+		return;
+	// Loads and teleports are not walking.
+	if (std::abs(tx - fx) > 2 || std::abs(tz - fz) > 2)
+		return;
+	if (g_pathfindingSystem->IsPositionWalkable(tx, tz, to.y, nullptr))
+		return;
+
+	++s_logged;
+	std::ostringstream ss;
+	ss << std::fixed << std::setprecision(2);
+	ss << "WALL STEP: NPC " << npc->m_NPCID << " (" << npc->m_name << ")"
+	   << " (" << fx << "," << fz << ") y=" << from.y
+	   << " -> (" << tx << "," << tz << ") y=" << to.y;
+	int activity = -1;
+	auto it = g_NPCData.find(npc->m_NPCID);
+	if (it != g_NPCData.end() && it->second)
+		activity = it->second->m_currentActivity;
+	ss << " activity=" << activity
+	   << " waypoints=" << npc->m_pathWaypoints.size()
+	   << " wpIndex=" << npc->m_currentWaypointIndex
+	   << " isMoving=" << (npc->m_isMoving ? 1 : 0)
+	   << " activityPath=" << (npc->m_pathIsActivity ? 1 : 0)
+	   << " schedulePath=" << (npc->m_isSchedulePath ? 1 : 0)
+	   << " pending=" << (npc->m_pathfindingPending ? 1 : 0)
+	   << " moverTest=" << (g_pathfindingSystem->CanNpcEnterTile(tx, tz, from.y, npc) ? "pass" : "fail")
+	   << " groundCost=" << g_pathfindingSystem->GetGroundCost(tx, tz);
+	if (!npc->m_pathWaypoints.empty())
+	{
+		ss << " path:";
+		for (const Vector3& w : npc->m_pathWaypoints)
+			ss << " (" << (int)floorf(w.x) << "," << (int)floorf(w.z) << "," << w.y << ")";
+	}
+	ss << " | tile objects:";
+	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
+	{
+		const U7Object* o = ov.obj;
+		if (!o || !o->m_objectData)
+			continue;
+		const int shape = o->m_ObjectType;
+		ss << " [" << shape << ":" << o->m_Frame
+		   << " y=" << o->m_Pos.y << " h=" << (int)o->m_objectData->m_height
+		   << " solid=" << (o->m_objectData->m_isNotWalkable ? 1 : 0)
+		   << " door=" << (o->m_objectData->m_isDoor ? 1 : 0)
+		   << " walk=" << (int)g_pathfindingSystem->GetObjectWalkability(shape, o) << "]";
+	}
+	DebugPrint(ss.str());
+}
+
+void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 {
 	Vector3 fromPos = m_Pos;
 
 	m_Pos = pos;
+
+	DiagnoseNpcWallStep(this, fromPos, pos);
 
 	Vector3 dims = Vector3{ 0, 0, 0 };
 	Vector3 boundingBoxAnchorPoint = Vector3{ 0, 0, 0 };
@@ -8443,6 +9987,24 @@ void U7Object::SetPos(Vector3 pos)
 	{
 		m_centerPoint = Vector3Subtract(pos, {dims.x / 2, dims.y / 2, dims.z / 2});
 	}
+	// Asleep in a bed: pick and sort by the body on the mattress.
+	{
+		Vector3 bedCenter;
+		float bedYaw = 0.0f;
+		int bedFrame = 13;
+		if (GetSleepingInBedPlacement(bedCenter, bedYaw, bedFrame))
+		{
+			const Vector2 size = g_shapeTable[m_ObjectType][bedFrame].GetFlatSize();
+			const bool sideways = fmodf(fabsf(bedYaw), 180.0f) > 45.0f;
+			const float halfX = (sideways ? size.y : size.x) * 0.5f;
+			const float halfZ = (sideways ? size.x : size.y) * 0.5f;
+			m_boundingBox = {
+				Vector3{ bedCenter.x - halfX, bedCenter.y - 0.02f, bedCenter.z - halfZ },
+				Vector3{ bedCenter.x + halfX, bedCenter.y + 0.15f, bedCenter.z + halfZ }
+			};
+			m_centerPoint = bedCenter;
+		}
+	}
 	//m_centerPoint = Vector3Add(m_centerPoint, m_shapeData->m_TweakPos);
 	m_terrainCenterPoint = m_centerPoint;
 	m_terrainCenterPoint.y = m_Pos.y;
@@ -8453,7 +10015,9 @@ void U7Object::SetPos(Vector3 pos)
 	// NPCs and monsters use dynamic AreUnitsHostile checks instead — baking
 	// them into the grid (e.g. Swarm insects) permanently blocks tiles.
 	// Spell missiles skip the grid entirely (they also skip ValidateMove scans).
-	if (m_objectData && m_objectData->m_isNotWalkable &&
+	// A bulk rebuild passes updatePathfinding false and rebakes the whole map once.
+	if (updatePathfinding &&
+	    m_objectData && m_objectData->m_isNotWalkable &&
 	    m_UnitType != UnitTypes::UNIT_TYPE_NPC &&
 	    m_UnitType != UnitTypes::UNIT_TYPE_MONSTER &&
 	    !m_isProjectile)
@@ -8495,6 +10059,28 @@ void U7Object::ClearOverrideFrame(const Vector3* toward)
 	const bool wasPosed = m_isFrameOverridden;
 	m_isFrameOverridden = false;
 	m_overrideFrame = 0;
+	// Out of bed: back to the floor spot we climbed in from (Exult floorloc).
+	// The middle of a bed has no free neighbour tile to step to.
+	if (m_hasBedFloorPos)
+	{
+		m_hasBedFloorPos = false;
+		SetPos(m_bedFloorPos);
+	}
+	// Make the bed again if we turned it down and nobody else is in it.
+	if (m_bedCoverId >= 0)
+	{
+		auto coverIt = g_objectList.find(m_bedCoverId);
+		if (m_bedCoverTurnedDown && coverIt != g_objectList.end() && coverIt->second)
+		{
+			U7Object* cover = coverIt->second.get();
+			const bool otherSleeper = m_furnitureObjectId >= 0 &&
+				IsFurnitureClaimedByOther(m_furnitureObjectId, m_ID);
+			if (!otherSleeper && IsBedCover(cover) && (cover->m_Frame % 2) == 0)
+				cover->SetFrame(cover->m_Frame - 1);
+		}
+		m_bedCoverId = -1;
+		m_bedCoverTurnedDown = false;
+	}
 	if (wasPosed || m_furnitureObjectId >= 0)
 		UnstickFromFurniture(toward);
 }
@@ -8552,14 +10138,18 @@ void U7Object::StartNpcAttackAnim()
 	if (weapon && weapon->m_shapeData)
 	{
 		const int shape = weapon->m_shapeData->m_shape;
-		// Ranged (WEAPONS.DAT uses==3) → Shoot; two-handed melee shapes → Attack2H.
+		// Ranged (WEAPONS.DAT uses==3) → Shoot. Melee weapons that fill both
+		// hands in equip_slots.json (READY.DAT two-handed) → Attack2H.
 		if (IsRangedWeaponShape(shape))
 			action = NpcAnimAction::Shoot;
-		else if (shape == 600 || shape == 601 || shape == 602 || shape == 603 || // 2H hammer/axe/sword/halberd
-		         shape == 618 || shape == 553) // scythe / firedoom staff
-			action = NpcAnimAction::Attack2H;
 		else
-			action = NpcAnimAction::Attack1H;
+		{
+			const std::vector<EquipmentSlot> fills = GetEquipmentSlotsFilled(shape);
+			const bool twoHanded =
+				std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_LEFT_HAND) != fills.end() &&
+				std::find(fills.begin(), fills.end(), EquipmentSlot::SLOT_RIGHT_HAND) != fills.end();
+			action = twoHanded ? NpcAnimAction::Attack2H : NpcAnimAction::Attack1H;
+		}
 	}
 
 	SetNpcAnimAction(action, false, 110.0f);
@@ -8577,26 +10167,7 @@ void U7Object::ApplyNpcPoseFromUsecode(int poseNibble)
 
 	NpcAnimAction action = NpcAnimAction::Stand;
 	int phase = 0;
-	switch (poseNibble)
-	{
-	case 0: action = NpcAnimAction::Stand; break;
-	case 1: action = NpcAnimAction::Walk; phase = 1; break;
-	case 2: action = NpcAnimAction::Walk; phase = 3; break;
-	case 3: action = NpcAnimAction::Ready; break;
-	case 4: action = NpcAnimAction::Attack1H; phase = 1; break; // raise1
-	case 5: action = NpcAnimAction::Attack1H; phase = 2; break; // reach1
-	case 6: action = NpcAnimAction::Attack1H; phase = 3; break; // strike1
-	case 7: action = NpcAnimAction::Attack2H; phase = 1; break; // raise2
-	case 8: action = NpcAnimAction::Attack2H; phase = 2; break; // reach2
-	case 9: action = NpcAnimAction::Attack2H; phase = 3; break; // strike2
-	case 10: action = NpcAnimAction::Sit; break;
-	case 11: action = NpcAnimAction::Cast; break;               // bow
-	case 12: action = NpcAnimAction::Kneel; break;
-	case 13: action = NpcAnimAction::Sleep; break;
-	case 14: action = NpcAnimAction::Up; break;
-	case 15: action = NpcAnimAction::Out; break;
-	default: break;
-	}
+	NpcPoseToAction(poseNibble, action, phase);
 
 	m_npcAnimAction = action;
 	m_npcAnimPhase = phase;
@@ -8844,6 +10415,10 @@ void U7Object::ApplyKnockOut()
 
 	const std::string label = m_name.empty() ? "Someone" : m_name;
 	NoteCombatLogClause(label + " is down!", ORANGE);
+
+	// While companions are up she cannot be finished, so hostiles switch off her.
+	if (m_NPCID == 0 && AnotherPartyMemberIsUp(this))
+		RetargetEnemiesOffAvatar(this);
 }
 
 void U7Object::ClearSleep()
@@ -8948,6 +10523,16 @@ void U7Object::ApplyDeath(bool quiet)
 	if (IsDeathStatus())
 	{
 		m_hp = 0.0f;
+		return;
+	}
+
+	// Lethal damage leaves her unconscious at 0 while someone else is up.
+	// ApplyKnockOut bails out if she is already down, so retarget here too.
+	if (m_NPCID == 0 && AnotherPartyMemberIsUp(this))
+	{
+		m_hp = 0.0f;
+		ApplyKnockOut();
+		RetargetEnemiesOffAvatar(this);
 		return;
 	}
 
@@ -9141,6 +10726,7 @@ void U7Object::SitOnObject(U7Object* chair)
 
 void U7Object::LieOnObject(U7Object* bed)
 {
+	bed = BedUnder(bed);
 	if (!bed)
 		return;
 	if (IsFurnitureClaimedByOther(bed->m_ID, m_ID))
@@ -9152,12 +10738,189 @@ void U7Object::LieOnObject(U7Object* bed)
 	ClearPendingUsecode();
 	m_claimedFurnitureId = bed->m_ID;
 	m_furnitureObjectId = bed->m_ID;
-	Vector3 liePos = bed->GetPos();
-	liePos.x = floorf(liePos.x) + 0.5f;
-	liePos.z = floorf(liePos.z) + 0.5f;
-	liePos.y = m_Pos.y;
-	SetPos(liePos);
+	if (!m_hasBedFloorPos)
+	{
+		m_bedFloorPos = m_Pos;
+		m_hasBedFloorPos = true;
+	}
+	// Turn the covers down (made-up odd frame -> the next, even frame); the
+	// sleeper lies under them. Exult Sleep_schedule does the same.
+	if (U7Object* cover = FindBedCover(bed))
+	{
+		if (m_bedCoverId != cover->m_ID)
+		{
+			m_bedCoverId = cover->m_ID;
+			m_bedCoverTurnedDown = false;
+		}
+		if ((cover->m_Frame % 2) == 1)
+		{
+			cover->SetFrame(cover->m_Frame + 1);
+			m_bedCoverTurnedDown = true;
+		}
+	}
+	// Onto the middle of the bed (its footprint), feet Y unchanged: the sleeper
+	// is drawn on the mattress by DrawSleepingInBed, not at m_Pos.
+	const BoundingBox& box = bed->m_boundingBox;
+	Vector3 liePos{
+		floorf((box.min.x + box.max.x) * 0.5f) + 0.5f,
+		m_Pos.y,
+		floorf((box.min.z + box.max.z) * 0.5f) + 0.5f
+	};
 	SetOverrideFrame(GetSleepFrameForFacing());
+	SetPos(liePos); // after the pose, so the pick box is the one in the bed
+}
+
+bool U7Object::IsBedShape(int shape)
+{
+	return shape == 696 || shape == 1011 || shape == 363 || shape == 312;
+}
+
+bool U7Object::IsBedCover(const U7Object* obj)
+{
+	return obj && (obj->m_ObjectType == 696 || obj->m_ObjectType == 1011) &&
+		obj->m_Frame >= 3 && obj->m_Frame <= 16;
+}
+
+namespace
+{
+	// Objects on one tile whose height lies in (yMin, yMax].
+	template <typename Fn>
+	void ForObjectsOnTile(const Vector3& at, float yMin, float yMax, Fn&& visit)
+	{
+		const int tx = static_cast<int>(floorf(at.x));
+		const int tz = static_cast<int>(floorf(at.z));
+		const int cx = tx / 16;
+		const int cz = tz / 16;
+		if (tx < 0 || tz < 0 || cx > 191 || cz > 191)
+			return;
+		for (U7Object* obj : g_chunkObjectMap[cx][cz])
+		{
+			if (!obj || obj->m_isContained)
+				continue;
+			const Vector3 p = obj->GetPos();
+			if (static_cast<int>(floorf(p.x)) != tx || static_cast<int>(floorf(p.z)) != tz)
+				continue;
+			if (p.y <= yMin || p.y > yMax)
+				continue;
+			visit(obj);
+		}
+	}
+}
+
+U7Object* U7Object::FindBedCover(const U7Object* bed)
+{
+	if (!bed || IsBedCover(bed) || bed->m_Frame != 0)
+		return nullptr;
+	// Same tile and shape, one lift up (the original data puts every cover there).
+	U7Object* cover = nullptr;
+	const Vector3 at = bed->m_Pos;
+	ForObjectsOnTile(at, at.y, at.y + 2.0f, [&](U7Object* obj)
+	{
+		if (!cover && obj->m_ObjectType == bed->m_ObjectType && IsBedCover(obj))
+			cover = obj;
+	});
+	return cover;
+}
+
+U7Object* U7Object::BedUnder(U7Object* bedOrCover)
+{
+	if (!IsBedCover(bedOrCover))
+		return bedOrCover;
+	U7Object* bed = nullptr;
+	const Vector3 at = bedOrCover->GetPos();
+	ForObjectsOnTile(at, at.y - 2.0f, at.y - 0.01f, [&](U7Object* obj)
+	{
+		if (!bed && obj->m_ObjectType == bedOrCover->m_ObjectType && obj->m_Frame == 0)
+			bed = obj;
+	});
+	return bed ? bed : bedOrCover;
+}
+
+bool U7Object::IsEastWestBed(int shape)
+{
+	return shape == 696 || shape == 363;
+}
+
+U7Object* U7Object::GetSleepingBed() const
+{
+	if (!IsSleepingPose() && (m_flags & kObjFlagAsleep) == 0)
+		return nullptr;
+	if (m_furnitureObjectId < 0 || IsDeathStatus())
+		return nullptr;
+	auto it = g_objectList.find(m_furnitureObjectId);
+	if (it == g_objectList.end() || !it->second || !IsBedShape(it->second->m_ObjectType))
+		return nullptr;
+	return it->second.get();
+}
+
+bool U7Object::GetSleepingInBedPlacement(Vector3& center, float& yawDegrees, int& frame) const
+{
+	const U7Object* bed = GetSleepingBed();
+	if (!bed || m_ObjectType < 0 || m_ObjectType >= static_cast<int>(g_shapeTable.size()))
+		return false;
+
+	// Frame 13 lies head north, 29 head south (both drawn top-down).
+	frame = 13;
+	float headTurn = 0.0f;
+	if (!FlatFrameDrawable(m_ObjectType, 13))
+	{
+		if (!FlatFrameDrawable(m_ObjectType, 29))
+			return false;
+		frame = 29;
+		headTurn = 180.0f;
+	}
+
+	// Head to the pillow: the west end of an east-west bed, the north end of a
+	// north-south one. Turning 90 takes a north head to the west.
+	const bool eastWest = IsEastWestBed(bed->m_ObjectType);
+	yawDegrees = headTurn + (eastWest ? 90.0f : 0.0f);
+
+	// Where the bed model is actually drawn (its stored offset shifts it off
+	// the collision box). On a covered bed the top of the model is the
+	// pillows: the head rests on them and the cover, a lift higher and well
+	// above, hides the rest of the body. Cots and stone beds are flat on top.
+	BoundingBox box = bed->m_boundingBox;
+	if (bed->m_shapeData)
+		bed->m_shapeData->GetMeshWorldBounds(bed->m_Pos, box);
+	constexpr float kAboveBed = 0.04f; // clear of the pillows / bed top: no z-fighting
+	center = Vector3{
+		(box.min.x + box.max.x) * 0.5f,
+		box.max.y + kAboveBed,
+		(box.min.z + box.max.z) * 0.5f
+	};
+
+	// Slide up the bed so the head rests on the pillow, not mid-bed.
+	const float bodyLength = g_shapeTable[m_ObjectType][frame].GetFlatSize().y;
+	const float bedLength = eastWest ? (box.max.x - box.min.x) : (box.max.z - box.min.z);
+	constexpr float kPillowMargin = 0.25f; // tiles left above the head
+	const float slide = std::max(0.0f, (bedLength - bodyLength) * 0.5f - kPillowMargin);
+	if (eastWest)
+		center.x -= slide; // west
+	else
+		center.z -= slide; // north
+	return true;
+}
+
+bool U7Object::DrawSleepingInBed()
+{
+	Vector3 center;
+	float yaw = 0.0f;
+	int frame = 13;
+	if (!GetSleepingInBedPlacement(center, yaw, frame))
+		return false;
+
+	int cellx = 0, celly = 0;
+	if (!WorldToTerrainCell(static_cast<int>(center.x), static_cast<int>(center.z), cellx, celly))
+		return true;
+	Color renderColor = g_Terrain
+		? g_Terrain->m_cellLighting[cellx][celly]
+		: Color{ 255, 255, 255, 255 };
+	if (GetFirstPersonViewFade(center) <= 0.02f)
+		return true;
+	ApplyFirstPersonViewFade(renderColor, center);
+	ApplyInvisibilityGhostTint(renderColor);
+	g_shapeTable[m_ObjectType][frame].DrawAsFlatTurned(center, yaw, renderColor);
+	return true;
 }
 
 bool U7Object::TryNudgeOffSolidBlocker(const Vector3* toward)
@@ -9743,6 +11506,7 @@ float U7Object::Pick()
 {
 	if (g_objectDataTable[m_shapeData->m_shape].m_name == "rug")
 		return -1;
+	RefreshLieFlatPickBox();
 
 	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
 
@@ -9762,6 +11526,7 @@ float U7Object::PickXYZ(Vector3& pos)
 {
 	if (g_objectDataTable[m_shapeData->m_shape].m_name == "rug")
 		return -1;
+	RefreshLieFlatPickBox();
 
 	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
 
@@ -9811,23 +11576,19 @@ void U7Object::TryOpenDoorAtCurrentPosition()
 	if (!g_pathfindingSystem)
 		return;
 
-	// Standing on a door tile, or adjacent (approach). Closed doors block the
-	// opening; pathfinding plans through them and we open on contact.
-	for (int dz = -1; dz <= 1; ++dz)
+	// The door on this tile or the one just ahead. Only a closed, unlocked door
+	// is opened: Interact toggles, so touching an open door used to shut it,
+	// and checking all eight neighbors opened doors the walker only passed by.
+	const int aheadX = worldX + (int)roundf(m_Direction.x);
+	const int aheadZ = worldZ + (int)roundf(m_Direction.z);
+	const int tiles[2][2] = { { worldX, worldZ }, { aheadX, aheadZ } };
+	for (const auto& tile : tiles)
 	{
-		for (int dx = -1; dx <= 1; ++dx)
-		{
-			auto overlappingObjects =
-				g_pathfindingSystem->GetOverlappingObjects(worldX + dx, worldZ + dz);
-			for (const auto& ovObj : overlappingObjects)
-			{
-				U7Object* obj = ovObj.obj;
-				if (!obj || !obj->m_objectData || !obj->m_objectData->m_isDoor)
-					continue;
-				obj->Interact(1);  // Event 1 = double-click / open
-				return;
-			}
-		}
+		U7Object* door = g_pathfindingSystem->FindDoorAt(tile[0], tile[1]);
+		if (!door || door->IsLocked() || !PathfindingSystem::IsDoorClosed(door))
+			continue;
+		door->Interact(1);  // Event 1 = double-click / open
+		return;
 	}
 }
 
@@ -10171,6 +11932,12 @@ void U7Object::StartUsecodeScript(std::vector<UsecodeScriptElem> code, float ini
 {
 	if (code.empty())
 		return;
+
+	// Statics get no per-frame update, so a script on one would never run
+	// (an Orb moongate is static scenery: no use script, cannot be picked up).
+	// Anything running a script is live.
+	if (m_UnitType == UnitTypes::UNIT_TYPE_STATIC)
+		m_UnitType = UnitTypes::UNIT_TYPE_OBJECT;
 
 	// Peek leading dont_halt / finish flags (Exult start()), and whether any
 	// opcode will change frames (enter Scripted mode for the spin/craft).
@@ -10622,6 +12389,8 @@ void U7Object::ClearPendingUsecode()
 	m_hasPendingUsecode = false;
 	m_pendingUsecodeObjectId = -1;
 	m_pendingUsecodeEvent = 7;
+	m_pendingUsecodeFunction = -1;
+	m_pendingUsecodeExact = false;
 	m_pendingUsecodeHasProx = false;
 	m_pendingUsecodeProxX = 0.0f;
 	m_pendingUsecodeProxZ = 0.0f;
@@ -10652,6 +12421,7 @@ void U7Object::FirePendingUsecodeIfAny()
 
 	const int objectId = m_pendingUsecodeObjectId;
 	const int eventId = m_pendingUsecodeEvent;
+	const int usecode = m_pendingUsecodeFunction;
 	ClearPendingUsecode();
 
 	// Stop any remaining path so we don't keep walking after the use.
@@ -10664,9 +12434,9 @@ void U7Object::FirePendingUsecodeIfAny()
 	U7Object* target = GetObjectFromID(objectId);
 	if (target)
 	{
-		NPCDebugPrint("path_run_usecode: arrived, Interact(" + std::to_string(eventId) +
-			") on object " + std::to_string(objectId));
-		target->Interact(eventId);
+		NPCDebugPrint("path_run_usecode: arrived, usecode " + std::to_string(usecode) +
+			" event " + std::to_string(eventId) + " on object " + std::to_string(objectId));
+		target->InteractVia(usecode, eventId);
 	}
 	else
 	{
@@ -10701,8 +12471,11 @@ bool U7Object::TryCompletePendingUsecodeByProximity(float maxDistXZ)
 		chebyshev = chebyshevXZ(m_Pos.x, m_Pos.z, m_pendingUsecodeProxX, m_pendingUsecodeProxZ);
 		nearWhat = "stand";
 	}
+	// Exact walks (into an Orb gate) finish only on the stand tile itself.
+	if (m_pendingUsecodeExact)
+		maxDistXZ = std::min(maxDistXZ, kPathRunExactRange);
 	// World items (not contained): also allow proximity to the item itself.
-	if (!target->m_isContained)
+	else if (!target->m_isContained)
 	{
 		const float toItem = chebyshevXZ(m_Pos.x, m_Pos.z, target->m_Pos.x, target->m_Pos.z);
 		if (toItem < chebyshev)
@@ -10727,6 +12500,8 @@ void U7Object::ApplyPathWaypoints(std::vector<Vector3> waypoints)
 	m_pathWaypoints = std::move(waypoints);
 	m_currentWaypointIndex = 0;
 	m_pathfindingPending = false;
+	m_pathIsPartial = false;
+	m_moveStuckFrames = 0;
 
 	if (m_pathWaypoints.empty())
 	{
@@ -10763,6 +12538,30 @@ void U7Object::ApplyPathWaypoints(std::vector<Vector3> waypoints)
 	}
 }
 
+void U7Object::LeaveFurnitureToward(const Vector3& dest)
+{
+	// Leaving a sit/sleep pose: step off furniture toward the new destination
+	// immediately so the first path step isn't trapped in the chair AABB.
+	if (m_isFrameOverridden || m_furnitureObjectId >= 0)
+		ClearOverrideFrame(&dest);
+	else if (m_claimedFurnitureId >= 0)
+	{
+		// Soft-claimed a chair/bed but pathing elsewhere (schedule change, wander) —
+		// drop the reservation so another NPC can take it.
+		auto it = g_objectList.find(m_claimedFurnitureId);
+		bool goingToClaim = false;
+		if (it != g_objectList.end() && it->second)
+		{
+			const Vector3 fp = it->second->GetPos();
+			const int dx = std::abs((int)floorf(dest.x) - (int)floorf(fp.x));
+			const int dz = std::abs((int)floorf(dest.z) - (int)floorf(fp.z));
+			goingToClaim = (std::max(dx, dz) <= 2);
+		}
+		if (!goingToClaim)
+			ReleaseFurnitureClaim();
+	}
+}
+
 void U7Object::PathfindToDest(Vector3 dest, bool allowHierarchical, PathCallerTag tag)
 {
 	if (m_NPCID == 19)
@@ -10786,25 +12585,22 @@ void U7Object::PathfindToDest(Vector3 dest, bool allowHierarchical, PathCallerTa
 		return;
 	}
 
-	// Leaving a sit/sleep pose: step off furniture toward the new destination
-	// immediately so the first path step isn't trapped in the chair AABB.
-	if (m_isFrameOverridden || m_furnitureObjectId >= 0)
-		ClearOverrideFrame(&dest);
-	else if (m_claimedFurnitureId >= 0)
+	LeaveFurnitureToward(dest);
+
+	// NPCs (not the Avatar or party) use the NPC planner: flat tile search,
+	// door and building costs, walked in legs when the walk is long.
+	if (UsesNpcPathMovement())
 	{
-		// Soft-claimed a chair/bed but pathing elsewhere (schedule change, wander) —
-		// drop the reservation so another NPC can take it.
-		auto it = g_objectList.find(m_claimedFurnitureId);
-		bool goingToClaim = false;
-		if (it != g_objectList.end() && it->second)
-		{
-			const Vector3 fp = it->second->GetPos();
-			const int dx = std::abs((int)floorf(dest.x) - (int)floorf(fp.x));
-			const int dz = std::abs((int)floorf(dest.z) - (int)floorf(fp.z));
-			goingToClaim = (std::max(dx, dz) <= 2);
-		}
-		if (!goingToClaim)
-			ReleaseFurnitureClaim();
+		bool partial = false;
+		auto npcPath = g_pathfindingSystem->FindNpcPath(m_Pos, dest, this, partial);
+		m_pathFinalGoal = dest;
+		m_pathLegs = 1;
+		m_npcRepathCount = 0;
+		m_pathIsActivity = !m_isSchedulePath;
+		++m_pathRequestSerial;
+		ApplyPathWaypoints(std::move(npcPath));
+		m_pathIsPartial = partial && !m_pathWaypoints.empty();
+		return;
 	}
 
 	// Infer Avatar/party tag when caller left default Other.
@@ -10838,12 +12634,44 @@ bool U7Object::AddObjectToInventory(int objectid)
 
 		U7Object* child = childIt->second.get();
 
+		// Only bodies of named people (NPCs) fit in a pack. Living creatures, and
+		// monster bodies, stay in the world.
+		if (child->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER
+			|| (child->m_UnitType == UnitTypes::UNIT_TYPE_NPC && !child->IsDeathStatus()))
+		{
+			AddConsoleString("That will not fit.", RED);
+			return false;
+		}
+
 		// Original U7: lit torches (701) will not go into bags/chests/backpacks.
 		// NPC inventory still accepts them so they can be held in hand.
 		if (child->m_ObjectType == 701 && IsTfaContainerShape(m_objectData))
 		{
 			AddConsoleString("Cannot put lit torch in a container.", RED);
 			return false;
+		}
+
+		// An item is in one place at a time. Already here: nothing to add.
+		if (IsInInventoryById(objectid))
+		{
+			child->m_containingObjectId = m_ID;
+			child->m_isContained = true;
+			return true;
+		}
+		// Still listed in another container (or on an NPC's body): take it out
+		// first, or it shows in both (equipped boots still drawn in the pack).
+		// Leaving an NPC's body also clears any slot it was readied in.
+		if (child->m_containingObjectId != -1 && child->m_containingObjectId != m_ID)
+		{
+			if (U7Object* previous = GetObjectFromID(child->m_containingObjectId))
+			{
+				if (previous->IsInInventoryById(objectid))
+				{
+					Log("AddObjectToInventory: object " + std::to_string(objectid) + " was still in container " +
+						std::to_string(previous->m_ID) + "; moved to " + std::to_string(m_ID));
+					previous->RemoveObjectFromInventory(objectid);
+				}
+			}
 		}
 
 		m_inventory.push_back(objectid);
@@ -10951,6 +12779,26 @@ void U7Object::Interact(int event)
 	}
 }
 
+void U7Object::InteractVia(int usecode, int event)
+{
+	// Usecode functions 0-1023 are the shapes' own. Run that shape's script
+	// on this object when it isn't this object's shape (the Orb's code runs
+	// on its moongate when the Avatar reaches it).
+	if (usecode >= 0 && usecode < (int)g_shapeTable.size() && usecode != m_ObjectType)
+	{
+		const std::string& script = g_shapeTable[usecode][0].m_luaScript;
+		if (!script.empty() && script != "default")
+		{
+			NPCDebugPrint("Calling Lua function: " + script + " event: " + to_string(event) +
+				" ID: " + to_string(m_ID) + " (usecode " + to_string(usecode) +
+				" on shape " + to_string(m_ObjectType) + ")");
+			NPCDebugPrint(g_ScriptingSystem->CallScript(script, { event, m_ID }));
+			return;
+		}
+	}
+	Interact(event);
+}
+
 bool U7Object::IsInInventoryById(int objectid)
 {
 	for (int i = 0; i < m_inventory.size(); i++)
@@ -10982,10 +12830,20 @@ bool U7Object::IsInInventory(int shape, int frame, int quality)
 
 float U7Object::GetWeight()
 {
-	if (m_totalWeight > 0.0f)
+	// A body weighs what its remains shape weighs (a creature's own shape has
+	// no carry weight). Not cached: a death does not clear the cache.
+	const bool deadCreature = (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
+		&& IsDeathStatus();
+	if (m_totalWeight > 0.0f && !deadCreature)
 		return m_totalWeight;
 
 	float baseWeight = g_objectDataTable[m_shapeData->m_shape].m_weight;
+	if (deadCreature)
+	{
+		const int remains = RemainsShapeForCreature(m_ObjectType);
+		if (remains > 0)
+			baseWeight = g_objectDataTable[remains].m_weight;
+	}
 	float inventoryWeight = 0.0f;
 
 	for (int childId : m_inventory)
@@ -11063,6 +12921,11 @@ void U7Object::NPCInit(NPCData* npcData)
 		m_speed = 5.0f;
 	}
 	m_NPCID = npcData->id;
+	// Low nibble is the combat stance. Bit 4 is the protect halo.
+	m_attackMode = npcData->DAM & 0x0f;
+	if (m_attackMode > static_cast<int>(AttackMode::Manual))
+		m_attackMode = static_cast<int>(AttackMode::Nearest);
+	m_combatProtected = (npcData->DAM & (1 << 4)) != 0;
 	m_attackRange = MELEE_RANGE_TILES;
 	m_anchorPos = m_Pos;
 	m_hp = npcData->health;
@@ -11357,10 +13220,23 @@ json U7Object::SaveToJson() const
 		j["danceTurnsRemaining"] = m_danceTurnsRemaining;
 	else if (m_danceEndsAt > SpellClockNow())
 		j["danceRemaining"] = m_danceEndsAt - SpellClockNow();
-	if (m_attackMode == 7)
 	{
-		j["attackMode"] = m_attackMode;
-		j["fearOppressorId"] = m_fearOppressorId;
+		int fileMode = 0;
+		bool fileProtected = false;
+		if (m_NPCData)
+		{
+			fileMode = m_NPCData->DAM & 0x0f;
+			fileProtected = (m_NPCData->DAM & (1 << 4)) != 0;
+		}
+		const bool monster = m_UnitType == UnitTypes::UNIT_TYPE_MONSTER;
+		if (monster || m_attackMode != fileMode || m_fearOppressorId != 0)
+		{
+			j["attackMode"] = m_attackMode;
+			if (m_fearOppressorId != 0)
+				j["fearOppressorId"] = m_fearOppressorId;
+		}
+		if (m_combatProtected != fileProtected)
+			j["combatProtected"] = m_combatProtected;
 	}
 	if (m_invisibilityEndsAt > 0.0f)
 	{
@@ -11411,6 +13287,14 @@ json U7Object::SaveToJson() const
 	if (!m_inventory.empty())
 		j["inventoryIds"] = m_inventory;
 
+	// Spellbook contents
+	if (m_ObjectType == 761)
+	{
+		j["spells"] = json::array();
+		for (unsigned char circle : m_spellCircles)
+			j["spells"].push_back(static_cast<int>(circle));
+	}
+
 	// Save container state
 	if (m_isContainer)
 	{
@@ -11422,11 +13306,19 @@ json U7Object::SaveToJson() const
 	// Creature combat stats (shared by NPCs and Monsters)
 	if (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
 	{
+		// Which way they face (NPCs otherwise all face the default after a load).
+		if (m_Direction.x != 0.0f || m_Direction.y != 0.0f || m_Direction.z != 0.0f)
+			j["direction"] = { m_Direction.x, m_Direction.y, m_Direction.z };
 		j["hp"] = m_hp;
+		// Spawned and cloned creatures get max HP when they are made, not from
+		// a file, so a load cannot rebuild it.
+		j["maxHp"] = m_BaseMaxHP;
 		j["mana"] = m_mana;
 		j["combat"] = m_combat;
 		j["magic"] = m_magic;
 		j["team"] = m_Team;
+		if (m_eggAlly)
+			j["eggAlly"] = true;
 	}
 
 	// Full NPC-specific fields
@@ -11440,9 +13332,9 @@ json U7Object::SaveToJson() const
 		if (m_hasConversationTree)
 			j["hasConversationTree"] = m_hasConversationTree;
 
-		// Save movement state if true (default is false)
-		if (m_isMoving)
-			j["isMoving"] = m_isMoving;
+		// Walking is not saved here: a peacetime load leaves NPCs on their tiles
+		// and schedules plan the walk again (the slot commits only on arrival).
+		// Combat movement is saved whole in combatState.motion.
 
 		// Save schedule state
 		if (m_followingSchedule)
@@ -11604,10 +13496,11 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		obj->m_flags |= kObjFlagInAction;
 	else
 		obj->m_flags &= ~kObjFlagInAction;
-	obj->m_attackMode = j.value("attackMode", 0);
-	if (obj->m_attackMode != 7)
-		obj->m_attackMode = 0;
-	obj->m_fearOppressorId = j.value("fearOppressorId", 0);
+	const bool hasAttackMode = j.contains("attackMode");
+	const int savedAttackMode = j.value("attackMode", 0);
+	const int savedFearOppressor = j.value("fearOppressorId", 0);
+	const bool hasCombatProtected = j.contains("combatProtected");
+	const bool savedCombatProtected = j.value("combatProtected", false);
 	if (j.contains("invisibilityRemaining") && j["invisibilityRemaining"].is_number())
 	{
 		const float remaining = j["invisibilityRemaining"].get<float>();
@@ -11657,6 +13550,14 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		obj->m_InventoryPos.y = j["containerPos"][1];
 	}
 
+	// Spellbook contents
+	if (j.contains("spells") && j["spells"].is_array())
+	{
+		const size_t n = std::min<size_t>(j["spells"].size(), 9);
+		for (size_t i = 0; i < n; ++i)
+			obj->m_spellCircles[i] = static_cast<unsigned char>(j["spells"][i].get<int>() & 0xff);
+	}
+
 	// Inventory IDs will be restored in second pass by GameSerializer
 
 	// Restore container state
@@ -11685,6 +13586,17 @@ U7Object* U7Object::LoadFromJson(const json& j)
 			obj->m_NPCData = npcIt->second.get();
 			obj->m_isContainer = true;
 			obj->NPCInit(obj->m_NPCData);
+
+			// A new game places NPCs with frame 16 and takes the draw type from that
+			// shapetable entry. A save keeps the live frame instead, and some frame
+			// entries say "don't draw" (Alagner's sage, shape 318 frame 0), which
+			// hid the NPC after loading. Use the same entry a new game does.
+			if (obj->m_ObjectType >= 0 && obj->m_ObjectType < 1024)
+			{
+				obj->m_drawType = g_shapeTable[obj->m_ObjectType][16].GetDrawType();
+				if (obj->m_drawType == ShapeDrawType::OBJECT_DRAW_DONT_DRAW)
+					obj->m_drawType = ShapeDrawType::OBJECT_DRAW_BILLBOARD;
+			}
 		}
 		else
 		{
@@ -11706,7 +13618,11 @@ U7Object* U7Object::LoadFromJson(const json& j)
 	else if (obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER)
 	{
 		// Rebuild walk textures / combat defaults, then apply saved stats.
+		// MonsterInit centres a fresh spawn on its tile; a loaded monster stays
+		// exactly where it was saved.
+		const Vector3 savedPos = obj->m_Pos;
 		obj->MonsterInit();
+		obj->SetPos(savedPos);
 		obj->m_hp = j.value("hp", 25.0f);
 		obj->m_mana = j.value("mana", 0.0f);
 		obj->m_combat = 10.0f;
@@ -11716,7 +13632,34 @@ U7Object* U7Object::LoadFromJson(const json& j)
 		}
 		obj->m_magic = j.value("magic", 0.0f);
 		obj->m_Team = j.value("team", 0);
+		obj->m_eggAlly = j.value("eggAlly", false);
 	}
+
+	// After NPCInit / MonsterInit. Older saves have no maxHp: NPCs keep the
+	// record's health, monsters keep whatever setup gave them.
+	if ((obj->m_UnitType == UnitTypes::UNIT_TYPE_NPC || obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
+	    j.contains("maxHp") && j["maxHp"].is_number())
+	{
+		obj->m_BaseMaxHP = j["maxHp"].get<float>();
+	}
+
+	if ((obj->m_UnitType == UnitTypes::UNIT_TYPE_NPC || obj->m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
+	    j.contains("direction") && j["direction"].is_array() && j["direction"].size() == 3)
+	{
+		obj->m_Direction.x = j["direction"][0].get<float>();
+		obj->m_Direction.y = j["direction"][1].get<float>();
+		obj->m_Direction.z = j["direction"][2].get<float>();
+	}
+
+	// NPCInit / MonsterInit load the file or rolled stance. A saved stance wins,
+	// including Quas Wis flee, which is not the npc.dat default.
+	if (hasAttackMode)
+	{
+		obj->SetAttackMode(savedAttackMode);
+		obj->m_fearOppressorId = savedFearOppressor;
+	}
+	if (hasCombatProtected)
+		obj->m_combatProtected = savedCombatProtected;
 
 	// After NPCInit / MonsterInit, which reload the unbuffed stats.
 	// base+bonus is absolute, so a second pass after the player json is safe.

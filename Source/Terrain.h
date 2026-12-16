@@ -36,6 +36,10 @@ public:
 	// Per-cell lighting for the current camera-centered patch (object draw samples this).
 	Color m_cellLighting[kTerrainPatchMax][kTerrainPatchMax];
 
+	// m_cellLighting as a patch x patch texture (point sampled), so ground flats
+	// can light each pixel by the tile under it, the way the ground RT does.
+	Texture2D m_lightTexture{};
+
 	Model m_cellModel{};
 	Mesh m_cellMesh{};
 
@@ -67,6 +71,10 @@ public:
 	Color GetLightingAtWorld(int worldX, int worldZ) const;
 	// Object draw tint: roofs → ambient; walls (non-cuboid) → camera-side lighting.
 	Color GetLightingForObject(const class U7Object* obj, Vector3 viewPos) const;
+	// Flats lit per tile from m_lightTexture: everything but roofs, which stay ambient.
+	bool UsesCellLightingForFlat(const class U7Object* obj) const;
+	// Light-map uniforms (origin, size, ambient) for a flatLit shader.
+	void SetFlatLightUniforms(Shader shader) const;
 	// Cuboid walls: one tint per face (TOP,FRONT,RIGHT,BOTTOM,BACK,LEFT).
 	// Vertical faces light only when a light sits on that face's side.
 	void FillCuboidFaceLighting(const class U7Object* obj, Color outFaces[6]) const;
@@ -101,6 +109,9 @@ private:
 	int m_cachedPaletteStep = -1;
 	uint64_t m_cachedLightHash = 0;
 	int m_allocatedPatchSize = 0;
+
+	// Copy m_cellLighting into m_lightTexture after CalculateLighting.
+	void UploadLightTexture();
 
 	// Hash of nearby light sources (tile-rounded positions) for night/dungeon dirty detection.
 	uint64_t ComputeLightHash() const;

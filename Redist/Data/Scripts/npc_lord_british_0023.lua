@@ -1,4 +1,13 @@
 --- Best guess: Handles dialogue with Lord British, discussing Britannia's state, magic issues, the Trinsic murder, and quests involving the Isle of Fire, Rudyom, and Weston, with healing and equipment offers.
+-- Lord British and the Avatar face each other; the Avatar kneels and Lord
+-- British's script is called back with eventid 2 to finish the knighting.
+local function lord_british_knighting_animation(objectref)
+    local facing = utility_direction_to_target_1069(objectref)
+    local opposite = (facing + 4) % 8
+    execute_usecode_array(objectref, {1047, 8021, 11, 7975, 2, 7975, 3, 7975, 1047, 8021, 3, 7975, 2, 7975, 1, 8487, opposite, 7769})
+    execute_usecode_array(get_npc_name(356), {8033, 1, 17447, 8044, 6, 17447, 8045, 1, 17447, 8044, 1, 8487, facing, 7769})
+end
+
 function npc_lord_british_0023(eventid, objectref)
     local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A, var_000B, var_000C, var_000D, var_000E, var_000F, var_0010, var_0011
 
@@ -12,6 +21,19 @@ function npc_lord_british_0023(eventid, objectref)
         return
     end
     if eventid == 1 then
+        -- Flag 780: the remains of Exodus are destroyed (Forge of Virtue).
+        -- Lord British knights the Avatar once; flag 781 is set when the
+        -- kneel animation calls back with eventid 2.
+        if get_flag(780) then
+            if not get_flag(781) then
+                switch_talk_to(23)
+                add_dialogue("\"I felt the passing of the remains of Exodus from this realm. It has lifted a great weight from my shoulders. And so Avatar, I cannot let this accomplishment go unrewarded. Please kneel, my friend.\" Lord British holds out his hands as you obey his command.")
+                lord_british_knighting_animation(objectref)
+                return
+            end
+        elseif not get_flag(766) then
+            add_answer("rumble")
+        end
         var_0001 = get_player_name()
         var_0002 = get_party_members()
         var_0003 = npc_id_in_party(1) --- Guess: Checks player status
@@ -28,7 +50,7 @@ function npc_lord_british_0023(eventid, objectref)
         if get_flag(205) and not get_flag(204) then
             add_answer("Weston")
         end
-        if not get_flag(211) then
+        if get_flag(211) then
             add_answer("heal")
         end
         if get_flag(295) then
@@ -100,7 +122,7 @@ function npc_lord_british_0023(eventid, objectref)
                     add_dialogue("\"I see. " .. var_0001 .. "\"")
                 end
                 add_dialogue("\"Hmmm. Thou might be stranded in Britannia. Here. Why not try mine? I shall let thee borrow it. Perhaps it will work for thee. Be careful, though. The Moongates have become dangerous.\"")
-                var_0009 = add_party_items(false, 359, 785, 1) --- Guess: Adds item to inventory
+                var_0009 = add_party_items(1, 785, -359, -359, false) -- one Orb of the Moons (shape 785), any quality and frame
                 if var_0009 then
                     add_dialogue("Lord British hands you his Orb of the Moons.")
                     set_flag(221, true)
@@ -311,20 +333,18 @@ function npc_lord_british_0023(eventid, objectref)
         if get_flag(30) then
             abort()
         end
-        if not get_flag(780) then
-            set_flag(780, true)
-            var_000F = get_object_position(get_npc_name(356)) --- Guess: Gets NPC data
-            var_0010 = get_npc_property(3, get_npc_name(356)) --- Guess: Gets NPC property
-            var_0010[1] = var_0010[1] - 1
-            var_0010[2] = var_0010[2] - 1
-            sprite_effect(7, var_0010[2] - 1, var_0010[1] - 1, 0, 0, 0, 0) --- Guess: Sets game state
-            play_sound_effect(67) --- Guess: Adds quest flag
-            var_0010 = get_npc_property(0, get_npc_name(356)) --- Guess: Gets NPC property
-            if var_0010[1] >= 60 then
-                var_0011 = set_npc_prop(0, get_npc_name(356), var_0010[1] - 60) --- Guess: Sets NPC property
+        if not get_flag(781) then
+            set_flag(781, true)
+            -- Knighting: sparkle on the Avatar, then strength and health to at least 60.
+            var_000F = get_object_position(get_npc_name(356))
+            sprite_effect(-1, 0, 0, 0, var_000F[3] - 1, var_000F[1] - 1, 7)
+            play_sound_effect(67)
+            var_0010 = { get_npc_property(356, 0), get_npc_property(356, 3) }
+            if var_0010[1] < 60 then
+                set_npc_property(356, 0, 60)
             end
-            if var_0010[2] >= 60 then
-                var_0011 = set_npc_prop(3, get_npc_name(356), var_0010[2] - 60) --- Guess: Sets NPC property
+            if var_0010[2] < 60 then
+                set_npc_property(356, 3, 60)
             end
         else
             switch_talk_to(23)
@@ -334,13 +354,5 @@ function npc_lord_british_0023(eventid, objectref)
         end
     else
         utility_npc_random_bark_1070(23) --- Guess: Triggers a game event
-    end
-    if var_0000 == true then
-        var_000B = utility_direction_to_target_1069(objectref) --- Guess: Gets randomized response index
-        var_000C = (var_000B + 4) % 8
-        var_000D = {1047, 8021, 11, 7975, 2, 7975, 3, 7975, 1047, 8021, 3, 7975, 2, 7975, 1, 8487, var_000C, 7769}
-        var_000D = execute_usecode_array(objectref, var_000D) --- Guess: Sets object position
-        var_000E = {8033, 1, 17447, 8044, 6, 17447, 8045, 1, 17447, 8044, 1, 8487, var_000B, 7769}
-        var_000E = execute_usecode_array(get_npc_name(356), var_000E) --- Guess: Sets object position
     end
 end

@@ -260,16 +260,12 @@ function npc_finnigan_0012(eventid, objectref)
             if get_flag(68) and not get_flag(61) then
                 add_dialogue("\"Oh, dost thou want the password now?\"")
                 if ask_yes_no() then
-                    if quest_geography_identity_quiz_0902() then
-                        add_dialogue("\"Excellent! I have no doubts now that thou art the one true Avatar!\"")
-                        add_dialogue("\"Oh-- I almost forgot! The password to leave or enter the town is 'Blackbird'!\"")
-                        set_flag(61, true)
-                        utility_set_party_quest_prop8_1041(100)
-                        return
-                    else
-                        add_dialogue("\"Hmmm. I am afraid that I still have my doubts about thou being the Avatar. My public duty disallows me to give thee the password. I am sorry.\"")
-                        return
-                    end
+                    -- The original asked copy-protection questions here; the report counts as proof.
+                    add_dialogue("\"Excellent! I have no doubts now that thou art the one true Avatar!\"")
+                    add_dialogue("\"Oh-- I almost forgot! The password to leave or enter the town is 'Blackbird'!\"")
+                    set_flag(61, true)
+                    utility_set_party_quest_prop8_1041(100)
+                    return
                 else
                     add_dialogue("The Mayor shrugs and looks at you as if you were mad.")
                     return
