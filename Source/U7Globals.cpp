@@ -2521,7 +2521,7 @@ void UpdateSortedVisibleObjects()
 	}
 
 	// Pick cell under mouse pointer
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 	float pickx = 0.0f;
 	float picky = 0.0f;
 
@@ -7654,6 +7654,14 @@ void SetFirstPersonMouseLook(bool enabled)
 		HideCursor();
 		g_firstPersonMouseLookActive = false;
 	}
+}
+
+Vector2 GetWorldPickScreenPosition()
+{
+	if (g_firstPersonMouseLookActive)
+		return { GetScreenWidth() * 0.5f, GetScreenHeight() * 0.5f };
+
+	return GetMousePosition();
 }
 
 // -----------------------------------------------------------------------------
