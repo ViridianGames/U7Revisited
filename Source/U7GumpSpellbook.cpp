@@ -7,6 +7,7 @@
 
 #include "U7Gump.h"
 #include "U7GumpSpellbook.h"
+#include "U7Localization.h"
 #include "Geist/Config.h"
 #include "Geist/Globals.h"
 #include "Geist/InputSystem.h"
@@ -1118,7 +1119,9 @@ void GumpSpellbook::ApplyDisplayScale(float scale)
 	// Reload circle/level labels at 2x font size so text matches the larger book
 	const int scaledFontSize = int(kDesignFontSize * scale);
 	const char* fontPath = "Data/Fonts/babyblocks.ttf";
-	auto scaledFont = std::make_shared<Font>(LoadFontEx(fontPath, scaledFontSize, 0, 0));
+	const std::string localizedFontPath = U7Localization::LocalizedPath(fontPath);
+	const std::vector<int>& fontCodepoints = U7Localization::FontCodepoints();
+	auto scaledFont = std::make_shared<Font>(LoadFontEx(localizedFontPath.c_str(), scaledFontSize, const_cast<int*>(fontCodepoints.data()), int(fontCodepoints.size())));
 	m_loadedFonts.push_back(scaledFont);
 
 	auto assignScaledFont = [&](int elementId) {
