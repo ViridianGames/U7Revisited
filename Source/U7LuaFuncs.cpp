@@ -17,6 +17,7 @@
 
 #include "Logging.h"
 #include "U7GumpBook.h"
+#include "U7GumpSpellbook.h"
 #include "MainState.h"
 #include "CombatState.h"
 #include "PathfindingSystem.h"
@@ -2638,6 +2639,167 @@ static int LuaJumpCameraAngle(lua_State *L)
     return 0;
 }
 
+// camera_fly_to(x, z, zoom, angle, seconds)
+// Pans, zooms and rotates together. Returns at once; wait(seconds) to let it
+// finish. 0 seconds jumps there. Angle is in degrees.
+static int LuaCameraFlyTo(lua_State *L)
+{
+    const float x = std::clamp((float)luaL_checknumber(L, 1), 0.0f, 3071.0f);
+    const float z = std::clamp((float)luaL_checknumber(L, 2), 0.0f, 3071.0f);
+    const float zoom = std::clamp((float)luaL_checknumber(L, 3), 8.0f, 80.0f);
+    const float angle = (float)luaL_checknumber(L, 4);
+    const float seconds = (float)luaL_optnumber(L, 5, 0.0);
+    StartCameraFlight(Vector3{ x, 0.0f, z }, zoom, angle * DEG2RAD, seconds);
+    return 0;
+}
+
+// camera_follow_npc(npc_id, zoom, angle, seconds)
+// Moves to an NPC like camera_fly_to, then stays with them until the next move.
+static int LuaCameraFollowNpc(lua_State *L)
+{
+    const int npc_id = (int)luaL_checkinteger(L, 1);
+    const float zoom = std::clamp((float)luaL_checknumber(L, 2), 8.0f, 80.0f);
+    const float angle = (float)luaL_checknumber(L, 3);
+    const float seconds = (float)luaL_optnumber(L, 4, 0.0);
+    auto it = g_NPCData.find(npc_id);
+    if (it != g_NPCData.end() && it->second)
+        StartCameraFollow(it->second->m_objectID, zoom, angle * DEG2RAD, seconds);
+    return 0;
+}
+
+// set_time_of_day(hour [, minute]) - changes the clock, not the date.
+static int LuaSetTimeOfDay(lua_State *L)
+{
+    g_hour = (unsigned int)std::clamp((int)luaL_checkinteger(L, 1), 0, 23);
+    g_minute = (unsigned int)std::clamp((int)luaL_optinteger(L, 2, 0), 0, 59);
+    g_scheduleTime = g_hour / 3;
+    g_lastTime = (float)GetTime();
+    return 0;
+}
+
+// open_roof(x, z [, floor_y]) -> bool
+// Takes the roof and upper floors off the building over this tile, wherever the
+// Avatar is. False if no building stands there.
+static int LuaOpenRoof(lua_State *L)
+{
+    const int x = (int)floor(luaL_checknumber(L, 1));
+    const int z = (int)floor(luaL_checknumber(L, 2));
+    const float floorY = (float)luaL_optnumber(L, 3, 0.0);
+    lua_pushboolean(L, OpenBuildingRoof(x, z, floorY) ? 1 : 0);
+    return 1;
+}
+
+// close_roof(x, z) -> bool. False if that building wasn't open.
+static int LuaCloseRoof(lua_State *L)
+{
+    const int x = (int)floor(luaL_checknumber(L, 1));
+    const int z = (int)floor(luaL_checknumber(L, 2));
+    lua_pushboolean(L, CloseBuildingRoof(x, z) ? 1 : 0);
+    return 1;
+}
+
+// close_all_roofs()
+static int LuaCloseAllRoofs(lua_State *L)
+{
+    (void)L;
+    g_openBuildings.clear();
+    return 0;
+}
+
+// tour_spawn_monster(shape, x, z) - hostile, on the ground. Returns the object id, or
+// -1. The release tour removes its monsters when it ends.
+static int LuaTourSpawnMonster(lua_State *L)
+{
+    lua_pushinteger(L, TourSpawnMonster((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2), (int)luaL_checkinteger(L, 3)));
+    return 1;
+}
+
+// tour_fight([spell_id, ...]) - turn-based, and both sides play themselves.
+static int LuaTourFight(lua_State *L)
+{
+    std::vector<int> spells;
+    for (int i = 1; i <= lua_gettop(L); ++i)
+        spells.push_back((int)luaL_checkinteger(L, i));
+    TourStartFight(spells);
+    return 0;
+}
+
+// tour_fight_original([spell_id]) - original (real-time) combat, under way at
+// once; the Avatar opens with the spell on the nearest enemy.
+static int LuaTourFightOriginal(lua_State *L)
+{
+    std::vector<int> spells;
+    for (int i = 1; i <= lua_gettop(L); ++i)
+        spells.push_back((int)luaL_checkinteger(L, i));
+    TourStartFight(spells, true);
+    return 0;
+}
+
+static int LuaTourStopFight(lua_State *L)
+{
+    TourStopFight();
+    return 0;
+}
+
+static int LuaTourEnemiesLeft(lua_State *L)
+{
+    lua_pushinteger(L, TourEnemiesLeft());
+    return 1;
+}
+
+// tour_cast(npc_id, spell_id [, target_object_id]) or tour_cast(npc_id, spell_id, x, z)
+// A real cast, as from the spellbook: it uses mana and reagents.
+static int LuaTourCast(lua_State *L)
+{
+    auto it = g_NPCData.find((int)luaL_checkinteger(L, 1));
+    U7Object* caster = (it != g_NPCData.end() && it->second) ? GetObjectFromID(it->second->m_objectID) : nullptr;
+    const int spell = (int)luaL_checkinteger(L, 2);
+    if (!caster)
+        return 0;
+    if (lua_gettop(L) >= 4)
+    {
+        g_mainState->SetForcedSpellTile(0, (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4), caster->m_Pos.y);
+        GumpSpellbook::RunSpellCast(spell, caster, -1);
+    }
+    else
+        GumpSpellbook::RunSpellCast(spell, caster, (int)luaL_optinteger(L, 3, -1));
+    return 0;
+}
+
+// set_off_firework() - same shell as Shift+F2: lands at the middle of the
+// view and launches 3 seconds later.
+// set_off_firework() lands a shell at the middle of the view, 3 second fuse.
+// set_off_firework(x, z [, fuse_seconds [, color]]) puts one on the ground at a
+// world tile. Colors: 0 red, 1 gold, 2 green, 3 blue, 4 purple, 5 white.
+static int LuaSetOffFirework(lua_State *L)
+{
+    if (lua_gettop(L) >= 2)
+    {
+        SetOffFireworkAt((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
+            (float)luaL_optnumber(L, 3, 0.0), (int)luaL_optinteger(L, 4, -1));
+        return 0;
+    }
+    SetOffFirework();
+    return 0;
+}
+
+// tour_first_person(on [, yaw, pitch]) - from the Avatar's eyes, degrees.
+// Yaw 0 looks east, 90 south; pitch up is positive (81 at most).
+static int LuaTourFirstPerson(lua_State *L)
+{
+    TourFirstPerson(lua_toboolean(L, 1) != 0, (float)luaL_optnumber(L, 2, 0.0), (float)luaL_optnumber(L, 3, 0.0));
+    return 0;
+}
+
+// tour_first_person_look(yaw, pitch, seconds [, height]) - a smooth turn to that
+// look; height (eye height, default 3.5, up to 20) rises or falls with it.
+static int LuaTourFirstPersonLook(lua_State *L)
+{
+    TourFirstPersonLook((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3),
+                        (float)luaL_optnumber(L, 4, -1.0));
+    return 0;
+}
+
 // Takes gold coins from the party. Returns false, and takes nothing, if the
 // party does not have that much.
 static int LuaRemovePartyGold(lua_State *L)
@@ -2936,7 +3098,7 @@ static int LuaSetPause(lua_State *L)
 static int LuaFadeIn(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: fade_in called");
-    int duration = luaL_checkinteger(L, 1);
+    const float duration = (float)luaL_checknumber(L, 1);
     g_mainState->m_fadeState = MainState::FadeState::FADE_IN;
     g_mainState->m_fadeDuration = duration;
     g_mainState->m_fadeTime = duration;
@@ -2946,7 +3108,7 @@ static int LuaFadeIn(lua_State *L)
 static int LuaFadeOut(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: fade_out called");
-    int duration = luaL_checkinteger(L, 1);
+    const float duration = (float)luaL_checknumber(L, 1);
     g_mainState->m_fadeState = MainState::FadeState::FADE_OUT;
     g_mainState->m_fadeDuration = duration;
     g_mainState->m_fadeTime = 0;
@@ -2960,6 +3122,18 @@ static int LuaIsConversationRunning(lua_State *L)
     DebugPrint("Conversation is running: " + string(running ? "true" : "false"));
     lua_pushboolean(L, running);
     return 1;
+}
+
+// animate_object(object_id, seconds)
+// Plays the object's model animation for that long. For props an NPC is working
+// (spinning wheel, loom): their frames all share one model, so changing the
+// frame shows nothing.
+static int LuaAnimateObject(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    if (object)
+        object->AnimateMeshFor((float)luaL_checknumber(L, 2));
+    return 0;
 }
 
 static int LuaSetModelAnimationFrame(lua_State *L)
@@ -5874,9 +6048,12 @@ static int LuaSetWeather(lua_State *L)
     const int type = (int)lua_tointeger(L, 1);
     const int duration = (int)luaL_optinteger(L, 2, 0);
     const int intensity = (int)luaL_optinteger(L, 3, -1);
+    const bool atOnce = lua_toboolean(L, 4) != 0;   // skip the build-up
     if (g_WeatherSystem)
     {
         g_WeatherSystem->SetWeather(type, duration, false, {0, 0, 0}, -1, intensity);
+        if (atOnce)
+            g_WeatherSystem->SkipWeatherBuildUp();
     }
     return 0;
 }
@@ -8035,6 +8212,21 @@ void RegisterAllLuaFunctions()
 
     g_ScriptingSystem->RegisterScriptFunction( "set_camera_destination_angle", LuaSetCameraDestinationAngle);
     g_ScriptingSystem->RegisterScriptFunction( "jump_camera_angle", LuaJumpCameraAngle);
+    g_ScriptingSystem->RegisterScriptFunction( "camera_fly_to", LuaCameraFlyTo);
+    g_ScriptingSystem->RegisterScriptFunction( "camera_follow_npc", LuaCameraFollowNpc);
+    g_ScriptingSystem->RegisterScriptFunction( "set_time_of_day", LuaSetTimeOfDay);
+    g_ScriptingSystem->RegisterScriptFunction( "set_off_firework", LuaSetOffFirework);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_spawn_monster", LuaTourSpawnMonster);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_fight", LuaTourFight);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_fight_original", LuaTourFightOriginal);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_stop_fight", LuaTourStopFight);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_first_person", LuaTourFirstPerson);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_first_person_look", LuaTourFirstPersonLook);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_enemies_left", LuaTourEnemiesLeft);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_cast", LuaTourCast);
+    g_ScriptingSystem->RegisterScriptFunction( "open_roof", LuaOpenRoof);
+    g_ScriptingSystem->RegisterScriptFunction( "close_roof", LuaCloseRoof);
+    g_ScriptingSystem->RegisterScriptFunction( "close_all_roofs", LuaCloseAllRoofs);
     g_ScriptingSystem->RegisterScriptFunction( "show_ui_elements", LuaShowUIElements);
     g_ScriptingSystem->RegisterScriptFunction( "hide_ui_elements", LuaHideUIElements);
 
@@ -8043,6 +8235,7 @@ void RegisterAllLuaFunctions()
 
     g_ScriptingSystem->RegisterScriptFunction( "npc_frame", LuaSetNPCFrame);
     g_ScriptingSystem->RegisterScriptFunction( "set_model_animation_frame", LuaSetModelAnimationFrame);
+    g_ScriptingSystem->RegisterScriptFunction( "animate_object", LuaAnimateObject);
 
     g_ScriptingSystem->RegisterScriptFunction( "set_object_visibility", LuaSetObjectVisibility);
     g_ScriptingSystem->RegisterScriptFunction( "set_npc_visibility", LuaSetNPCVisibility);

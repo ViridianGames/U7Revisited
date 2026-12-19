@@ -68,13 +68,20 @@ ACTIONS = {
 # standing figure and take 45. U7's oblique view folds height and depth
 # together, so poses with depth lean differently: a figure sitting facing
 # north has its thighs pointing into the screen and is drawn nearly flat
-# (90 stands it up), and kneeling facing north is drawn upright already (0).
-# Mirrored rows turn the other way. Chosen by eye.
+# (66 stands it up; 90 tips it over the other way), one facing south needs a
+# little less than standing (40), and kneeling facing north is drawn upright
+# already (0). Mirrored rows turn the other way. Chosen by eye.
 TURN = {
-    "sit": (90, 45),
+    "sit": (66, 40),
     "kneel": (0, 45),
 }
 DEFAULT_TURN = (45, 45)
+# Shapes whose pose is drawn at another angle than everyone else's.
+SHAPE_TURN = {
+    (466, "sit"): (45, 40),  # Lord British: his robe is drawn upright
+    (528, "sit"): (45, 45),  # skeleton and toddler: standing figures
+    (864, "sit"): (45, 45),
+}
 # Exult empty-frame substitutes within a 16-frame block (NpcVisiblePoseFrame).
 VISIBLE_POSE = [0, 0, 0, 0, 6, 6, 9, 9, 9, 6, 0, 0, 0, 0, 0, 0]
 
@@ -303,7 +310,11 @@ def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
                 if mirrored:
                     im = im.transpose(Image.FLIP_LEFT_RIGHT)
                     hx = im.width - hx
-                im, hot = tilt(im, (hx, hy), mirrored, scale, turn[0] if base == 0 else turn[1])
+                # No frame of its own for this pose: it shows the standing
+                # frame, which takes the standing turn.
+                own = frame_image(shapes, palette, shape, base + pose) is not None
+                pair = turn if own else DEFAULT_TURN
+                im, hot = tilt(im, (hx, hy), mirrored, scale, pair[0] if base == 0 else pair[1])
                 got = widen(im, hot, width)
             row.append(got)
         cells.append(row)
@@ -623,7 +634,7 @@ def write_sheets(shapes, palette, stem, shape, label, args):
     if not args.walk_only:
         for suffix, poses in ACTIONS.items():
             act = make_action_sheet(shapes, palette, shape, args.scale, args.widen, poses,
-                                    turn=TURN.get(suffix, DEFAULT_TURN))
+                                    turn=SHAPE_TURN.get((shape, suffix), TURN.get(suffix, DEFAULT_TURN)))
             if act is None:
                 # Keep the columns where the engine expects them.
                 cell = walk.height // len(ROWS)

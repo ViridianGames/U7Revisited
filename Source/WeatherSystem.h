@@ -154,6 +154,8 @@ public:
 
 	void SetWeather(int type, int durationMinutes = 0, bool fromEgg = false,
 		Vector3 eggOrigin = { 0, 0, 0 }, int eggObjectId = -1, int intensity = -1);
+	// Skip the slow build-up of rain or snow: full strength at once.
+	void SkipWeatherBuildUp();
 	// Rain thunder. Cleared immediately when it is not raining.
 	void PulseLightningFlash();
 	// Usecode lightning(): one flash, including clear weather and dungeons.

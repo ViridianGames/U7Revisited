@@ -516,6 +516,11 @@ bool TurnBasedCombatMode::IsPartyUnit(const U7Object* obj) const
 	return g_Player->NPCIDInParty(obj->m_NPCID);
 }
 
+bool TurnBasedCombatMode::IsPlayerTurn(const U7Object* obj) const
+{
+	return IsPartyUnit(obj) && !g_releaseTourRunning;
+}
+
 bool TurnBasedCombatMode::IsTileOccupiedByOther(int tileX, int tileZ, int selfId) const
 {
 	if (!m_main)
@@ -604,7 +609,8 @@ void TurnBasedCombatMode::RefreshReachableAfterApChange()
 
 void TurnBasedCombatMode::CenterCameraOnActiveUnit()
 {
-	if (m_activeUnitId < 0)
+	// The release tour moves its own camera.
+	if (m_activeUnitId < 0 || g_releaseTourRunning)
 		return;
 	auto it = g_objectList.find(m_activeUnitId);
 	if (it == g_objectList.end() || !it->second)
@@ -1067,6 +1073,11 @@ void TurnBasedCombatMode::StartUnitTurn(MainState& main)
 			main.m_combatSelectedPartyMemberObjectId = id;
 			RefreshUnitAttackRange(unit);
 			RebuildReachableTiles();
+			if (!IsPlayerTurn(unit))
+			{
+				m_enemyAiPending = true;
+				m_tourPlanRemaining = kTourPlanSeconds;
+			}
 		}
 		else
 		{
@@ -1216,7 +1227,11 @@ void OriginalCombatMode::OnEnter(MainState& main)
 	if (!threat)
 		threat = FindNearestHostileInAggroRange();
 
-	if (avatar && threat)
+	// The release tour is filming: leave its camera where it is.
+	if (g_releaseTourRunning)
+	{
+	}
+	else if (avatar && threat)
 	{
 		// Bias slightly toward the Avatar so the party stays readable.
 		constexpr float kTowardThreat = 0.35f;
@@ -1803,7 +1818,7 @@ U7Object* TurnBasedCombatMode::FindAiCombatTarget(const U7Object* from) const
 		return nullptr;
 
 	// Swarm chases enemies. A hostile keeps an insect it was pulled onto.
-	if (IsAlliedSummonUnit(from))
+	if (IsAlliedSummonUnit(from) || IsPartyUnit(from))
 		return FindNearestHostileTarget(from);
 
 	auto livingSummon = [&](int id) -> U7Object* {
@@ -2210,7 +2225,7 @@ void TurnBasedCombatMode::RunEnemyTurnAi(MainState& main)
 		EndActiveTurn();
 		return;
 	}
-	if (IsPartyUnit(unit) || m_phase != Phase::Planning)
+	if (IsPlayerTurn(unit) || m_phase != Phase::Planning)
 		return;
 
 	if (unit->IsFleeing())
@@ -2224,6 +2239,16 @@ void TurnBasedCombatMode::RunEnemyTurnAi(MainState& main)
 	{
 		AddCombatConsoleString(UnitLabel(unit) + " finds no target.", ORANGE);
 		EndActiveTurn();
+		return;
+	}
+
+	// Release tour: the Avatar casts the spells its script lined up.
+	if (g_releaseTourRunning && unit == g_Player->GetAvatarObject() && !g_releaseTourSpells.empty())
+	{
+		const int spellId = g_releaseTourSpells.front();
+		g_releaseTourSpells.erase(g_releaseTourSpells.begin());
+		main.IssueCombatSpellOrder(unit, spellId, target);
+		m_interTurnPauseRemaining = kTourSpellPauseSeconds;
 		return;
 	}
 
@@ -2286,10 +2311,11 @@ void TurnBasedCombatMode::OnMoveResolved(MainState& main)
 	m_phase = Phase::Planning;
 	m_resolvingAttack = false;
 
-	if (unit && !IsPartyUnit(unit))
+	if (unit && !IsPlayerTurn(unit))
 	{
 		// Stay locked on the enemy through their post-move attack (if any).
-		g_cameraLockObjectId = static_cast<int>(unit->m_ID);
+		if (!g_releaseTourRunning)
+			g_cameraLockObjectId = static_cast<int>(unit->m_ID);
 		const bool tryAttack = m_enemyAttackAfterMove || m_endTurnAfterMove;
 		m_enemyAttackAfterMove = false;
 		m_endTurnAfterMove = false;
@@ -2564,6 +2590,11 @@ void TurnBasedCombatMode::Update(MainState& main)
 
 	if (m_phase == Phase::Planning && m_enemyAiPending)
 	{
+		if (m_tourPlanRemaining > 0.0f)
+		{
+			m_tourPlanRemaining -= g_Engine->LastFrameInSeconds();
+			return;
+		}
 		RunEnemyTurnAi(main);
 		// Enemy AI may have entered Resolving; fall through to drive movement/attack.
 	}

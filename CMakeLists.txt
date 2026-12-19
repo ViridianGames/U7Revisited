@@ -213,6 +213,7 @@ set(SOURCES
     Source/MainState.cpp
     Source/NpcListWindow.cpp
     Source/ObjectFinderState.cpp
+    Source/ObjectEditorState.cpp
     Source/OptionsState.cpp
     Source/PartyFormation.cpp
     Source/RoofMeshes.cpp

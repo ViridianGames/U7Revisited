@@ -32,6 +32,7 @@
 #include "PatreonVillageState.h"
 #include "PatreonParadeState.h"
 #include "ObjectFinderState.h"
+#include "ObjectEditorState.h"
 #include "ShapeData.h"
 #include "GumpManager.h"
 #include "U7SpriteEffects.h"
@@ -209,7 +210,13 @@ int main(int argv, char** argc)
          else
             Log("u7Glass shader loaded (id=" + std::to_string(g_u7GlassShader.id) + ")");
       }
-      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", NULL);
+      g_worldDefaultShader = LoadShader(NULL, "Data/Shaders/worldDefault.fs");
+      if (g_worldDefaultShader.id == 0)
+         Log("ERROR: Failed to load worldDefault.fs; cuboids and meshes get no Avatar cutaway");
+      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", "Data/Shaders/worldDefault.fs");
+      // Keyhole transparency (Avatar cutaway): saved from the Options screen, default on.
+      g_cutawayEnabled = !g_Engine->m_EngineConfig.HasNumber("keyhole_transparency")
+         || g_Engine->m_EngineConfig.GetNumber("keyhole_transparency") != 0.0f;
       g_cuboidTexCoordsLoc = GetShaderLocation(g_cuboidShader, "cuboidTexCoords");
       g_cuboidFaceLightLoc = GetShaderLocation(g_cuboidShader, "cuboidFaceLight");
       g_paletteShader = LoadShader(NULL, "Data/Shaders/paletteLookup.fs");
@@ -574,6 +581,10 @@ int main(int argv, char** argc)
       ObjectFinderState* objectFinderState = new ObjectFinderState;
       objectFinderState->Init("engine.cfg");
       g_StateMachine->RegisterState(STATE_OBJECTFINDERSTATE, objectFinderState, "OBJECT_FINDER_STATE");
+
+      ObjectEditorState* objectEditorState = new ObjectEditorState;
+      objectEditorState->Init("engine.cfg");
+      g_StateMachine->RegisterState(STATE_OBJECTEDITORSTATE, objectEditorState, "OBJECT_EDITOR_STATE");
 
       g_StateMachine->MakeStateTransition(STATE_LOADINGSTATE);
 

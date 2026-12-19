@@ -461,6 +461,11 @@ void LoadingState::UpdateLoading()
 		RoofMeshes::Build();
 	}
 
+	{
+		LoadStageTimer stage("Preparing animated models...");
+		PrepareModelPaletteTextures();
+	}
+
 	EndBusyFrame();
 	// Drop the original data's known stray objects before the pristine copy.
 	ApplyOriginalDataFixes();
@@ -2365,6 +2370,26 @@ void LoadingState::ExtractGumps()
 	}
 
 	Log("Gumps extracted to Debug/Gumps/ folder");
+}
+
+// Work out which models have animated colors now, not the first time each one
+// is drawn: a shop sign coming into view froze the game for a moment.
+void LoadingState::PrepareModelPaletteTextures()
+{
+	if (!g_paletteSystemReady)
+		return;
+
+	for (auto& frames : g_shapeTable)
+	{
+		PumpBusyFrame();
+		for (ShapeData& shape : frames)
+		{
+			const ShapeDrawType drawType = shape.GetDrawType();
+			if (drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
+				drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+				shape.EnsureModelPaletteIndexTexture();
+		}
+	}
 }
 
 void LoadingState::LoadModels()

@@ -47,6 +47,9 @@ void OptionsState::OnEnter()
 	}
 
 	SyncCombatStyleRadios();
+	// F9 can flip the keyhole while playing; show its current state.
+	if (auto* keyhole = m_Gui->GetElement(GUI_OPTIONS_KEYHOLE_CHECKBOX).get())
+		keyhole->m_Selected = g_cutawayEnabled;
 	SetActiveTab(OptionsTab::System);
 }
 
@@ -188,6 +191,19 @@ void OptionsState::Update()
 		return;
 	}
 
+	if (activeId == GUI_OPTIONS_KEYHOLE_CHECKBOX)
+	{
+		GuiCheckBox* checkbox = static_cast<GuiCheckBox*>(
+			m_Gui->GetElement(GUI_OPTIONS_KEYHOLE_CHECKBOX).get());
+		if (checkbox)
+		{
+			g_cutawayEnabled = checkbox->m_Selected;
+			g_Engine->m_EngineConfig.SetNumber("keyhole_transparency", g_cutawayEnabled ? 1.0f : 0.0f);
+			g_Engine->m_EngineConfig.Save();
+		}
+		return;
+	}
+
 	if (activeId == GUI_OPTIONS_BACK_TO_GAME_BUTTON)
 	{
 		g_Engine->m_EngineConfig.SetNumber("music_volume", g_SoundSystem->GetGlobalMusicVolume());
@@ -299,7 +315,7 @@ void OptionsState::Draw()
 void OptionsState::CreateOptionsGUI()
 {
 	m_Gui = make_shared<Gui>();
-	m_Gui->m_Font = g_SmallFont;
+	m_Gui->m_Font = g_guiFont;
 
 	m_Gui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
 	m_Gui->AddOctagonBox(GUI_OPTIONS_PANEL, 190, 60, 260, 220, g_Borders);
@@ -307,7 +323,7 @@ void OptionsState::CreateOptionsGUI()
 	int x = 210;
 	int y = 70;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_TITLE, g_SmallFont.get(), "Options", 320, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_TITLE, g_guiFont.get(), "Options", 320, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::CENTERED, 0, 1, true);
 
 	y += 18;
@@ -325,7 +341,7 @@ void OptionsState::CreateOptionsGUI()
 	// ---- System tab content ----
 	m_systemElementIds.clear();
 
-	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_LABEL, g_SmallFont.get(), "Music Volume:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_LABEL, g_guiFont.get(), "Music Volume:", x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_MUSIC_LABEL);
 	GuiIconButton* downButton = m_Gui->AddIconButton(GUI_OPTIONS_MUSIC_VOLUME_DOWN_BUTTON, 300, y, g_LeftArrow);
@@ -334,12 +350,12 @@ void OptionsState::CreateOptionsGUI()
 	GuiIconButton* upButton = m_Gui->AddIconButton(GUI_OPTIONS_MUSIC_VOLUME_UP_BUTTON, 340, y, g_RightArrow);
 	upButton->m_CanBeHeld = true;
 	m_systemElementIds.push_back(GUI_OPTIONS_MUSIC_VOLUME_UP_BUTTON);
-	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_CURRENT_MUSIC_VOLUME_TEXTAREA, g_SmallFont.get(), "0", 320, y, 0, 0);
+	m_Gui->AddTextArea(GUI_OPTIONS_MUSIC_CURRENT_MUSIC_VOLUME_TEXTAREA, g_guiFont.get(), "0", 320, y, 0, 0);
 	m_systemElementIds.push_back(GUI_OPTIONS_MUSIC_CURRENT_MUSIC_VOLUME_TEXTAREA);
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_LABEL, g_SmallFont.get(), "Sound Volume:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_LABEL, g_guiFont.get(), "Sound Volume:", x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_SOUND_LABEL);
 	GuiIconButton* downSButton = m_Gui->AddIconButton(GUI_OPTIONS_SOUND_VOLUME_DOWN_BUTTON, 300, y, g_LeftArrow);
@@ -348,24 +364,24 @@ void OptionsState::CreateOptionsGUI()
 	GuiIconButton* upSButton = m_Gui->AddIconButton(GUI_OPTIONS_SOUND_VOLUME_UP_BUTTON, 340, y, g_RightArrow);
 	upSButton->m_CanBeHeld = true;
 	m_systemElementIds.push_back(GUI_OPTIONS_SOUND_VOLUME_UP_BUTTON);
-	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_CURRENT_SOUND_VOLUME_TEXTAREA, g_SmallFont.get(), "0", 320, y, 0, 0);
+	m_Gui->AddTextArea(GUI_OPTIONS_SOUND_CURRENT_SOUND_VOLUME_TEXTAREA, g_guiFont.get(), "0", 320, y, 0, 0);
 	m_systemElementIds.push_back(GUI_OPTIONS_SOUND_CURRENT_SOUND_VOLUME_TEXTAREA);
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_RESOLUTION_LABEL, g_SmallFont.get(), "Resolution:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_RESOLUTION_LABEL, g_guiFont.get(), "Resolution:", x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_RESOLUTION_LABEL);
 	m_Gui->AddIconButton(GUI_OPTIONS_PREV_RESOLUTION_BUTTON, 300, y, g_LeftArrow);
 	m_systemElementIds.push_back(GUI_OPTIONS_PREV_RESOLUTION_BUTTON);
 	m_Gui->AddIconButton(GUI_OPTIONS_NEXT_RESOLUTION_BUTTON, 400, y, g_RightArrow);
 	m_systemElementIds.push_back(GUI_OPTIONS_NEXT_RESOLUTION_BUTTON);
-	m_Gui->AddTextArea(GUI_OPTIONS_CURRENT_RESOLUTION_TEXT_AREA, g_SmallFont.get(), "0", 320, y, 0, 0);
+	m_Gui->AddTextArea(GUI_OPTIONS_CURRENT_RESOLUTION_TEXT_AREA, g_guiFont.get(), "0", 320, y, 0, 0);
 	m_systemElementIds.push_back(GUI_OPTIONS_CURRENT_RESOLUTION_TEXT_AREA);
 
 	y += 20;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_FULLSCREEN_LABEL, g_SmallFont.get(), "Fullscreen:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_FULLSCREEN_LABEL, g_guiFont.get(), "Fullscreen:", x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_systemElementIds.push_back(GUI_OPTIONS_FULLSCREEN_LABEL);
 	GuiCheckBox* fullscreenCheckBox = m_Gui->AddCheckBox(GUI_OPTIONS_FULLSCREEN_CHECKBOX, 320, y, 10, 10, 1, 1, GRAY, 0, true);
@@ -373,7 +389,7 @@ void OptionsState::CreateOptionsGUI()
 	m_systemElementIds.push_back(GUI_OPTIONS_FULLSCREEN_CHECKBOX);
 
 	y += 20;
-	GuiTextArea* reso = m_Gui->AddTextArea(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA, g_SmallFont.get(), "", x, y, 0, 0);
+	GuiTextArea* reso = m_Gui->AddTextArea(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA, g_guiFont.get(), "", x, y, 0, 0);
 	reso->m_Active = false;
 	m_systemElementIds.push_back(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA);
 
@@ -387,7 +403,7 @@ void OptionsState::CreateOptionsGUI()
 	m_gameplayElementIds.clear();
 	y = contentTop;
 
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_LABEL, g_SmallFont.get(), "Combat Style:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_LABEL, g_guiFont.get(), "Combat Style:", x, y, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_LABEL);
 
@@ -396,33 +412,43 @@ void OptionsState::CreateOptionsGUI()
 
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL, g_SmallFont.get(), "Original", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL, g_guiFont.get(), "Original", x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_ORIGINAL_LABEL);
 
 	y += 18;
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_RTWP, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_RTWP);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL, g_SmallFont.get(), "Real-Time-Pause", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL, g_guiFont.get(), "Real-Time-Pause", x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_RTWP_LABEL);
 
 	y += 18;
 	m_Gui->AddRadioButton(GUI_OPTIONS_COMBAT_STYLE_TURN, x, y, 10, 10, 1, 1, WHITE, kCombatRadioGroup, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_TURN);
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL, g_SmallFont.get(), "Turn-Based", x + 16, y - 1, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL, g_guiFont.get(), "Turn-Based", x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_STYLE_TURN_LABEL);
 
 	y += 28;
-	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_AUTO_START_LABEL, g_SmallFont.get(),
-	                   "Auto-start combat on aggro:", x, y, 0, 0,
+	m_Gui->AddTextArea(GUI_OPTIONS_COMBAT_AUTO_START_LABEL, g_guiFont.get(),
+	                   "Auto-start combat on aggro", x + 16, y - 1, 0, 0,
 	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_AUTO_START_LABEL);
 	GuiCheckBox* autoStartBox = m_Gui->AddCheckBox(
-		GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX, 320, y, 10, 10, 1, 1, GRAY, 0, true);
+		GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX, x, y, 10, 10, 1, 1, GRAY, 0, true);
 	autoStartBox->m_Selected = GetCombatAutoStartOnAggro();
 	m_gameplayElementIds.push_back(GUI_OPTIONS_COMBAT_AUTO_START_CHECKBOX);
+
+	y += 18;
+	m_Gui->AddTextArea(GUI_OPTIONS_KEYHOLE_LABEL, g_guiFont.get(),
+	                   "Use Keyhole Transparency", x + 16, y - 1, 0, 0,
+	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
+	m_gameplayElementIds.push_back(GUI_OPTIONS_KEYHOLE_LABEL);
+	GuiCheckBox* keyholeBox = m_Gui->AddCheckBox(
+		GUI_OPTIONS_KEYHOLE_CHECKBOX, x, y, 10, 10, 1, 1, GRAY, 0, true);
+	keyholeBox->m_Selected = g_cutawayEnabled;
+	m_gameplayElementIds.push_back(GUI_OPTIONS_KEYHOLE_CHECKBOX);
 
 	// Footer (always visible)
 	y = 240;

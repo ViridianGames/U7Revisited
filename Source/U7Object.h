@@ -5,6 +5,7 @@
 #include "Geist/BaseUnits.h"
 #include <string>
 #include <list>
+#include <memory>
 #include <vector>
 #include <variant>
 #include "lua.h"
@@ -475,6 +476,10 @@ public:
 	void SetAbsoluteFrame(int frame);
 
 	void SetAnimMode(ObjectAnimMode mode) { m_animMode = mode; }
+	// Play this object's model animation (its "idle" clip) for a while, then go
+	// back to rest. It ends on its own, so a script that is cut short can't
+	// leave a loom weaving forever.
+	void AnimateMeshFor(float seconds) { m_meshAnimUntil = GetTime() + seconds; }
 	ObjectAnimMode GetAnimMode() const { return m_animMode; }
 	// Auto for TFA isAnimated ambient FX, or TFA light sources (fire mesh idle).
 	// Non-light meshes with Extinguish-armatureAction rest on that clip's last frame.
@@ -737,6 +742,19 @@ public:
 	Vector3 m_Scaling;
 	Vector3 m_anchorPos;
 
+	// Object Editor (sandbox F2): per-instance look tweaks from
+	// Data/object_edits.csv. Only drawing uses them; tile, lift, walkability and
+	// scripts still go by m_Pos. Identity values mean "untouched".
+	Vector3 m_instanceOffset = { 0.0f, 0.0f, 0.0f }; // added to the draw position (tiles)
+	Vector3 m_instanceScale = { 1.0f, 1.0f, 1.0f };  // times the shape's own scale
+	float m_instanceYaw = 0.0f;                       // degrees about +Y
+	// Set once an edit has been applied: the tile and lift the original data
+	// put this object on, which is how the edit finds it again.
+	bool m_hasInstanceEdit = false;
+	int m_editOriginX = 0;
+	int m_editOriginZ = 0;
+	int m_editOriginLift = 0;
+
 	// Pathfinding
 	std::vector<Vector3> m_pathWaypoints; // Queue of waypoints to follow
 	int m_currentWaypointIndex = 0; // Which waypoint we're moving toward
@@ -755,6 +773,11 @@ public:
 	bool m_pathIsActivity = false;  // Lua activity walk (vs. schedule walk)
 	int m_pathRequestSerial = 0;    // newest queued request; older results are dropped
 	float m_npcBlockedTime = 0.0f;  // seconds waiting on a character in the next tile
+	// When this unit entered its current tile. On a shared tile the later
+	// arrival steps off; someone only walking through never pushes anyone.
+	double m_tileEnteredTime = 0.0;
+	int m_tileEnteredX = -1;
+	int m_tileEnteredZ = -1;
 	bool m_npcRepathedForBlock = false;
 	int m_npcRepathCount = 0;       // replans this walk (world changed under the path)
 	int m_heldDoorId = -1;          // door this NPC opened and will close behind itself
@@ -860,6 +883,7 @@ public:
 	int m_meshPoseFrame = 0;
 	bool m_meshOneShotPlaying = false;
 	float m_meshOneShotFrameTimer = 0.0f;
+	double m_meshAnimUntil = 0.0;  // See AnimateMeshFor
 	int m_Quality;
 	// Virtue stone (shape 330). Mark writes the Avatar's position onto this object.
 	// Frame stays the stone's color. Eight stones are eight places.
@@ -967,9 +991,16 @@ public:
 	// Built in MonsterInit; empty ⇒ MonsterDraw falls back to InteractiveDraw.
 	std::vector<std::vector<Texture*>> m_walkTextures;
 	bool m_walkTexturesUpright = false;
-	NpcActionTextures m_actionTextures;
-	// Monster character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
-	NpcActionTextures m_sheetActionTextures;
+	// Action clips for a creature with its own art (NPCs keep theirs in NPCData).
+	// Null for everything else: these tables are 4.6 KB, and the world holds
+	// hundreds of thousands of walls, plates and trees that never use them.
+	struct MonsterActionSprites
+	{
+		NpcActionTextures actions;
+		// Character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
+		NpcActionTextures sheet;
+	};
+	std::unique_ptr<MonsterActionSprites> m_monsterSprites;
 	// Monster art: its type's character sheet (Types/types.txt) when there is
 	// one, else the shape's own frames.
 	void BuildMonsterWalkTextures();

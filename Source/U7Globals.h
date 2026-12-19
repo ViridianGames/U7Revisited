@@ -167,6 +167,7 @@ enum GameStates
 	STATE_PATREONVILLAGESTATE,
 	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
+	STATE_OBJECTEDITORSTATE,
 	STATE_LASTSTATE
 };
 
@@ -204,6 +205,8 @@ extern std::string g_objectTypeStrings[];
 extern float g_lastTime;
 extern unsigned int g_hour;
 extern unsigned int g_minute;
+// Original hourly HP/mana/food recovery for NPCs (called from AdvanceGameHour).
+void UpdateNpcStatusHourly();
 extern unsigned int g_scheduleTime;
 extern float g_secsPerMinute;
 
@@ -604,6 +607,15 @@ void CameraSetDestination(Vector3 destination);
 // Unlock the camera and center it on a world position (debug jumps).
 void JumpCameraTo(Vector3 position);
 
+// Scripted camera move: pan, zoom and rotate together, easing in and out.
+// Runs on real time, so it takes the same number of seconds at any frame rate.
+// 0 seconds jumps straight there.
+void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds);
+// The same, but keeps following an object until the next flight or StopCameraFlight.
+void StartCameraFollow(int objectId, float distance, float rotation, float seconds);
+void StopCameraFlight();
+bool IsCameraFlying();
+
 // Move the Avatar and party onto a world tile (lowest walkable surface).
 void TeleportPartyTo(int tileX, int tileZ);
 // Move the Avatar to an exact position. Companions stand on the same floor, offset.
@@ -747,6 +759,25 @@ bool IsChunkInInterest(int chunkX, int chunkZ);
 void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup = -1,
 	float buildingCutoff = 16.0f);
 
+// Where the roof (or next floor) starts over a tile, for someone standing at
+// this position: hide everything above the returned height. 16 = nothing overhead.
+float FindRoofCutoffAt(Vector3 position, const U7Object* ignore = nullptr);
+
+// Buildings shown with their roof off wherever the Avatar is (scripts, release
+// tour). Everything above cutoff over that building (GetViewGroupAt) is hidden.
+struct OpenBuilding
+{
+	int group = -1;
+	float cutoff = 16.0f;
+};
+extern std::vector<OpenBuilding> g_openBuildings;
+
+// Take the roof off the building over this tile. floorY is the floor to look
+// at (0 = ground floor). False if no building stands there.
+bool OpenBuildingRoof(int tileX, int tileZ, float floorY = 0.0f);
+// Put it back. False if that building wasn't open.
+bool CloseBuildingRoof(int tileX, int tileZ);
+
 /// Stats from the last RebuildInterestChunkSet / interest update pass (telemetry).
 extern int g_interestCenterCount;
 extern int g_interestChunkCount;
@@ -801,6 +832,9 @@ extern Vector3 g_terrainUnderMousePointer;
 extern std::unique_ptr<GumpManager> g_gumpManager;
 
 extern U7Object* g_objectUnderMousePointer;
+// Clicking the top-right minimap moves the camera (or teleports the party in
+// Sandbox). Screens that don't draw the minimap turn this off.
+extern bool g_minimapClicksEnabled;
 extern bool g_mouseOverUI;  // True when mouse is over any UI element (blocks world interaction)
 
 extern U7Object* g_doubleClickedObject;
@@ -969,6 +1003,22 @@ constexpr float kU7GlassOpaqueCutoff = 0.98f;
 constexpr float kU7GlassSaturation = 1.3f; // 1 = authored color
 constexpr float kU7GlassCoverage = 1.0f; // scales authored pane alpha; lower = more translucent
 constexpr float kU7GlassBrightness = 1.1f; // multiplies pane RGB before blend
+
+// Avatar cutaway: dithered see-through hole in scenery between the camera and
+// the Avatar (F9 toggles). Every world shader carries the cutaway uniforms.
+extern Shader g_worldDefaultShader; // raylib default + cutaway (cuboids, meshes)
+extern bool g_cutawayEnabled;
+// Call inside world mode (needs the live view/projection) before world draws.
+void SetAvatarCutawayUniforms();
+// Turns the hole off in every shader (after the world and ID passes).
+void DisableAvatarCutaway();
+// While true, the hole skips what is drawn (NPCs, monsters, the Avatar).
+void SetAvatarCutawayExempt(bool exempt);
+// True when the hole is active and this object is scenery standing in front
+// of the focus unit (its center nearer the camera by a margin).
+bool AvatarCutawayCutsObject(const U7Object* object);
+// Swaps raylib's default shader on a model's materials for g_worldDefaultShader.
+void UseWorldDefaultShader(Model& model);
 
 // Screen-space mesh outline (constant pixel thickness).
 extern Shader g_meshIdShader;       // Flat ID write for outlined custom meshes
@@ -1151,6 +1201,42 @@ void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
 // mistake, move ones it places wrongly (see the table in U7Globals.cpp). Run
 // after the world is loaded and after a save is loaded.
 void ApplyOriginalDataFixes();
+
+// Object Editor (sandbox F2) table: per-instance tweaks to static objects,
+// kept in Data/object_edits.csv and applied by ApplyOriginalDataFixes (new game
+// and after a save loads). Each entry finds one object by shape, frame and the
+// tile and lift the original data put it on.
+struct ObjectEdit
+{
+	int shape = 0;
+	int frame = 0;
+	int originX = 0;     // where the original data puts it
+	int originZ = 0;
+	int originLift = 0;
+	int tileX = 0;       // where it stands now (moves walkability too)
+	int tileZ = 0;
+	int lift = 0;
+	Vector3 offset = { 0.0f, 0.0f, 0.0f }; // draw-only nudge, tiles
+	Vector3 scale = { 1.0f, 1.0f, 1.0f };  // times the shape's own scale
+	float yaw = 0.0f;                       // degrees
+};
+
+extern std::vector<ObjectEdit> g_objectEdits;
+
+// Read / write Data/object_edits.csv. Load replaces g_objectEdits.
+bool LoadObjectEdits();
+bool SaveObjectEdits();
+// Apply every entry of g_objectEdits to the world (reloads the file first).
+void ApplyObjectEdits();
+// Put one entry on its object (moves it to the entry's tile if needed).
+void ApplyObjectEditToObject(U7Object* obj, const ObjectEdit& edit);
+// The entry for this object, or nullptr. Uses its origin once edited.
+ObjectEdit* FindObjectEditFor(const U7Object* obj);
+// Undo: back to the original tile with no tweaks, and drop its entry.
+void RevertObjectEdit(U7Object* obj);
+// Only static scenery can be edited: no movable items, containers, eggs,
+// doors, NPCs or monsters. reason says why not.
+bool IsObjectEditable(const U7Object* obj, std::string& reason);
 
 // Paint the Black Gate load plasma, swap buffers, and return.
 // Does not run a game update. status is drawn only when a font is already loaded.

@@ -259,6 +259,9 @@ private:
 	/// Living or KO'd (downed) — finishable into true death; excludes corpses.
 	bool IsFinishableCombatTarget(const U7Object* obj) const;
 	bool IsPartyUnit(const U7Object* obj) const;
+	// Party unit whose turn waits for the player. False during the release tour,
+	// where the party fights by itself.
+	bool IsPlayerTurn(const U7Object* obj) const;
 	bool IsTileOccupiedByOther(int tileX, int tileZ, int selfId) const;
 	U7Object* GetActiveUnit() const;
 	std::string UnitLabel(const U7Object* obj) const;
@@ -284,6 +287,7 @@ private:
 	float m_reachDrawY = 0.22f;
 	float m_pendingMoveApCost = 0.0f; // AP already spent when Resolving a move
 	bool m_enemyAiPending = false;    // enemy turn: decide move/attack on next Update
+	float m_tourPlanRemaining = 0.0f; // release tour: time left to show a party unit's move range
 	bool m_endTurnAfterMove = false;  // enemies auto-end after move when they cannot attack
 	bool m_enemyAttackAfterMove = false; // after closing distance, try attack
 	bool m_resolvingAttack = false;   // Resolving is an attack swing/shot
@@ -297,6 +301,8 @@ private:
 	int m_resolveNoProgressFrames = 0; // frames with no meaningful pos change
 	float m_interTurnPauseRemaining = 0.0f; // delay before next StartUnitTurn
 	static constexpr float kInterTurnPauseSeconds = 0.5f;
+	static constexpr float kTourPlanSeconds = 1.0f;
+	static constexpr float kTourSpellPauseSeconds = 2.0f; // let the spell play out
 	static constexpr int kResolveStuckFrames = 180; // ~3s at 60fps
 	static constexpr int kResolveNoProgressFrames = 45; // ~0.75s with no movement
 };

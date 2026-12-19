@@ -799,9 +799,99 @@ function hide_ui_elements() end
 ---@param angle number The camera angle in degrees
 function set_camera_angle(angle) end
 
+---Plays an object's model animation for a while, then returns it to rest
+---@param object_id integer The object to animate
+---@param seconds number How long to play it
+function animate_object(object_id, seconds) end
+
 ---Instantly jumps the camera to an angle (no interpolation)
 ---@param angle number The camera angle in degrees
 function jump_camera_angle(angle) end
+
+---Pans, zooms and rotates the camera together, easing in and out. Returns at once.
+---@param x number World X
+---@param z number World Z
+---@param zoom number Camera distance, 8 (close) to 80 (far)
+---@param angle number The camera angle in degrees
+---@param seconds number|nil How long the move takes; 0 or omit jumps there
+function camera_fly_to(x, z, zoom, angle, seconds) end
+
+---Moves the camera to an NPC, then stays with them until the next camera move
+---@param npc_id integer The NPC to follow
+---@param zoom number Camera distance, 8 (close) to 80 (far)
+---@param angle number The camera angle in degrees
+---@param seconds number|nil How long the move takes; 0 or omit jumps there
+function camera_follow_npc(npc_id, zoom, angle, seconds) end
+
+---Sets the clock without changing the date
+---@param hour integer 0-23
+---@param minute integer|nil 0-59
+function set_time_of_day(hour, minute) end
+
+---Sets a firework at the middle of the view; it launches 3 seconds later
+---Also set_off_firework(x, z [, fuse_seconds [, color]]): a shell on the ground at a
+---world tile. Colors: 0 red, 1 gold, 2 green, 3 blue, 4 purple, 5 white; none = next in turn.
+function set_off_firework(...) end
+
+---Release tour: put a hostile monster on the ground. It is removed when the tour ends.
+---@param shape integer
+---@param x integer
+---@param z integer
+---@return integer object_id -1 if there is no such monster
+function tour_spawn_monster(shape, x, z) end
+
+---Release tour: start a turn-based fight that plays itself. The Avatar casts the
+---given spells (numbers in spells.json), one a turn.
+---@param ... integer spell numbers
+function tour_fight(...) end
+
+---Release tour: start an original (real-time) fight, already under way. The
+---Avatar opens with the spell on the nearest enemy.
+---@param spell_id? integer a spell number from spells.json
+function tour_fight_original(spell_id) end
+
+---Release tour: end the fight
+function tour_stop_fight() end
+
+---Release tour: first person from the Avatar's eyes. Yaw 0 looks east, 90 south;
+---pitch in degrees, up positive (81 at most). Off when the tour ends.
+---@param on boolean
+---@param yaw number|nil
+---@param pitch number|nil
+function tour_first_person(on, yaw, pitch) end
+
+---Release tour: turn the first-person view smoothly to this look
+---@param yaw number degrees
+---@param pitch number degrees
+---@param seconds number
+---@param height? number eye height to rise or fall to (default 3.5, up to 20)
+function tour_first_person_look(yaw, pitch, seconds, height) end
+
+---Release tour: how many enemies are still standing
+---@return integer
+function tour_enemies_left() end
+
+---Release tour: cast a spell outside a fight, using mana and reagents.
+---tour_cast(npc, spell), tour_cast(npc, spell, target_object_id) or tour_cast(npc, spell, x, z)
+---@param npc_id integer
+---@param spell_id integer Number in spells.json
+function tour_cast(npc_id, spell_id, ...) end
+
+---Takes the roof and upper floors off the building over a tile, wherever the Avatar is
+---@param x number World X
+---@param z number World Z
+---@param floor_y number|nil Height of the floor to look at; 0 or omit for the ground floor
+---@return boolean opened False if no building stands there
+function open_roof(x, z, floor_y) end
+
+---Puts a building's roof back
+---@param x number World X
+---@param z number World Z
+---@return boolean closed False if that building wasn't open
+function close_roof(x, z) end
+
+---Puts every open roof back
+function close_all_roofs() end
 
 ---Sets the camera destination angle (for smooth panning)
 ---@param angle number The target camera angle in degrees
@@ -1220,7 +1310,8 @@ function get_weather() end
 ---@param weather integer Weather type (see get_weather for values)
 ---@param duration_minutes integer|nil Game minutes (0/omit = continuous ~6000); 255 clears
 ---@param intensity integer|nil 0 Light, 1 Medium (default/BG), 2 Heavy — rain/snow density only
-function set_weather(weather, duration_minutes, intensity) end
+---@param at_once boolean|nil true skips the slow build-up: full strength straight away
+function set_weather(weather, duration_minutes, intensity, at_once) end
 
 ---Gets rain/snow density intensity
 ---@return integer intensity 0 Light, 1 Medium, 2 Heavy

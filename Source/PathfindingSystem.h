@@ -306,7 +306,17 @@ public:
 
 	// Another living upright NPC or monster has their feet on this tile.
 	// Swarm (team 2) does not claim a square. Downed bodies use the hostile-downed rules.
-	bool IsTileOccupiedByAnotherUnit(int worldX, int worldZ, float agentBaseY, const U7Object* agent) const;
+	// forStopping = false: walking through. Units on the agent's own team don't
+	// block, so friends pass through each other.
+	// forStopping = true: ending a move on this tile. Every unit blocks, so two
+	// characters never stand in the same cell.
+	bool IsTileOccupiedByAnotherUnit(int worldX, int worldZ, float agentBaseY, const U7Object* agent,
+		bool forStopping = false) const;
+	// Another unit that means to stay on this tile (standing there, or walking
+	// to it). Units only passing through don't count. Earliest arrival wins.
+	U7Object* FindTileHolder(int worldX, int worldZ, float agentBaseY, const U7Object* agent) const;
+	/// Someone sits or lies on this tile. Walkers go round them, never through.
+	bool IsTileHeldBySeatedUnit(int worldX, int worldZ, float agentBaseY, const U7Object* agent) const;
 
 	// Overlap / surface helpers (former PathfindingGrid)
 	std::vector<OverlappingObject> GetOverlappingObjects(int worldX, int worldZ) const;

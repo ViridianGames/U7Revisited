@@ -611,4 +611,25 @@ private:
 	bool m_helpConsoleLineShown = false;
 };
 
+// Set a firework on the ground at the middle of the view (3 second fuse).
+void SetOffFirework();
+// A shell on the ground at world tile x, z. Color -1 takes the next in turn.
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex);
+
+// Release tour (see MainState.cpp). While it runs, the party follows and fights
+// by itself, and combat leaves the camera alone.
+inline bool g_releaseTourRunning = false;
+inline bool g_releaseTourFight = false;   // fights start only when the tour asks for one
+inline std::vector<int> g_releaseTourSpells;   // the Avatar casts these, one a turn
+inline bool g_releaseTourOriginalCombat = false;   // this fight uses original (real-time) combat
+int TourSpawnMonster(int shape, int x, int z);    // object id, -1 if there is no such monster
+// Turn-based by default. Original combat starts at once, the Avatar opening
+// with the first spell; the other spells are for turn-based only.
+void TourStartFight(const std::vector<int>& spellIds, bool original = false);
+void TourStopFight();
+int TourEnemiesLeft();
+// First person from the Avatar's eyes, angles in degrees (pitch up is positive).
+void TourFirstPerson(bool on, float yawDegrees, float pitchDegrees);
+void TourFirstPersonLook(float yawDegrees, float pitchDegrees, float seconds, float height = -1.0f);
+
 #endif

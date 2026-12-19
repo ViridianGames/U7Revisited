@@ -117,25 +117,14 @@ local function spot_near(obj_id, shape_hint)
     return pos.x + 1, pos.y, pos.z
 end
 
--- Cycle animated frames on spinwheel / loom (Exult Object_animate).
-local function animate_prop(obj_id, cycles, tick)
+-- Run the spinning wheel or loom for a while (Exult Object_animate). Their
+-- frames all share one animated model, so play that instead of cycling frames.
+local function animate_prop(obj_id, seconds)
     if not object_exists(obj_id) then
         return
     end
-    cycles = cycles or 4
-    tick = tick or 0.28
-    local base = get_object_frame(obj_id) or 0
-    -- Many U7 anim props use a short frame strip; nudge through a few frames.
-    for c = 1, cycles do
-        for f = 0, 3 do
-            set_object_frame(obj_id, base + f)
-            wait(tick)
-            if not object_exists(obj_id) then
-                return
-            end
-        end
-    end
-    set_object_frame(obj_id, base)
+    animate_object(obj_id, seconds)
+    wait(seconds)
 end
 
 local function ensure_sit_at_wheel(npc_id)
@@ -252,7 +241,7 @@ function activity_sew(npc_id)
                 state = "get_wool"
             else
                 -- Stay seated; animate the wheel.
-                animate_prop(wheel, 4, 0.25)
+                animate_prop(wheel, 4.0)
                 state = "get_thread"
             end
 
@@ -311,7 +300,7 @@ function activity_sew(npc_id)
                 end
                 face_npc(npc_id, loom)
                 npc_frame(npc_id, 0)
-                animate_prop(loom, 4, 0.27)
+                animate_prop(loom, 4.8)   -- one full pass of its animation
                 state = "get_cloth"
             end
 

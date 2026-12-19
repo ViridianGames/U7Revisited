@@ -424,6 +424,7 @@
     <ClCompile Include="Source\NpcAnimation.cpp" />
     <ClCompile Include="Source\NpcListWindow.cpp" />
     <ClCompile Include="Source\ObjectFinderState.cpp" />
+    <ClCompile Include="Source\ObjectEditorState.cpp" />
     <ClCompile Include="Source\OptionsState.cpp" />
     <ClCompile Include="Source\PartyFormation.cpp" />
     <ClCompile Include="Source\RoofMeshes.cpp" />
@@ -524,6 +525,7 @@
     <ClInclude Include="Source\NpcAnimation.h" />
     <ClInclude Include="Source\NpcListWindow.h" />
     <ClInclude Include="Source\ObjectFinderState.h" />
+    <ClInclude Include="Source\ObjectEditorState.h" />
     <ClInclude Include="Source\OptionsState.h" />
     <ClInclude Include="Source\PartyFormation.h" />
     <ClInclude Include="Source\RoofMeshes.h" />

@@ -594,10 +594,14 @@ int GetCombatDexterity(const U7Object* unit)
 	return ApplyCursedPenalty(unit, val);
 }
 
+// Original Npc_getIntelligence: dead = 1; cursed -3, charmed -1, asleep -1;
+// clamped to 1..30. (Might is baked into the stats when it is cast.)
 int GetCombatIntelligence(const U7Object* unit)
 {
 	if (!unit)
 		return 10;
+	if (unit->IsDeathStatus() || const_cast<U7Object*>(unit)->GetIsDead())
+		return 1;
 	int val = 10;
 	if (unit->m_NPCData)
 		val = static_cast<int>(unit->m_NPCData->iq);
@@ -615,7 +619,12 @@ int GetCombatIntelligence(const U7Object* unit)
 			}
 		}
 	}
-	return ApplyCursedPenalty(unit, val);
+	val = ApplyCursedPenalty(unit, val);
+	if ((unit->m_flags & kObjFlagCharmed) != 0)
+		--val;
+	if ((unit->m_flags & kObjFlagAsleep) != 0)
+		--val;
+	return std::clamp(val, 1, 30);
 }
 
 ContactFieldType GetContactFieldType(int shape)
@@ -882,8 +891,9 @@ void ApplyCombatWeaponPowers(U7Object* attacker, U7Object* target, int weaponSha
 	if (hitsDealt == 0 && !powersOnly)
 		return;
 
-	// Exult figure_hit_points: for damaging hits attint is fixed at 16.
-	constexpr int kAttInt = 16;
+	// Original combwpn.cpp: damaging hits roll 16; a powers-only hit rolls
+	// the attacker's intelligence (16 when there is no attacking NPC).
+	const int kAttInt = (powersOnly && attacker) ? GetCombatIntelligence(attacker) : 16;
 	const int defstr = GetCombatStrength(target);
 	const int defint = GetCombatIntelligence(target);
 
@@ -1240,6 +1250,10 @@ bool ApplyCombatDamage(U7Object* target, float amount, U7Object* attacker)
 		&& g_Player->NPCIDInParty(target->m_NPCID);
 	const Color damageColor = partyTarget ? RED : WHITE;
 	SpawnFloatingCombatText(textPos, std::to_string(static_cast<int>(std::ceil(amount))), damageColor);
+
+	// Nobody in the party falls in front of the release tour's camera.
+	if (partyTarget && g_releaseTourRunning)
+		target->m_hp = std::max(target->m_hp, 1.0f);
 
 	if (attacker)
 		target->NotifyAttackedBy(attacker);

@@ -153,6 +153,7 @@ sources = files(
            'Source/NpcAnimation.cpp',
            'Source/NpcListWindow.cpp',
            'Source/ObjectFinderState.cpp',
+           'Source/ObjectEditorState.cpp',
            'Source/OptionsState.cpp',
            'Source/PartyFormation.cpp',
            'Source/RoofMeshes.cpp',

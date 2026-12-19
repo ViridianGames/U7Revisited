@@ -19,6 +19,41 @@
 
 PerfTelemetry g_perf;
 
+#ifdef DEBUG_MODE
+static constexpr bool kAlwaysLogTelemetry = true;
+#else
+static constexpr bool kAlwaysLogTelemetry = false;
+#endif
+
+static std::ofstream s_recording;
+
+void StartPerfRecording(const std::string& path, const std::string& header)
+{
+	s_recording.close();
+	s_recording.clear();
+	s_recording.open(path, std::ios::trunc);
+	if (s_recording)
+		s_recording << header << std::endl;
+
+	// Start on a fresh second, so loading or menus don't count.
+	g_perf.ResetSecond();
+	g_perf.lastDumpTime = GetTime();
+}
+
+void StopPerfRecording()
+{
+	s_recording.close();
+}
+
+static void ResetTerrainCounters()
+{
+	if (!g_Terrain)
+		return;
+	g_Terrain->m_rebuildsThisSecond = 0;
+	g_Terrain->m_skipsThisSecond = 0;
+	g_Terrain->m_rebuildMsThisSecond = 0.0;
+}
+
 static int MinChunkEdgeDist(int tileCoord)
 {
 	const int local = ((tileCoord % 16) + 16) % 16;
@@ -149,6 +184,13 @@ void PerfTelemetryOnFrame()
 		return;
 
 	g_perf.lastDumpTime = now;
+
+	if (!kAlwaysLogTelemetry && !s_recording.is_open())
+	{
+		ResetTerrainCounters();
+		g_perf.ResetSecond();
+		return;
+	}
 
 	// Heavier Avatar feet sample once per dump (overlap count).
 	if (g_Player && g_pathfindingSystem)
@@ -281,20 +323,19 @@ void PerfTelemetryOnFrame()
 	}
 
 	const std::string line = ss.str();
-	Log(line);
-	std::ofstream tel("telemetry.txt", std::ios::app);
-	if (tel)
+	if (kAlwaysLogTelemetry)
 	{
-		tel << line << '\n';
-		tel.flush();
+		Log(line);
+		std::ofstream tel("telemetry.txt", std::ios::app);
+		if (tel)
+		{
+			tel << line << '\n';
+			tel.flush();
+		}
 	}
+	if (s_recording.is_open())
+		s_recording << line << std::endl;
 
-	if (g_Terrain)
-	{
-		g_Terrain->m_rebuildsThisSecond = 0;
-		g_Terrain->m_skipsThisSecond = 0;
-		g_Terrain->m_rebuildMsThisSecond = 0.0;
-	}
-
+	ResetTerrainCounters();
 	g_perf.ResetSecond();
 }

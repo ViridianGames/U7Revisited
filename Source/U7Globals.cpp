@@ -11,6 +11,8 @@
 #include "PathfindingSystem.h"
 #include "RoofMeshes.h"
 #include "CombatState.h"
+#include "CombatMode.h"
+#include "MainState.h"
 #include "PerfTelemetry.h"
 #include "SoundSystem.h"
 #include "lua.hpp"
@@ -26,6 +28,7 @@
 #include <cassert>
 #include <mutex>
 #include <vector>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -97,6 +100,7 @@ Texture* g_combatCursor = nullptr;
 Texture* g_objectSelectCursor;
 Texture* g_EmptyTexture;
 Texture* g_Minimap;
+bool g_minimapClicksEnabled = true;
 
 std::shared_ptr<Font> g_Font;
 std::shared_ptr<Font> g_SmallFont;
@@ -388,6 +392,62 @@ static bool IsObjectOverBuilding(const U7Object* object, int buildingGroup)
 	return false;
 }
 
+float FindRoofCutoffAt(Vector3 position, const U7Object* ignore)
+{
+	constexpr float kNoRoof = 16.0f;
+	if (!g_pathfindingSystem)
+		return kNoRoof;
+
+	const int tx = static_cast<int>(floorf(position.x));
+	const int tz = static_cast<int>(floorf(position.z));
+	const float roofBand = floorf(position.y + 0.001f) + 4.0f;
+	float roof = 1e9f;
+	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
+	{
+		U7Object* o = ov.obj;
+		if (!o || o == ignore || o->m_isContained || o->GetIsDead())
+			continue;
+		const float top = PathfindingSystem::GetObjectSurfaceY(o);
+		if (top <= roofBand)
+			continue;
+		roof = std::min(roof, std::max(o->m_Pos.y, roofBand));
+	}
+	return roof < 1e8f ? roof - 0.001f : kNoRoof;
+}
+
+std::vector<OpenBuilding> g_openBuildings;
+
+bool OpenBuildingRoof(int tileX, int tileZ, float floorY)
+{
+	const int group = g_pathfindingSystem ? g_pathfindingSystem->GetViewGroupAt(tileX, tileZ) : -1;
+	if (group < 0)
+		return false;
+
+	OpenBuilding building;
+	building.group = group;
+	building.cutoff = FindRoofCutoffAt({ tileX + 0.5f, floorY, tileZ + 0.5f });
+	if (building.cutoff >= 16.0f)
+		building.cutoff = floorf(floorY + 0.001f) + 4.0f - 0.001f;
+
+	CloseBuildingRoof(tileX, tileZ);  // Already open on another floor
+	g_openBuildings.push_back(building);
+	return true;
+}
+
+bool CloseBuildingRoof(int tileX, int tileZ)
+{
+	const int group = g_pathfindingSystem ? g_pathfindingSystem->GetViewGroupAt(tileX, tileZ) : -1;
+	for (size_t i = 0; i < g_openBuildings.size(); ++i)
+	{
+		if (g_openBuildings[i].group == group)
+		{
+			g_openBuildings.erase(g_openBuildings.begin() + i);
+			return true;
+		}
+	}
+	return false;
+}
+
 void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup, float buildingCutoff)
 {
 	if (!object)
@@ -406,6 +466,14 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildin
 	{
 		object->m_Visible = false;
 		return;
+	}
+	for (const OpenBuilding& building : g_openBuildings)
+	{
+		if (object->m_Pos.y > building.cutoff && IsObjectOverBuilding(object, building.group))
+		{
+			object->m_Visible = false;
+			return;
+		}
 	}
 
 	if (!object->GetIsDead())
@@ -453,6 +521,8 @@ Shader g_cuboidShader;
 int g_cuboidTexCoordsLoc;
 int g_cuboidFaceLightLoc;
 
+Shader g_worldDefaultShader{};
+bool g_cutawayEnabled = true;
 Shader g_meshIdShader{};
 int g_meshIdAlphaCutoffLoc = -1;
 Shader g_meshOutlineShader{};
@@ -959,6 +1029,7 @@ void AdvanceGameHour()
 		g_hour = 0;
 		AdvanceBritannianCalendarDay();
 	}
+	UpdateNpcStatusHourly();
 }
 
 int g_lastScheduleTimeCheck = -1;
@@ -1646,7 +1717,7 @@ void CameraInput()
 		g_CameraMoved = true;
 	}
 
-	if (g_allowInput && g_gumpManager && !g_gumpManager->IsAnyGumpBeingDragged())
+	if (g_allowInput && g_minimapClicksEnabled && g_gumpManager && !g_gumpManager->IsAnyGumpBeingDragged())
 	{
 		const int miniX0 = g_Engine->m_ScreenWidth - (int)(g_minimapSize * g_DrawScale);
 		const int miniY0 = 0;
@@ -1770,6 +1841,108 @@ void JumpCameraTo(Vector3 position)
 	g_camera.position = Vector3Add(position, Vector3Subtract(g_camera.position, g_camera.target));  // First person keeps the position
 	g_camera.target = position;
 	g_CameraMoved = true;
+}
+
+struct CameraFlight
+{
+	bool active = false;
+	double startTime = 0.0;
+	double seconds = 0.0;
+	Vector3 fromTarget = { 0.f, 0.f, 0.f };
+	Vector3 toTarget = { 0.f, 0.f, 0.f };
+	float fromDistance = 0.f;
+	float toDistance = 0.f;
+	float fromRotation = 0.f;
+	float rotationDelta = 0.f;  // Shortest way around
+	int followObjectId = -1;    // Keeps toTarget on this object
+	double followTime = 0.0;
+};
+static CameraFlight g_cameraFlight;
+
+static void ApplyCameraFlight();
+static void UndoEarthquakeOffset();
+
+void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds)
+{
+	UnlockCamera();
+	UndoEarthquakeOffset();  // Don't start from a shaken position
+	g_firstPersonEnabled = false;
+	g_autoRotate = false;
+	g_CameraRotateSpeed = 0.f;
+	g_CameraMovementSpeed = { 0.f, 0.f, 0.f };
+
+	g_cameraFlight.active = true;
+	g_cameraFlight.followObjectId = -1;
+	g_cameraFlight.startTime = GetTime();
+	g_cameraFlight.seconds = std::max(0.f, seconds);
+	g_cameraFlight.fromTarget = g_camera.target;
+	g_cameraFlight.toTarget = target;
+	g_cameraFlight.fromDistance = g_cameraDistance;
+	g_cameraFlight.toDistance = distance;
+	g_cameraFlight.fromRotation = g_cameraRotation;
+	g_cameraFlight.rotationDelta = remainderf(rotation - g_cameraRotation, 2.f * PI);
+
+	// A jump happens now. A script may start its next move before another frame
+	// is drawn, and that move has to begin from here.
+	if (g_cameraFlight.seconds <= 0.0)
+		ApplyCameraFlight();
+}
+
+void StartCameraFollow(int objectId, float distance, float rotation, float seconds)
+{
+	const U7Object* object = GetObjectFromID(objectId);
+	if (!object)
+		return;
+
+	StartCameraFlight({ object->m_Pos.x, 0.f, object->m_Pos.z }, distance, rotation, seconds);
+	g_cameraFlight.active = true;  // Stays on after the move itself is done
+	g_cameraFlight.followObjectId = objectId;
+	g_cameraFlight.followTime = GetTime();
+}
+
+void StopCameraFlight()
+{
+	g_cameraFlight.active = false;
+}
+
+bool IsCameraFlying()
+{
+	return g_cameraFlight.active;
+}
+
+// Safe to call more than once a frame: the pose depends only on the clock.
+static void ApplyCameraFlight()
+{
+	if (!g_cameraFlight.active)
+		return;
+
+	const bool following = g_cameraFlight.followObjectId >= 0;
+	if (following)
+	{
+		// Trail a little behind, so short steps back and forth don't jerk the view.
+		constexpr float kFollowRate = 2.5f;
+		const double now = GetTime();
+		const float blend = 1.f - expf(-kFollowRate * static_cast<float>(now - g_cameraFlight.followTime));
+		g_cameraFlight.followTime = now;
+		if (const U7Object* object = GetObjectFromID(g_cameraFlight.followObjectId))
+			g_cameraFlight.toTarget = Vector3Lerp(g_cameraFlight.toTarget, { object->m_Pos.x, 0.f, object->m_Pos.z }, blend);
+	}
+
+	float t = 1.f;
+	if (g_cameraFlight.seconds > 0.0)
+		t = std::clamp(static_cast<float>((GetTime() - g_cameraFlight.startTime) / g_cameraFlight.seconds), 0.f, 1.f);
+	const float eased = t * t * (3.f - 2.f * t);
+
+	g_camera.target = Vector3Lerp(g_cameraFlight.fromTarget, g_cameraFlight.toTarget, eased);
+	g_cameraDistance = Lerp(g_cameraFlight.fromDistance, g_cameraFlight.toDistance, eased);
+	g_cameraRotation = g_cameraFlight.fromRotation + g_cameraFlight.rotationDelta * eased;
+	if (g_cameraRotation < 0.f)
+		g_cameraRotation += 2.f * PI;
+	if (g_cameraRotation >= 2.f * PI)
+		g_cameraRotation -= 2.f * PI;
+
+	if (t >= 1.f && !following)
+		g_cameraFlight.active = false;
 }
 
 void StartEarthquake(int count)
@@ -1949,6 +2122,8 @@ void CameraUpdate(bool forcemove)
 
 			rotateDecay = true;
 		}
+
+	ApplyCameraFlight();
 
 	// The camera was manually moved.
 	if (g_CameraMoved || forcemove || g_autoRotate || rotateDecay || moveDecay)
@@ -2552,8 +2727,303 @@ void UpdateSortedVisibleObjects()
 	g_terrainUnderMousePointer.z = roundf(g_terrainUnderMousePointer.z);
 }
 
+static void ForEachCutawayShader(const std::function<void(Shader&)>& fn)
+{
+	Shader* shaders[] = {
+		&g_worldDefaultShader, &g_cuboidShader, &g_alphaDiscard, &g_u7GlassShader, &g_paletteShader,
+		&g_flatLitShader, &g_flatLitPaletteShader, &g_meshIdShader
+	};
+	for (Shader* shader : shaders)
+	{
+		if (shader->id > 0)
+			fn(*shader);
+	}
+}
+
+static bool s_cutawayActive = false;
+static int s_cutawayExemptState = -1; // last value sent; -1 = unknown
+static Vector3 s_cutawayFocusCenter{ 0, 0, 0 };
+static Vector3 s_cutawayForward{ 0, 0, 1 };
+static const U7Object* s_cutawayFocus = nullptr;
+
+bool AvatarCutawayCutsObject(const U7Object* object)
+{
+	// An object must be at least this far nearer the camera than the focus.
+	constexpr float kObjectFrontMargin = 0.5f;
+	if (!s_cutawayActive || !object || object == s_cutawayFocus)
+		return false;
+	if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
+		object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+		return false;
+	const BoundingBox& b = object->m_boundingBox;
+	const Vector3 center{ (b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f, (b.min.z + b.max.z) * 0.5f };
+	return Vector3DotProduct(Vector3Subtract(center, s_cutawayFocusCenter), s_cutawayForward) < -kObjectFrontMargin;
+}
+
+void SetAvatarCutawayExempt(bool exempt)
+{
+	if (!s_cutawayActive)
+		return;
+	if (s_cutawayExemptState == (exempt ? 1 : 0))
+		return;
+	s_cutawayExemptState = exempt ? 1 : 0;
+	const float value = exempt ? 1.0f : 0.0f;
+	ForEachCutawayShader([&](Shader& shader) {
+		const int loc = GetShaderLocation(shader, "cutawayExempt");
+		if (loc >= 0)
+			SetShaderValue(shader, loc, &value, SHADER_UNIFORM_FLOAT);
+	});
+}
+
+void DisableAvatarCutaway()
+{
+	SetAvatarCutawayExempt(false);
+	s_cutawayActive = false;
+	s_cutawayExemptState = -1;
+	s_cutawayFocus = nullptr;
+	const float off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	ForEachCutawayShader([&](Shader& shader) {
+		const int loc = GetShaderLocation(shader, "cutawayScreen");
+		if (loc >= 0)
+			SetShaderValue(shader, loc, off, SHADER_UNIFORM_VEC4);
+	});
+}
+
+// True when every line of sight from the camera to the focus unit passes
+// through scenery. Rays go to the center and four inset corners, all at
+// waist height; scenery that is hidden (popped roofs), people and creatures,
+// floors at or below the unit's feet, and anything a ray starts inside
+// (what the unit stands in) never block.
+static bool IsCutawayFocusObscured(U7Object* focus, const Vector3& cam)
+{
+	const BoundingBox& fb = focus->m_boundingBox;
+	const Vector3 feet = focus->GetPos();
+	const float top = std::max(fb.max.y, feet.y + 1.0f);
+	// Waist: a bit below the middle of the figure.
+	const float midY = feet.y + (top - feet.y) * 0.45f;
+	const float insetX = (fb.max.x - fb.min.x) * 0.25f;
+	const float insetZ = (fb.max.z - fb.min.z) * 0.25f;
+	const float x0 = fb.min.x + insetX;
+	const float x1 = fb.max.x - insetX;
+	const float z0 = fb.min.z + insetZ;
+	const float z1 = fb.max.z - insetZ;
+	constexpr int kRayCount = 5;
+	const Vector3 targets[kRayCount] = {
+		Vector3{ feet.x, midY, feet.z },
+		Vector3{ x0, midY, z0 },
+		Vector3{ x1, midY, z0 },
+		Vector3{ x0, midY, z1 },
+		Vector3{ x1, midY, z1 }
+	};
+
+	// Nothing stands much above lift 16: clip each ray there to bound the walk.
+	constexpr float kMaxWorldY = 17.0f;
+	Ray rays[kRayCount];
+	float lens[kRayCount];
+	float minX = feet.x;
+	float maxX = feet.x;
+	float minZ = feet.z;
+	float maxZ = feet.z;
+	for (int i = 0; i < kRayCount; ++i)
+	{
+		Vector3 end = cam;
+		if (cam.y > kMaxWorldY && cam.y > targets[i].y)
+		{
+			const float t = (kMaxWorldY - targets[i].y) / (cam.y - targets[i].y);
+			if (t < 1.0f)
+				end = Vector3Lerp(targets[i], cam, std::max(t, 0.0f));
+		}
+		const Vector3 d = Vector3Subtract(end, targets[i]);
+		lens[i] = Vector3Length(d);
+		if (lens[i] < 0.001f)
+			return false;
+		rays[i] = Ray{ targets[i], Vector3Scale(d, 1.0f / lens[i]) };
+		minX = std::min(minX, end.x);
+		maxX = std::max(maxX, end.x);
+		minZ = std::min(minZ, end.z);
+		maxZ = std::max(maxZ, end.z);
+	}
+
+	bool blocked[kRayCount] = { false, false, false, false, false };
+	int blockedCount = 0;
+	const int cx0 = std::clamp(static_cast<int>(floorf((minX - 2.0f) / 16.0f)), 0, 191);
+	const int cx1 = std::clamp(static_cast<int>(floorf((maxX + 2.0f) / 16.0f)), 0, 191);
+	const int cz0 = std::clamp(static_cast<int>(floorf((minZ - 2.0f) / 16.0f)), 0, 191);
+	const int cz1 = std::clamp(static_cast<int>(floorf((maxZ + 2.0f) / 16.0f)), 0, 191);
+	for (int cx = cx0; cx <= cx1; ++cx)
+	{
+		for (int cz = cz0; cz <= cz1; ++cz)
+		{
+			for (U7Object* object : g_chunkObjectMap[cx][cz])
+			{
+				if (!object || object == focus || !object->m_Visible || object->m_isContained)
+					continue;
+				if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
+					object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER ||
+					object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG)
+					continue;
+				const BoundingBox& ob = object->m_boundingBox;
+				if (ob.max.y <= feet.y + 0.2f)
+					continue;
+				for (int i = 0; i < kRayCount; ++i)
+				{
+					if (blocked[i])
+						continue;
+					const RayCollision hit = GetRayCollisionBox(rays[i], ob);
+					if (hit.hit && hit.distance > 0.05f && hit.distance <= lens[i])
+					{
+						blocked[i] = true;
+						if (++blockedCount == kRayCount)
+							return true;
+					}
+				}
+			}
+		}
+	}
+	return false;
+}
+
+void SetAvatarCutawayUniforms()
+{
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	// Turn-based combat: the hole follows whoever's turn it is.
+	if (g_isCombatMode && g_mainState)
+	{
+		CombatMode* mode = g_mainState->GetActiveCombatMode();
+		if (mode && mode->GetStyle() == CombatStyle::TurnBased)
+		{
+			const int activeId = static_cast<const TurnBasedCombatMode*>(mode)->GetActiveUnitId();
+			if (activeId >= 0)
+			{
+				U7Object* active = GetObjectFromID(activeId);
+				if (active && !active->GetIsDead())
+					avatar = active;
+			}
+		}
+	}
+	if (!g_cutawayEnabled || g_firstPersonEnabled || !avatar || !avatar->m_Visible)
+	{
+		DisableAvatarCutaway();
+		return;
+	}
+
+	// Only cut when the unit can't be seen at all. Stay on briefly after it
+	// clears so the hole doesn't flicker at wall edges.
+	constexpr double kCutawayHoldSeconds = 0.3;
+	static double s_lastObscuredTime = -1000.0;
+	static U7Object* s_lastFocus = nullptr;
+	if (avatar != s_lastFocus)
+	{
+		s_lastFocus = avatar;
+		s_lastObscuredTime = -1000.0;
+	}
+	const double now = GetTime();
+	if (IsCutawayFocusObscured(avatar, g_camera.position))
+		s_lastObscuredTime = now;
+	if (now - s_lastObscuredTime > kCutawayHoldSeconds)
+	{
+		DisableAvatarCutaway();
+		return;
+	}
+
+	// Tunables.
+	constexpr float kWorldRadius = 4.0f;   // hole half-width in tiles
+	constexpr float kHoleAspect = 1.6f;    // hole height / width
+	constexpr float kFadeFraction = 0.4f;  // outer part of the radius that dithers
+	constexpr float kFrontMargin = 0.75f;  // must be this far nearer the camera than the Avatar
+
+	const Matrix view = rlGetMatrixModelview();
+	const Matrix proj = rlGetMatrixProjection();
+	const Matrix viewProj = MatrixMultiply(view, proj);
+	const Matrix invViewProj = MatrixInvert(viewProj);
+	const float fbW = static_cast<float>(rlGetFramebufferWidth());
+	const float fbH = static_cast<float>(rlGetFramebufferHeight());
+
+	const BoundingBox& ab = avatar->m_boundingBox;
+	const Vector3 feet = avatar->GetPos();
+	const float top = std::max(ab.max.y, feet.y + 1.0f);
+	const Vector3 center{ feet.x, (feet.y + top) * 0.5f, feet.z };
+
+	// World point → framebuffer pixel (origin bottom-left, like gl_FragCoord).
+	bool behindCamera = false;
+	auto toScreen = [&](Vector3 p) -> Vector2 {
+		const Matrix& m = viewProj;
+		const float cx = m.m0 * p.x + m.m4 * p.y + m.m8 * p.z + m.m12;
+		const float cy = m.m1 * p.x + m.m5 * p.y + m.m9 * p.z + m.m13;
+		const float cw = m.m3 * p.x + m.m7 * p.y + m.m11 * p.z + m.m15;
+		if (cw <= 0.0001f)
+		{
+			behindCamera = true;
+			return Vector2{ 0, 0 };
+		}
+		return Vector2{ (cx / cw * 0.5f + 0.5f) * fbW, (cy / cw * 0.5f + 0.5f) * fbH };
+	};
+
+	const Vector3 forward = Vector3Normalize(Vector3Subtract(g_camera.target, g_camera.position));
+	Vector3 right = Vector3CrossProduct(forward, g_camera.up);
+	if (Vector3Length(right) < 0.001f)
+		right = Vector3{ 1, 0, 0 };
+	right = Vector3Normalize(right);
+
+	const Vector2 c = toScreen(center);
+	const Vector2 edge = toScreen(Vector3Add(center, Vector3Scale(right, kWorldRadius)));
+	if (behindCamera)
+	{
+		DisableAvatarCutaway();
+		return;
+	}
+	const float radiusPx = Vector2Distance(c, edge);
+
+	const float screen[4] = { c.x, c.y, radiusPx, radiusPx * kFadeFraction };
+	const float avatarVals[4] = { center.x, center.y, center.z, feet.y };
+	const float viewVals[4] = { forward.x, forward.y, forward.z, kFrontMargin };
+	// Dither cells scale with the draw scale so the pattern stays chunky.
+	const float viewport[4] = { fbW, fbH, std::max(1.0f, floorf(g_DrawScale)), kHoleAspect };
+
+	s_cutawayActive = true;
+	s_cutawayFocus = avatar;
+	s_cutawayFocusCenter = center;
+	s_cutawayForward = forward;
+	s_cutawayExemptState = -1;
+	// Draws that don't go through U7Object::Draw (terrain, 3D roofs) stay uncut.
+	SetAvatarCutawayExempt(true);
+	ForEachCutawayShader([&](Shader& shader) {
+		int loc = GetShaderLocation(shader, "cutawayScreen");
+		if (loc < 0)
+			return;
+		SetShaderValue(shader, loc, screen, SHADER_UNIFORM_VEC4);
+		loc = GetShaderLocation(shader, "cutawayAvatar");
+		if (loc >= 0)
+			SetShaderValue(shader, loc, avatarVals, SHADER_UNIFORM_VEC4);
+		loc = GetShaderLocation(shader, "cutawayView");
+		if (loc >= 0)
+			SetShaderValue(shader, loc, viewVals, SHADER_UNIFORM_VEC4);
+		loc = GetShaderLocation(shader, "cutawayViewport");
+		if (loc >= 0)
+			SetShaderValue(shader, loc, viewport, SHADER_UNIFORM_VEC4);
+		loc = GetShaderLocation(shader, "cutawayInvViewProj");
+		if (loc >= 0)
+			SetShaderValueMatrix(shader, loc, invViewProj);
+	});
+}
+
+void UseWorldDefaultShader(Model& model)
+{
+	if (g_worldDefaultShader.id == 0)
+		return;
+	const unsigned int defaultId = rlGetShaderIdDefault();
+	for (int mi = 0; mi < model.materialCount; ++mi)
+	{
+		if (model.materials[mi].shader.id == defaultId)
+			model.materials[mi].shader = g_worldDefaultShader;
+	}
+}
+
 void DrawGameWorld(bool drawObjects)
 {
+	// Before anything draws: every world shader needs this frame's hole.
+	SetAvatarCutawayUniforms();
+
 	const double tTerrain0 = GetTime();
 	if (g_Terrain)
 		g_Terrain->Draw();
@@ -3018,7 +3488,8 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 		idColor.a = static_cast<unsigned char>(std::clamp(
 			static_cast<int>(std::lround(255.0f * fade)), 0, 255));
 		object->m_shapeData->DrawMeshId(
-			object->m_Pos, object->m_Angle, idColor);
+			Vector3Add(object->m_Pos, object->m_instanceOffset), object->m_Angle, idColor,
+			object->m_instanceScale, object->m_instanceYaw);
 	}
 
 	// Mark non-rug flat coverage with mid-alpha sentinel (not true empty). Presence
@@ -3032,7 +3503,8 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 			continue;
 		if (!object->m_Visible || object->m_isContained || !object->m_ShouldDraw)
 			continue;
-		object->m_shapeData->DrawFlatIdClear(object->m_Pos, object->m_Angle);
+		object->m_shapeData->DrawFlatIdClear(Vector3Add(object->m_Pos, object->m_instanceOffset),
+			object->m_Angle + object->m_instanceYaw, object->m_instanceScale);
 	}
 	glDisable(GL_POLYGON_OFFSET_FILL);
 	glDepthMask(GL_TRUE);
@@ -3061,6 +3533,7 @@ void BlitWorldWithMeshOutline()
 	if (!doScreenSpace)
 	{
 		DrawTexturePro(worldRT.texture, src, dest, { 0, 0 }, 0, WHITE);
+		DisableAvatarCutaway();
 		return;
 	}
 
@@ -3088,6 +3561,7 @@ void BlitWorldWithMeshOutline()
 		SetShaderValueTexture(g_meshOutlineShader, g_meshOutlineIdSamplerLoc, g_meshIdTarget.texture);
 	DrawTexturePro(worldRT.texture, src, dest, { 0, 0 }, 0, WHITE);
 	EndShaderMode();
+	DisableAvatarCutaway();
 }
 
 void DrawGameWorldFrame(bool drawObjects)
@@ -7790,8 +8264,282 @@ namespace
 	};
 }
 
+////////////////////////////////////////////////////////////////////////////////
+//  Object Editor table (Data/object_edits.csv)
+////////////////////////////////////////////////////////////////////////////////
+
+std::vector<ObjectEdit> g_objectEdits;
+
+namespace
+{
+	const char* kObjectEditsPath = "Data/object_edits.csv";
+	const char* kObjectEditsHeader =
+		"shape,frame,originX,originZ,originLift,tileX,tileZ,lift,"
+		"offsetX,offsetY,offsetZ,scaleX,scaleY,scaleZ,yaw";
+
+	long long ObjectEditKey(int shape, int frame, int x, int z, int lift)
+	{
+		// shape < 1024, frame < 32, x/z < 3072, lift < 64 (offset for safety)
+		return ((((long long)shape * 32 + frame) * 4096 + x) * 4096 + z) * 128 + (lift + 32);
+	}
+
+	int CurrentLift(const U7Object* obj)
+	{
+		return (int)lroundf(obj->m_Pos.y);
+	}
+}
+
+bool IsObjectEditable(const U7Object* obj, std::string& reason)
+{
+	if (!obj || !obj->m_shapeData)
+	{
+		reason = "nothing there";
+		return false;
+	}
+	if (obj->m_isContained)
+	{
+		reason = "it is inside a container";
+		return false;
+	}
+	switch (obj->m_UnitType)
+	{
+	case U7Object::UnitTypes::UNIT_TYPE_STATIC:
+		break;
+	case U7Object::UnitTypes::UNIT_TYPE_OBJECT:
+	{
+		// Placed items that can't be picked up count as scenery.
+		const ObjectData* data = obj->m_objectData;
+		if (!data)
+		{
+			reason = "no object data";
+			return false;
+		}
+		if (IsTfaContainerShape(data) || !obj->m_inventory.empty())
+		{
+			reason = "it is a container";
+			return false;
+		}
+		if (data->m_isDoor)
+		{
+			reason = "it is a door";
+			return false;
+		}
+		if (data->m_weight > 0.0f)
+		{
+			reason = "it can be moved";
+			return false;
+		}
+		break;
+	}
+	case U7Object::UnitTypes::UNIT_TYPE_EGG:
+		reason = "it is an egg";
+		return false;
+	case U7Object::UnitTypes::UNIT_TYPE_NPC:
+		reason = "it is an NPC";
+		return false;
+	case U7Object::UnitTypes::UNIT_TYPE_MONSTER:
+		reason = "it is a monster";
+		return false;
+	default:
+		reason = "unknown object type";
+		return false;
+	}
+	return true;
+}
+
+bool LoadObjectEdits()
+{
+	g_objectEdits.clear();
+	std::ifstream file(kObjectEditsPath);
+	if (!file.is_open())
+		return false;
+
+	std::string line;
+	int lineNum = 0;
+	while (std::getline(file, line))
+	{
+		++lineNum;
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line.empty() || line[0] == '#' || line.rfind("shape,", 0) == 0)
+			continue;
+
+		std::vector<std::string> cols;
+		std::stringstream ss(line);
+		std::string col;
+		while (std::getline(ss, col, ','))
+			cols.push_back(col);
+		if (cols.size() < 15)
+		{
+			Log("object_edits.csv: line " + std::to_string(lineNum) + " has too few columns");
+			continue;
+		}
+		try
+		{
+			ObjectEdit e;
+			e.shape = std::stoi(cols[0]);
+			e.frame = std::stoi(cols[1]);
+			e.originX = std::stoi(cols[2]);
+			e.originZ = std::stoi(cols[3]);
+			e.originLift = std::stoi(cols[4]);
+			e.tileX = std::stoi(cols[5]);
+			e.tileZ = std::stoi(cols[6]);
+			e.lift = std::stoi(cols[7]);
+			e.offset = { std::stof(cols[8]), std::stof(cols[9]), std::stof(cols[10]) };
+			e.scale = { std::stof(cols[11]), std::stof(cols[12]), std::stof(cols[13]) };
+			e.yaw = std::stof(cols[14]);
+			g_objectEdits.push_back(e);
+		}
+		catch (const std::exception&)
+		{
+			Log("object_edits.csv: can't read line " + std::to_string(lineNum));
+		}
+	}
+	return true;
+}
+
+bool SaveObjectEdits()
+{
+	std::ofstream file(kObjectEditsPath, std::ios::trunc);
+	if (!file.is_open())
+		return false;
+
+	file << kObjectEditsHeader << "\n";
+	file << std::fixed << std::setprecision(3);
+	for (const ObjectEdit& e : g_objectEdits)
+	{
+		file << e.shape << "," << e.frame << ","
+			<< e.originX << "," << e.originZ << "," << e.originLift << ","
+			<< e.tileX << "," << e.tileZ << "," << e.lift << ","
+			<< e.offset.x << "," << e.offset.y << "," << e.offset.z << ","
+			<< e.scale.x << "," << e.scale.y << "," << e.scale.z << ","
+			<< e.yaw << "\n";
+	}
+	return true;
+}
+
+void ApplyObjectEditToObject(U7Object* obj, const ObjectEdit& edit)
+{
+	if (!obj)
+		return;
+	obj->m_hasInstanceEdit = true;
+	obj->m_editOriginX = edit.originX;
+	obj->m_editOriginZ = edit.originZ;
+	obj->m_editOriginLift = edit.originLift;
+	obj->m_instanceOffset = edit.offset;
+	obj->m_instanceScale = edit.scale;
+	obj->m_instanceYaw = edit.yaw;
+
+	// SetPos moves it between chunks, updates walkability and rebuilds the
+	// pick box (which follows the offset).
+	const Vector3 to{ (float)edit.tileX, (float)edit.lift, (float)edit.tileZ };
+	const bool moved = (int)floorf(obj->m_Pos.x) != edit.tileX || (int)floorf(obj->m_Pos.z) != edit.tileZ
+		|| CurrentLift(obj) != edit.lift;
+	if (moved)
+	{
+		const Vector3 from = obj->m_Pos;
+		obj->SetPos(to);
+		obj->SetDest(to);
+		NotifyPathfindingGridUpdate((int)from.x, (int)from.z);
+	}
+	else
+	{
+		obj->SetPos(obj->m_Pos);
+	}
+}
+
+ObjectEdit* FindObjectEditFor(const U7Object* obj)
+{
+	if (!obj)
+		return nullptr;
+	const int ox = obj->m_hasInstanceEdit ? obj->m_editOriginX : (int)floorf(obj->m_Pos.x);
+	const int oz = obj->m_hasInstanceEdit ? obj->m_editOriginZ : (int)floorf(obj->m_Pos.z);
+	const int ol = obj->m_hasInstanceEdit ? obj->m_editOriginLift : CurrentLift(obj);
+	for (ObjectEdit& e : g_objectEdits)
+	{
+		if (e.shape == obj->m_ObjectType && e.frame == obj->m_Frame &&
+			e.originX == ox && e.originZ == oz && e.originLift == ol)
+			return &e;
+	}
+	return nullptr;
+}
+
+void RevertObjectEdit(U7Object* obj)
+{
+	if (!obj || !obj->m_hasInstanceEdit)
+		return;
+	ObjectEdit original;
+	original.shape = obj->m_ObjectType;
+	original.frame = obj->m_Frame;
+	original.originX = original.tileX = obj->m_editOriginX;
+	original.originZ = original.tileZ = obj->m_editOriginZ;
+	original.originLift = original.lift = obj->m_editOriginLift;
+	ApplyObjectEditToObject(obj, original);
+
+	g_objectEdits.erase(std::remove_if(g_objectEdits.begin(), g_objectEdits.end(),
+		[&](const ObjectEdit& e)
+		{
+			return e.shape == original.shape && e.frame == original.frame &&
+				e.originX == original.originX && e.originZ == original.originZ &&
+				e.originLift == original.originLift;
+		}), g_objectEdits.end());
+
+	obj->m_hasInstanceEdit = false;
+	obj->SetPos(obj->m_Pos);
+}
+
+void ApplyObjectEdits()
+{
+	LoadObjectEdits();
+	if (g_objectEdits.empty())
+		return;
+
+	// An object is found at its original spot (new game) or, for edits that
+	// moved it, at its new spot (a save that kept the move).
+	std::unordered_map<long long, size_t> byOrigin;
+	std::unordered_map<long long, size_t> byTarget;
+	for (size_t i = 0; i < g_objectEdits.size(); ++i)
+	{
+		const ObjectEdit& e = g_objectEdits[i];
+		byOrigin[ObjectEditKey(e.shape, e.frame, e.originX, e.originZ, e.originLift)] = i;
+		byTarget[ObjectEditKey(e.shape, e.frame, e.tileX, e.tileZ, e.lift)] = i;
+	}
+
+	// Gather first: SetPos changes chunk lists, not g_objectList, but keep the
+	// matching pass free of side effects anyway.
+	std::vector<std::pair<U7Object*, size_t>> matches;
+	for (auto& [id, up] : g_objectList)
+	{
+		U7Object* obj = up.get();
+		if (!obj || obj->GetIsDead() || obj->m_isContained)
+			continue;
+		if (obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_STATIC &&
+			obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_OBJECT)
+			continue;
+		const long long key = ObjectEditKey(obj->m_ObjectType, obj->m_Frame,
+			(int)floorf(obj->m_Pos.x), (int)floorf(obj->m_Pos.z), CurrentLift(obj));
+		auto it = byOrigin.find(key);
+		if (it != byOrigin.end())
+		{
+			matches.push_back({ obj, it->second });
+			continue;
+		}
+		auto moved = byTarget.find(key);
+		if (moved != byTarget.end())
+			matches.push_back({ obj, moved->second });
+	}
+
+	for (const auto& [obj, index] : matches)
+		ApplyObjectEditToObject(obj, g_objectEdits[index]);
+
+	Log("ApplyObjectEdits: " + std::to_string(matches.size()) + " of " +
+		std::to_string(g_objectEdits.size()) + " object edits applied");
+}
+
 void ApplyOriginalDataFixes()
 {
+	ApplyObjectEdits();
+
 	for (const InstanceFix& f : kInstanceFixes)
 	{
 		for (auto& [id, up] : g_objectList)

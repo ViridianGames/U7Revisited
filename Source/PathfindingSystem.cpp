@@ -172,15 +172,34 @@ static bool AgentStandsOnDownedUnit(const U7Object* agent, const U7Object* downe
 	return DownedUnitCoversTile(downed, tileX, tileZ, agent->m_Pos.y);
 }
 
+// Sitting in a chair or lying in a bed. Nobody walks through them: the
+// furniture under them would go with them.
+static bool IsSeatedUnit(const U7Object* unit)
+{
+	return unit && unit->GetFurnitureObjectId() >= 0 && !unit->m_isMoving
+		&& (unit->IsSittingPose() || unit->IsSleepingPose());
+}
+
 // One square per living character. Feet only: a centered body straddles the
 // next tile, and allies still need to stand on the squares around a foe.
 // Team 2 stays pass-through. Downed bodies stay on DownedEnemyBlocksAgent.
 static bool AnotherUnitClaimsFeetTile(const U7Object* other, int worldX, int worldZ,
-	float agentBaseY, const U7Object* agent)
+	float agentBaseY, const U7Object* agent, bool forStopping)
 {
 	if (!agent || !other || agent->m_ID == other->m_ID)
 		return false;
 	if (agent->m_Team == 2 || other->m_Team == 2)
+		return false;
+	// Teammates walk through each other; they only can't end up on one tile.
+	// The Avatar is steered tile by tile, so any step could be where it stops:
+	// it doesn't walk through other NPCs (it would land on their tile and shove
+	// them aside). Party members are the exception, so the Avatar can never be
+	// boxed in by its own party.
+	// Someone seated is solid to everyone (bar the Avatar's own party, as above).
+	const bool agentIsAvatar = g_Player && g_Player->GetAvatarObject() == agent;
+	const bool otherInParty = g_Player && other->m_NPCID >= 0 && g_Player->NPCIDInParty(other->m_NPCID);
+	const bool seated = IsSeatedUnit(other) && !(agentIsAvatar && otherInParty);
+	if (!forStopping && !seated && (!agentIsAvatar || otherInParty) && agent->m_Team == other->m_Team)
 		return false;
 	if (!IsPathfindingAgentUnit(other))
 		return false;
@@ -189,7 +208,8 @@ static bool AnotherUnitClaimsFeetTile(const U7Object* other, int worldX, int wor
 	return UnitFeetOnTile(other, worldX, worldZ, agentBaseY);
 }
 
-static bool TileClaimedByOtherFeet(int worldX, int worldZ, float agentBaseY, const U7Object* agent)
+static bool TileClaimedByOtherFeet(int worldX, int worldZ, float agentBaseY, const U7Object* agent,
+	bool forStopping)
 {
 	if (!agent)
 		return false;
@@ -211,7 +231,7 @@ static bool TileClaimedByOtherFeet(int worldX, int worldZ, float agentBaseY, con
 
 			for (U7Object* obj : g_chunkObjectMap[cx][cz])
 			{
-				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent))
+				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent, forStopping))
 					return true;
 			}
 		}
@@ -251,9 +271,9 @@ static bool IsTileBlockedByHostileUnit(int worldX, int worldZ, float agentBaseY,
 					return true;
 				}
 
-				// Allies and same-team foes do not block by body box. Their feet
-				// still own this one square, so pirates cannot pile onto it.
-				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent))
+				// Walkability is a pass-through test: teammates don't block here.
+				// Stopping on a tile is checked with IsTileOccupiedByAnotherUnit(..., true).
+				if (AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent, false))
 					return true;
 
 				if (!IsPathfindingAgentUnit(obj))
@@ -272,9 +292,75 @@ static bool IsTileBlockedByHostileUnit(int worldX, int worldZ, float agentBaseY,
 }
 
 bool PathfindingSystem::IsTileOccupiedByAnotherUnit(int worldX, int worldZ, float agentBaseY,
+	const U7Object* agent, bool forStopping) const
+{
+	return TileClaimedByOtherFeet(worldX, worldZ, agentBaseY, agent, forStopping);
+}
+
+bool PathfindingSystem::IsTileHeldBySeatedUnit(int worldX, int worldZ, float agentBaseY,
 	const U7Object* agent) const
 {
-	return TileClaimedByOtherFeet(worldX, worldZ, agentBaseY, agent);
+	if (!agent)
+		return false;
+	extern std::shared_mutex g_chunkMapMutex;
+	std::shared_lock lock(g_chunkMapMutex);
+	for (int dz = -1; dz <= 1; ++dz)
+	{
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			const int cx = worldX / 16 + dx;
+			const int cz = worldZ / 16 + dz;
+			if (cx < 0 || cx >= 192 || cz < 0 || cz >= 192)
+				continue;
+			for (U7Object* obj : g_chunkObjectMap[cx][cz])
+			{
+				if (obj && obj != agent && IsSeatedUnit(obj) && IsPathfindingAgentUnit(obj)
+					&& UnitFeetOnTile(obj, worldX, worldZ, agentBaseY))
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
+U7Object* PathfindingSystem::FindTileHolder(int worldX, int worldZ, float agentBaseY,
+	const U7Object* agent) const
+{
+	if (!agent)
+		return nullptr;
+
+	const int chunkX = worldX / 16;
+	const int chunkZ = worldZ / 16;
+
+	extern std::shared_mutex g_chunkMapMutex;
+	std::shared_lock lock(g_chunkMapMutex);
+
+	U7Object* best = nullptr;
+	for (int dz = -1; dz <= 1; ++dz)
+	{
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			const int cx = chunkX + dx;
+			const int cz = chunkZ + dz;
+			if (cx < 0 || cx >= 192 || cz < 0 || cz >= 192)
+				continue;
+
+			for (U7Object* obj : g_chunkObjectMap[cx][cz])
+			{
+				if (!AnotherUnitClaimsFeetTile(obj, worldX, worldZ, agentBaseY, agent, true))
+					continue;
+				// Walking through on the way somewhere else: not a holder.
+				const bool passing = obj->m_isMoving
+					&& ((int)std::floor(obj->m_Dest.x) != worldX || (int)std::floor(obj->m_Dest.z) != worldZ);
+				if (passing)
+					continue;
+				if (!best || obj->m_tileEnteredTime < best->m_tileEnteredTime
+					|| (obj->m_tileEnteredTime == best->m_tileEnteredTime && obj->m_ID < best->m_ID))
+					best = obj;
+			}
+		}
+	}
+	return best;
 }
 
 // ============================================================================
@@ -3606,6 +3692,9 @@ void PathfindingSystem::BuildViewGroups()
 		}
 	}
 
+	// Building numbers are about to change, so open roofs no longer match.
+	g_openBuildings.clear();
+
 	m_viewGroup.assign(static_cast<size_t>(N) * N, 0);
 	m_viewGroupCount = 0;
 	std::vector<int> open;
@@ -4666,6 +4755,24 @@ std::vector<Vector3> PathfindingSystem::FindNpcGroundPath(Vector3 start, Vector3
 	const bool goalInWindow = inWindow(goalX, goalZ);
 	const int startGroup = GetRoofGroupAt(startX, startZ);
 
+	// People in chairs and beds stay put, so route round them from the start.
+	std::vector<const U7Object*> seated;
+	for (const auto& npc : g_NPCData)
+	{
+		const U7Object* unit = npc.second ? GetObjectFromID(npc.second->m_objectID) : nullptr;
+		if (unit && unit != agent && IsSeatedUnit(unit)
+			&& inWindow((int)std::floor(unit->m_Pos.x), (int)std::floor(unit->m_Pos.z)))
+			seated.push_back(unit);
+	}
+	auto seatedOn = [&](int x, int z, float y) {
+		for (const U7Object* unit : seated)
+		{
+			if (UnitFeetOnTile(unit, x, z, y))
+				return true;
+		}
+		return false;
+	};
+
 	// Octile distance to the goal at unit cost. Roads (0.8) make this slightly
 	// optimistic-in-reverse, which keeps searches narrow; paths still prefer
 	// roads where they run the right way.
@@ -4787,6 +4894,8 @@ std::vector<Vector3> PathfindingSystem::FindNpcGroundPath(Vector3 start, Vector3
 			{
 				continue;
 			}
+			if (nc != goalCell && !seated.empty() && seatedOn(nx, nz, ny))
+				continue;
 
 			float cost = GetGroundCost(nx, nz);
 			// 99 here means the terrain is water/void but an object (bridge,

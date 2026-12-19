@@ -2202,6 +2202,18 @@ void WeatherSystem::SeedWindFromAvatar(WeatherIntensity intensity)
 	m_windSpeed = static_cast<WeatherWindSpeed>(static_cast<int>(intensity) + 1);
 }
 
+void WeatherSystem::SkipWeatherBuildUp()
+{
+	if (m_phase != WeatherPhase::Burst && m_phase != WeatherPhase::Ramping)
+		return;
+	m_phase = WeatherPhase::Steady;
+	m_delay = 0;
+	if (SpawnsPrecipParticles())
+		m_targetCount = m_maxCount;
+	if (TypeWantsOvercast(m_type))
+		m_overcastFade = std::max(m_overcastFade, 0.8f);
+}
+
 void WeatherSystem::SetWeatherWind(int dir, int speed)
 {
 	m_windDir = ((dir % 8) + 8) % 8;

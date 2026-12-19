@@ -893,11 +893,24 @@ bool CombatConsoleIsActive()
 	{
 		return false;
 	}
-	return !g_mainState->m_paused && g_mainState->m_showUIElements;
+	if (g_mainState->m_paused)
+		return false;
+	// The release tour hides the UI but shows the log of a turn-based fight.
+	if (g_releaseTourRunning && g_mainState->m_combatMode
+		&& g_mainState->m_combatMode->GetStyle() == CombatStyle::TurnBased)
+		return true;
+	return g_mainState->m_showUIElements;
+}
+
+namespace
+{
+	void UpdateReleaseTour();
 }
 
 void MainState::UpdateInput()
 {
+	UpdateReleaseTour();
+
 	if (!g_allowInput)
 	{
 		if (IsKeyPressed(KEY_ESCAPE) && !g_Engine->m_askedToExit)
@@ -973,18 +986,28 @@ namespace
 {
 	// World shells. DrawSphere only: an additive rlgl pass in this same spot
 	// left the world framebuffer black.
-	constexpr int kFireworkSlots = 8;
-	constexpr int kFireworkSparks = 24;
+	constexpr int kFireworkSlots = 12;
+	constexpr int kFireworkSparks = 160;       // first person uses them all
+	constexpr int kFireworkSparksIso = 110;
+	constexpr int kSparkTrail = 5;             // past positions drawn behind each spark
+	constexpr int kRocketTrail = 64;           // rocket trail points (about a second)
 	constexpr float kFireworkFuseSeconds = 3.0f;
 
 	struct FireworkSpark
 	{
 		Vector3 pos{ 0.0f, 0.0f, 0.0f };
 		Vector3 vel{ 0.0f, 0.0f, 0.0f };
+		Vector3 trail[kSparkTrail]{};
+		float trailTimer = 0.0f;
 		float life = 0.0f;
 		float duration = 1.0f;
+		Color color{ 255, 255, 255, 255 };
 	};
-
+	struct TrailPoint
+	{
+		Vector3 pos{ 0.0f, 0.0f, 0.0f };
+		float age = 99.0f;
+	};
 	struct FireworkShell
 	{
 		bool active = false;
@@ -1001,18 +1024,25 @@ namespace
 		float burstAge = 0.0f;
 		float burstTime = 1.0f;
 		Color color{ 255, 40, 40, 255 };
+		Color color2{ 255, 40, 40, 255 };
+		int sparkCount = kFireworkSparksIso;
 		FireworkSpark sparks[kFireworkSparks]{};
+		TrailPoint trail[kRocketTrail]{};
+		int trailHead = 0;
 	};
-
 	FireworkShell g_fireworkShells[kFireworkSlots]{};
 	int g_fireworkColorIndex = 0;
-
-	const Color kFireworkColors[3] = {
-		{ 255, 40, 40, 255 },
-		{ 255, 214, 32, 255 },
-		{ 48, 110, 255, 255 },
+	const Color kFireworkColors[6] = {
+		{ 255, 60, 50, 255 },    // red
+		{ 255, 200, 60, 255 },   // gold
+		{ 80, 255, 110, 255 },   // green
+		{ 70, 140, 255, 255 },   // blue
+		{ 210, 90, 255, 255 },   // purple
+		{ 255, 250, 240, 255 },  // white
 	};
-	const char* kFireworkColorNames[3] = { "Red", "Yellow", "Blue" };
+	const char* kFireworkColorNames[6] = { "Red", "Gold", "Green", "Blue", "Purple", "White" };
+	constexpr int kFireworkColorCount = 6;
+	Texture2D g_fireworkGlow{};
 
 	float FireworkRand()
 	{
@@ -1104,15 +1134,10 @@ namespace
 		return hit;
 	}
 
-	void PlaceTestFirework()
+	// A shell on the ground at `ground`: launches after `fuse` seconds. A color
+	// index below zero takes the next color in turn.
+	void PlaceFireworkAt(Vector3 ground, float fuse, int colorIndex, bool announce)
 	{
-		bool ok = false;
-		const Vector3 ground = FireworkGroundPoint(ok);
-		if (!ok)
-		{
-			AddConsoleString("Firework missed the ground.");
-			return;
-		}
 
 		FireworkShell* slot = nullptr;
 		for (FireworkShell& shell : g_fireworkShells)
@@ -1128,44 +1153,68 @@ namespace
 			slot = &g_fireworkShells[0];
 		}
 
-		const int colorIndex = g_fireworkColorIndex % 3;
-		g_fireworkColorIndex = (g_fireworkColorIndex + 1) % 3;
+		if (colorIndex < 0 || colorIndex >= kFireworkColorCount)
+		{
+			colorIndex = g_fireworkColorIndex % kFireworkColorCount;
+			g_fireworkColorIndex = (g_fireworkColorIndex + 1) % kFireworkColorCount;
+		}
 
 		*slot = FireworkShell{};
 		slot->active = true;
 		slot->pos = ground;
-		slot->fuse = kFireworkFuseSeconds;
+		slot->fuse = fuse;
 		slot->color = kFireworkColors[colorIndex];
-		AddConsoleString(std::string(kFireworkColorNames[colorIndex]) + " firework set. Goes off in 3 seconds.");
+		// One shell in four bursts in two colors.
+		slot->color2 = (FireworkRand() < 0.25f)
+			? kFireworkColors[(colorIndex + 2 + GetRandomValue(0, 2)) % kFireworkColorCount]
+			: slot->color;
+		if (announce)
+			AddConsoleString(std::string(kFireworkColorNames[colorIndex]) + " firework set. Goes off in 3 seconds.");
+	}
+
+	void PlaceTestFirework()
+	{
+		bool ok = false;
+		const Vector3 ground = FireworkGroundPoint(ok);
+		if (!ok)
+		{
+			AddConsoleString("Firework missed the ground.");
+			return;
+		}
+		PlaceFireworkAt(ground, kFireworkFuseSeconds, -1, true);
+	}
+
+	Color FireworkFade(Color c, float alpha)
+	{
+		alpha = std::clamp(alpha, 0.0f, 1.0f);
+		return Color{ c.r, c.g, c.b, static_cast<unsigned char>(alpha * 255.0f) };
 	}
 
 	void UpdateTestFireworks(float dt)
 	{
 		if (dt < 0.0f)
-		{
 			dt = 0.0f;
-		}
 
 		for (FireworkShell& shell : g_fireworkShells)
 		{
 			if (!shell.active)
-			{
 				continue;
-			}
+
+			// The rocket's trail lingers after the burst.
+			for (TrailPoint& point : shell.trail)
+				point.age += dt;
 
 			if (!shell.launched)
 			{
 				shell.fuse -= dt;
 				if (shell.fuse > 0.0f)
-				{
 					continue;
-				}
 				shell.launched = true;
 				shell.highBurst = g_firstPersonEnabled;
 				shell.apex = shell.highBurst ? 32.0f : FireworkIsoApex();
-				shell.riseTime = shell.highBurst ? 1.25f : std::clamp(shell.apex / 11.0f, 0.75f, 1.15f);
+				shell.riseTime = shell.highBurst ? 1.6f : std::clamp(shell.apex / 9.0f, 0.9f, 1.4f);
 				shell.age = 0.0f;
-				const float drift = 0.2f + 0.45f * FireworkRand();
+				const float drift = 0.15f + 0.35f * FireworkRand();
 				const float ang = FireworkRand() * 2.0f * PI;
 				shell.vel = Vector3{
 					std::cos(ang) * drift,
@@ -1177,111 +1226,576 @@ namespace
 			if (!shell.bursting)
 			{
 				shell.age += dt;
-				shell.pos = Vector3Add(shell.pos, Vector3Scale(shell.vel, dt));
+				// Slows as it climbs, like a real shell.
+				const float t = std::min(shell.age / shell.riseTime, 1.0f);
+				const float speed = 1.6f - 1.2f * t;
+				shell.pos = Vector3Add(shell.pos, Vector3Scale(shell.vel, speed * dt));
+				shell.trail[shell.trailHead] = TrailPoint{ shell.pos, 0.0f };
+				shell.trailHead = (shell.trailHead + 1) % kRocketTrail;
+
 				if (shell.age >= shell.riseTime)
 				{
 					shell.bursting = true;
 					shell.burstPos = shell.pos;
 					shell.burstAge = 0.0f;
-					const float scale = shell.highBurst ? 12.0f : 2.6f;
-					float longest = 0.85f;
-					for (int i = 0; i < kFireworkSparks; ++i)
+					shell.sparkCount = shell.highBurst ? kFireworkSparks : kFireworkSparksIso;
+					// A sphere: every spark at nearly the same speed, all directions.
+					const float burstSpeed = shell.highBurst ? 24.0f : 6.5f;
+					float longest = 0.0f;
+					for (int i = 0; i < shell.sparkCount; ++i)
 					{
 						FireworkSpark& spark = shell.sparks[i];
-						const float z = FireworkRand() * 2.0f - 1.0f;
-						const float az = FireworkRand() * 2.0f * PI;
-						const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
-						const Vector3 dir{ ring * std::cos(az), z, ring * std::sin(az) };
-						const bool longRay = (i % 2) == 0;
-						const float speed = longRay
-							? scale * (0.70f + 0.40f * FireworkRand())
-							: scale * (0.32f + 0.28f * FireworkRand());
+						// Even spread over the sphere (golden-angle spiral, jittered).
+						const float k = (i + 0.5f) / shell.sparkCount;
+						const float y = 1.0f - 2.0f * k;
+						const float ring = std::sqrt(std::max(0.0f, 1.0f - y * y));
+						const float az = i * 2.39996f + FireworkRand() * 0.3f;
+						const Vector3 dir{ ring * std::cos(az), y, ring * std::sin(az) };
 						spark.pos = shell.pos;
-						spark.vel = Vector3Scale(dir, speed);
-						spark.duration = 0.80f + 0.35f * FireworkRand();
+						spark.vel = Vector3Scale(dir, burstSpeed * (0.92f + 0.16f * FireworkRand()));
+						for (Vector3& p : spark.trail)
+							p = shell.pos;
+						spark.trailTimer = 0.0f;
+						spark.duration = 1.5f + 0.5f * FireworkRand();
 						spark.life = spark.duration;
+						spark.color = (i % 2 == 0) ? shell.color : shell.color2;
 						longest = std::max(longest, spark.duration);
 					}
-					shell.burstTime = longest + 0.05f;
+					shell.burstTime = std::max(longest, 1.0f) + 0.05f;
 				}
 				continue;
 			}
 
 			shell.burstAge += dt;
-			const float gravity = shell.highBurst ? 9.0f : 1.6f;
-			for (FireworkSpark& spark : shell.sparks)
+			const float gravity = shell.highBurst ? 6.0f : 1.4f;
+			const float drag = std::exp(-2.0f * dt);
+			for (int i = 0; i < shell.sparkCount; ++i)
 			{
+				FireworkSpark& spark = shell.sparks[i];
 				if (spark.life <= 0.0f)
-				{
 					continue;
-				}
-				spark.life -= dt;
-				if (spark.life < 0.0f)
-				{
-					spark.life = 0.0f;
-				}
+				spark.life = std::max(0.0f, spark.life - dt);
+				spark.vel = Vector3Scale(spark.vel, drag);
 				spark.vel.y -= gravity * dt;
 				spark.pos = Vector3Add(spark.pos, Vector3Scale(spark.vel, dt));
+				spark.trailTimer += dt;
+				if (spark.trailTimer >= 0.035f)
+				{
+					spark.trailTimer = 0.0f;
+					for (int t = kSparkTrail - 1; t > 0; --t)
+						spark.trail[t] = spark.trail[t - 1];
+					spark.trail[0] = spark.pos;
+				}
 			}
 			if (shell.burstAge >= shell.burstTime)
-			{
 				shell.active = false;
-			}
 		}
 	}
 
+	// Soft glowing points, added on top of the night scene.
 	void DrawTestFireworks()
 	{
+		bool any = false;
+		for (const FireworkShell& shell : g_fireworkShells)
+			any = any || shell.active;
+		if (!any)
+			return;
+
+		if (g_fireworkGlow.id == 0)
+		{
+			Image glow = GenImageGradientRadial(64, 64, 0.0f, WHITE, BLANK);
+			g_fireworkGlow = LoadTextureFromImage(glow);
+			UnloadImage(glow);
+			SetTextureFilter(g_fireworkGlow, TEXTURE_FILTER_BILINEAR);
+		}
+
+		rlDrawRenderBatchActive();
+		rlDisableDepthMask();
+		BeginBlendMode(BLEND_ADDITIVE);
+
+		const Color kTrailColor{ 255, 190, 110, 255 };
 		for (const FireworkShell& shell : g_fireworkShells)
 		{
 			if (!shell.active)
-			{
 				continue;
-			}
+			const float size = shell.highBurst ? 4.0f : 1.0f;
 
 			if (!shell.launched)
 			{
-				DrawCube(
-					Vector3{ shell.pos.x, shell.pos.y + 0.12f, shell.pos.z },
-					0.46f, 0.24f, 0.46f,
-					Color{ 36, 36, 44, 255 });
-				DrawSphereEx(
-					Vector3{ shell.pos.x, shell.pos.y + 0.40f, shell.pos.z },
-					0.22f, 6, 8, shell.color);
+				// A small lit fuse on the ground.
+				const float flicker = 0.6f + 0.4f * FireworkRand();
+				DrawBillboard(g_camera, g_fireworkGlow, Vector3Add(shell.pos, { 0, 0.15f, 0 }),
+					0.25f * size, FireworkFade(kTrailColor, flicker));
 				continue;
+			}
+
+			// Rocket trail: a streak of points that fades and thins with age.
+			constexpr float kTrailLife = 0.9f;
+			for (const TrailPoint& point : shell.trail)
+			{
+				if (point.age >= kTrailLife)
+					continue;
+				const float u = 1.0f - point.age / kTrailLife;
+				DrawBillboard(g_camera, g_fireworkGlow, point.pos, (0.14f + 0.26f * u) * size,
+					FireworkFade(kTrailColor, 0.85f * u));
 			}
 
 			if (!shell.bursting)
 			{
-				for (int i = 4; i >= 1; --i)
-				{
-					const float fade = 1.0f - static_cast<float>(i) / 5.0f;
-					const Vector3 p = Vector3Subtract(shell.pos, Vector3Scale(shell.vel, 0.045f * static_cast<float>(i)));
-					DrawSphereEx(p, 0.10f + 0.08f * fade, 5, 6, shell.color);
-				}
-				DrawSphereEx(shell.pos, shell.highBurst ? 0.45f : 0.28f, 6, 8, shell.color);
+				DrawBillboard(g_camera, g_fireworkGlow, shell.pos, 0.55f * size, FireworkFade(kTrailColor, 0.9f));
+				DrawBillboard(g_camera, g_fireworkGlow, shell.pos, 0.18f * size, WHITE);
 				continue;
 			}
 
-			if (shell.burstAge < 0.14f)
+			// The flash.
+			if (shell.burstAge < 0.2f)
 			{
-				DrawSphereEx(shell.burstPos, shell.highBurst ? 0.9f : 0.40f, 6, 8, Color{ 255, 255, 240, 255 });
+				const float u = 1.0f - shell.burstAge / 0.2f;
+				DrawBillboard(g_camera, g_fireworkGlow, shell.burstPos, 3.2f * size, FireworkFade(WHITE, 0.8f * u));
 			}
-			const float sparkR = shell.highBurst ? 0.38f : 0.16f;
-			for (const FireworkSpark& spark : shell.sparks)
+
+			for (int i = 0; i < shell.sparkCount; ++i)
 			{
+				const FireworkSpark& spark = shell.sparks[i];
 				if (spark.life <= 0.0f || spark.duration <= 0.0f)
-				{
 					continue;
-				}
-				const float u = spark.life / spark.duration;
-				if (u < 0.15f)
+				const float u = spark.life / spark.duration;          // 1 at the burst, 0 at the end
+				float alpha = std::min(1.0f, u * 2.2f);
+				if (u < 0.35f)
+					alpha *= 0.35f + 0.65f * FireworkRand();              // twinkle out
+				// White-hot for the first moment, then the shell's color.
+				const float hot = std::clamp((u - 0.88f) / 0.12f, 0.0f, 1.0f);
+				const Color c{
+					static_cast<unsigned char>(spark.color.r + (255 - spark.color.r) * hot),
+					static_cast<unsigned char>(spark.color.g + (255 - spark.color.g) * hot),
+					static_cast<unsigned char>(spark.color.b + (255 - spark.color.b) * hot),
+					255 };
+				for (int t = 0; t < kSparkTrail; ++t)
 				{
-					continue;
+					const float tu = 1.0f - (t + 1.0f) / (kSparkTrail + 1.0f);
+					DrawBillboard(g_camera, g_fireworkGlow, spark.trail[t], 0.22f * size * tu,
+						FireworkFade(c, alpha * 0.6f * tu));
 				}
-				DrawSphereEx(spark.pos, sparkR * (0.55f + 0.45f * u), 5, 6, shell.color);
+				DrawBillboard(g_camera, g_fireworkGlow, spark.pos, 0.5f * size, FireworkFade(c, alpha * 0.9f));
+				DrawBillboard(g_camera, g_fireworkGlow, spark.pos, 0.16f * size, FireworkFade(WHITE, alpha * 0.75f));
 			}
 		}
+
+		EndBlendMode();
+		rlDrawRenderBatchActive();
+		rlEnableDepthMask();
+	}
+}
+
+void SetOffFirework()
+{
+	PlaceTestFirework();
+}
+
+// A shell at a world tile, on the ground there. Release tour finale.
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex)
+{
+	float y = 0.0f;
+	if (g_pathfindingSystem)
+	{
+		const auto heights = g_pathfindingSystem->GetWalkableSurfaceHeights(x, z);
+		if (!heights.empty())
+			y = heights.front();
+	}
+	PlaceFireworkAt(Vector3{ x + 0.5f, y + 0.05f, z + 0.5f }, std::max(0.0f, fuse), colorIndex, false);
+}
+
+
+namespace
+{
+	struct ReleaseTour
+	{
+		std::vector<int> monsters;  // Removed when the tour ends
+		// Put back when the tour ends.
+		std::vector<int> party;
+		std::map<int, Vector3> partyPos;  // by NPC id
+		float heightCutoff = 16.0f;
+		int cameraLock = -1;
+		// First-person look being eased toward (TourFirstPersonLook).
+		bool fpLooking = false;
+		float fpFromYaw = 0.0f, fpFromPitch = 0.0f, fpToYaw = 0.0f, fpToPitch = 0.0f;
+		float fpTime = 0.0f, fpDuration = 0.0f;
+		float fpFromHeight = 0.0f, fpToHeight = 0.0f;
+		float fpHeight = 3.5f;   // eye height before the tour
+		unsigned int hour = 0;
+		unsigned int minute = 0;
+		float zoom = 0.0f;
+		float rotation = 0.0f;
+		int weather = 0;
+		std::vector<OpenBuilding> openBuildings;
+	};
+	ReleaseTour g_releaseTour;
+}
+
+int TourSpawnMonster(int shape, int x, int z)
+{
+	for (size_t type = 0; type < g_monsterData.size(); ++type)
+	{
+		if (g_monsterData[type].m_shape != shape)
+			continue;
+		const auto heights = g_pathfindingSystem->GetWalkableSurfaceHeights(x, z);
+		const int y = heights.empty() ? 0 : static_cast<int>(heights.front());
+		const int id = g_mainState->SpawnMonster(static_cast<int>(type), x, y, z);
+		if (id >= 0)
+			g_releaseTour.monsters.push_back(id);
+		return id;
+	}
+	return -1;
+}
+
+void TourStartFight(const std::vector<int>& spellIds, bool original)
+{
+	g_releaseTourSpells = original ? std::vector<int>{} : spellIds;
+	g_releaseTourOriginalCombat = original;
+	g_releaseTourFight = true;
+	g_mainState->EnterCombatMode();
+	if (!g_isCombatMode)
+		return;
+	for (int id : g_releaseTour.monsters)  // In the fight however far off they stand
+	{
+		g_mainState->m_combatForceEnrolledIds.insert(id);
+		g_mainState->EnsureCombatParticipant(id, false);
+	}
+	if (!original)
+		return;
+
+	// Original combat: the Avatar opens on the nearest enemy, and the fight
+	// starts at once instead of waiting for orders.
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (avatar && !spellIds.empty())
+	{
+		U7Object* nearest = nullptr;
+		float best = 1e9f;
+		for (int id : g_mainState->m_combatParticipants)
+		{
+			U7Object* unit = GetObjectFromID(id);
+			if (!unit || unit->m_hp <= 0.0f || unit->IsDeathStatus() || !IsHostileCombatUnit(unit))
+				continue;
+			const float d = Vector3DistanceSqr(unit->m_Pos, avatar->m_Pos);
+			if (d < best)
+			{
+				best = d;
+				nearest = unit;
+			}
+		}
+		if (nearest)
+			g_mainState->IssueCombatSpellOrder(avatar, spellIds.front(), nearest);
+	}
+	g_mainState->BeginCombatFighting();
+}
+
+void TourStopFight()
+{
+	g_releaseTourFight = false;
+	g_releaseTourSpells.clear();
+	g_releaseTourOriginalCombat = false;
+	if (!g_isCombatMode)
+		return;
+	// Leaving combat puts the camera back on the Avatar.
+	const Vector3 target = g_camera.target;
+	g_mainState->LeaveCombatMode();
+	g_cameraLockObjectId = -1;
+	g_camera.target = target;
+}
+
+void TourFirstPerson(bool on, float yawDegrees, float pitchDegrees)
+{
+	g_releaseTour.fpLooking = false;
+	if (!on)
+	{
+		g_firstPersonEnabled = false;
+		g_firstPersonHeight = g_releaseTour.fpHeight;
+		g_cameraLockObjectId = g_releaseTour.cameraLock;
+		return;
+	}
+	// A flight still running would take the camera back off the Avatar.
+	StopCameraFlight();
+	LockCameraToAvatar();
+	g_firstPersonEnabled = true;
+	g_firstPersonYaw = yawDegrees * DEG2RAD;
+	g_firstPersonPitch = std::clamp(pitchDegrees * DEG2RAD, -PI * 0.45f, PI * 0.45f);
+}
+
+void TourFirstPersonLook(float yawDegrees, float pitchDegrees, float seconds, float height)
+{
+	auto& t = g_releaseTour;
+	t.fpFromHeight = g_firstPersonHeight;
+	t.fpToHeight = height < 0.0f ? g_firstPersonHeight : std::clamp(height, 0.5f, 20.0f);
+	t.fpFromYaw = g_firstPersonYaw;
+	t.fpFromPitch = g_firstPersonPitch;
+	t.fpToYaw = yawDegrees * DEG2RAD;
+	t.fpToPitch = std::clamp(pitchDegrees * DEG2RAD, -PI * 0.45f, PI * 0.45f);
+	t.fpTime = 0.0f;
+	t.fpDuration = std::max(seconds, 0.001f);
+	t.fpLooking = true;
+}
+
+// Eases the first-person look each frame (smooth start and stop).
+static void UpdateTourFirstPersonLook()
+{
+	auto& t = g_releaseTour;
+	if (!t.fpLooking || !g_firstPersonEnabled)
+		return;
+	t.fpTime += g_Engine->LastFrameInSeconds();
+	const float u = std::min(t.fpTime / t.fpDuration, 1.0f);
+	const float e = u * u * (3.0f - 2.0f * u);
+	g_firstPersonYaw = t.fpFromYaw + (t.fpToYaw - t.fpFromYaw) * e;
+	g_firstPersonPitch = t.fpFromPitch + (t.fpToPitch - t.fpFromPitch) * e;
+	g_firstPersonHeight = t.fpFromHeight + (t.fpToHeight - t.fpFromHeight) * e;
+	if (u >= 1.0f)
+		t.fpLooking = false;
+}
+
+int TourEnemiesLeft()
+{
+	int count = 0;
+	for (int id : g_mainState->m_combatParticipants)
+	{
+		const U7Object* unit = GetObjectFromID(id);
+		if (unit && unit->m_hp > 0.0f && !unit->IsDeathStatus() && IsHostileCombatUnit(unit))
+			++count;
+	}
+	return count;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+//  Release tour: scripted flythrough for recording the release video.
+//  Sandbox only: Ctrl+Shift+V starts or stops it, Ctrl+Shift+K saves the
+//  current shot, Ctrl+Shift+B takes the roof off the building under the mouse
+//  or puts it back.
+////////////////////////////////////////////////////////////////////////////////
+
+namespace
+{
+	const char* kTourScript = "utility_release_tour";
+	const char* kTourPath = "Data/Scripts/utility_release_tour.lua";
+	const char* kTourShotsPath = "tour_shots.txt";
+	const char* kTourPerfPath = "tour_telemetry.txt";  // Frame times, replaced every run
+
+
+	void StartReleaseTour()
+	{
+		if (g_isCombatMode)
+		{
+			AddConsoleString("Release tour: leave combat first.", YELLOW);
+			return;
+		}
+
+		// Reload the script every time, so edits show up without a restart.
+		lua_State* L = g_ScriptingSystem->m_luaState;
+		if (luaL_dofile(L, kTourPath) != LUA_OK)
+		{
+			const char* message = lua_tostring(L, -1);
+			AddConsoleString(std::string("Release tour: ") + (message ? message : "could not load script"), RED);
+			lua_pop(L, 1);
+			return;
+		}
+
+		g_releaseTourRunning = true;
+		g_releaseTourSpells.clear();
+		g_releaseTour.monsters.clear();
+		g_releaseTour.party = g_Player->GetPartyMemberIds();
+		g_releaseTour.partyPos.clear();
+		for (const auto& npc : g_NPCData)
+		{
+			const U7Object* object = npc.second ? GetObjectFromID(npc.second->m_objectID) : nullptr;
+			if (object && npc.first < 11)  // The Avatar and everyone who can join
+				g_releaseTour.partyPos[npc.first] = object->m_Pos;
+		}
+		g_releaseTour.heightCutoff = g_mainState->m_heightCutoff;
+		g_releaseTour.cameraLock = g_cameraLockObjectId;
+		g_releaseTour.fpHeight = g_firstPersonHeight;
+		g_releaseTour.fpLooking = false;
+		g_releaseTour.hour = g_hour;
+		g_releaseTour.minute = g_minute;
+		g_releaseTour.zoom = g_cameraDistance;
+		g_releaseTour.rotation = g_cameraRotation;
+		g_releaseTour.weather = g_WeatherSystem ? g_WeatherSystem->GetWeather() : 0;
+		g_releaseTour.openBuildings = std::move(g_openBuildings);
+		g_openBuildings.clear();
+
+		g_mainState->m_paused = false;
+		g_mainState->m_showUIElements = false;
+		g_allowInput = false;
+
+		const char* gpu = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+#ifdef DEBUG_MODE
+		const char* build = "Debug";
+#else
+		const char* build = "Release";
+#endif
+		std::ostringstream header;
+		header << "Ultima VII Revisited " << g_version << ", " << build << " build, "
+			<< g_Engine->m_ScreenWidth << "x" << g_Engine->m_ScreenHeight << ", " << (gpu ? gpu : "unknown GPU");
+		StartPerfRecording(kTourPerfPath, header.str());
+
+		const std::string error = g_ScriptingSystem->CallScript(kTourScript, {});
+		if (!error.empty())
+			AddConsoleString("Release tour: " + error, RED);
+	}
+
+	void RemoveTourMonster(int id)
+	{
+		U7Object* monster = GetObjectFromID(id);
+		if (!monster)
+			return;
+		UnassignObjectChunk(monster);
+		monster->SetIsDead(true);
+		monster->m_Visible = false;
+		monster->m_ShouldDraw = false;
+	}
+
+	// Recruits leave, and everyone goes back where they were, on their feet.
+	void RestoreTourParty()
+	{
+		const std::vector<int> current = g_Player->GetPartyMemberIds();
+		for (const auto& [npcId, pos] : g_releaseTour.partyPos)
+		{
+			const auto& before = g_releaseTour.party;
+			const bool inParty = std::find(current.begin(), current.end(), npcId) != current.end();
+			const bool wasInParty = std::find(before.begin(), before.end(), npcId) != before.end();
+			if (!inParty)
+				continue;
+			if (!wasInParty)
+				g_Player->RemovePartyMember(npcId);
+
+			U7Object* member = GetObjectFromID(g_NPCData[npcId]->m_objectID);
+			if (!member)
+				continue;
+			if (member->IsDeathStatus())
+				member->ResurrectFromDeath();
+			member->m_hp = std::max(member->m_hp, GetCombatMaxHP(member));
+			member->m_pathWaypoints.clear();
+			member->m_pathfindingPending = false;
+			member->m_isMoving = false;
+			member->SetPos(pos);
+			member->SetDest(pos);
+		}
+		g_mainState->ClearPartyFollowPaths();
+	}
+
+	void EndReleaseTour()
+	{
+		TourStopFight();
+		for (const auto& object : g_objectList)  // Whatever the Avatar summoned
+		{
+			if (IsAlliedSummonUnit(object.second.get()))
+				g_releaseTour.monsters.push_back(object.first);
+		}
+		for (int id : g_releaseTour.monsters)
+			RemoveTourMonster(id);
+		g_releaseTour.monsters.clear();
+		g_releaseTourRunning = false;
+		g_releaseTourSpells.clear();
+		RestoreTourParty();
+		g_mainState->m_heightCutoff = g_releaseTour.heightCutoff;
+		g_firstPersonEnabled = false;
+		g_firstPersonHeight = g_releaseTour.fpHeight;
+		g_releaseTour.fpLooking = false;
+		g_cameraLockObjectId = g_releaseTour.cameraLock;
+		StopPerfRecording();
+		g_ScriptingSystem->m_waitTimers.erase(kTourScript);
+		g_ScriptingSystem->CleanupCoroutine(kTourScript);
+		StopCameraFlight();
+		g_openBuildings = std::move(g_releaseTour.openBuildings);
+		g_releaseTour.openBuildings.clear();
+
+		g_mainState->m_fadeState = MainState::FadeState::FADE_NONE;
+		g_mainState->m_showUIElements = true;
+		g_allowInput = true;
+
+		g_hour = g_releaseTour.hour;
+		g_minute = g_releaseTour.minute;
+		g_scheduleTime = g_hour / 3;
+		g_lastTime = static_cast<float>(GetTime());
+		if (g_WeatherSystem && g_WeatherSystem->GetWeather() != g_releaseTour.weather)
+			g_WeatherSystem->SetWeather(g_releaseTour.weather);
+
+		g_cameraDistance = g_releaseTour.zoom;
+		g_cameraRotation = g_releaseTour.rotation;
+		LockCameraToAvatar();
+		CameraUpdate(true);
+	}
+
+	// Print the current view as a line to paste into the tour script.
+	void SaveTourShot()
+	{
+		const int angle = static_cast<int>(std::lround(g_cameraRotation * RAD2DEG)) % 360;
+		std::ostringstream shot;
+		shot << "fly(" << std::lround(g_camera.target.x) << ", " << std::lround(g_camera.target.z)
+			<< ", " << std::lround(g_cameraDistance) << ", " << angle << ", 8)";
+		std::ofstream file(kTourShotsPath, std::ios::app);
+		file << shot.str() << "\n";
+		AddConsoleString("Shot saved: " + shot.str(), SKYBLUE);
+	}
+
+	void ToggleRoofUnderMouse()
+	{
+		// Pointing at the building itself is the surest; a roof hides the floor
+		// behind it, and the ground under the pointer can be well past it.
+		int x = static_cast<int>(floorf(g_terrainUnderMousePointer.x));
+		int z = static_cast<int>(floorf(g_terrainUnderMousePointer.z));
+		if (g_objectUnderMousePointer && g_pathfindingSystem)
+		{
+			const int ox = static_cast<int>(floorf(g_objectUnderMousePointer->m_Pos.x));
+			const int oz = static_cast<int>(floorf(g_objectUnderMousePointer->m_Pos.z));
+			if (g_pathfindingSystem->GetViewGroupAt(ox, oz) >= 0)
+			{
+				x = ox;
+				z = oz;
+			}
+		}
+
+		const std::string tile = std::to_string(x) + ", " + std::to_string(z);
+		if (CloseBuildingRoof(x, z))
+		{
+			AddConsoleString("Roof back on.", SKYBLUE);
+			return;
+		}
+		if (!OpenBuildingRoof(x, z))
+		{
+			AddConsoleString("No building at " + tile + ".", YELLOW);
+			return;
+		}
+		const std::string line = "open_roof(" + tile + ")";
+		std::ofstream file(kTourShotsPath, std::ios::app);
+		file << line << "\n";
+		AddConsoleString("Roof off, saved: " + line, SKYBLUE);
+	}
+
+	// Called every frame, even while the tour has input blocked.
+	void UpdateReleaseTour()
+	{
+		UpdateTourFirstPersonLook();
+		// The script finished, or stopped on an error: give control back.
+		if (g_releaseTourRunning && !g_ScriptingSystem->IsCoroutineActive(kTourScript))
+			EndReleaseTour();
+
+		// Recording tool: keep it out of normal games.
+		if (g_mainState->m_gameMode != MainStateModes::MAIN_STATE_MODE_SANDBOX)
+			return;
+
+		const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+		const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+		if (!ctrl || !shift)
+			return;
+
+		if (IsKeyPressed(KEY_V))
+		{
+			if (g_releaseTourRunning)
+				EndReleaseTour();
+			else if (g_allowInput)
+				StartReleaseTour();
+		}
+		else if (IsKeyPressed(KEY_K) && g_allowInput)
+			SaveTourShot();
+		else if (IsKeyPressed(KEY_B) && g_allowInput)
+			ToggleRoofUnderMouse();
 	}
 }
 
@@ -1347,6 +1861,12 @@ void MainState::HandleDebugKeys()
 		AddConsoleString(g_pixelated ? "Pixelated world ON (virtual res)" : "Pixelated world OFF (native res)");
 	}
 
+	if (IsKeyPressed(KEY_F9))
+	{
+		g_cutawayEnabled = !g_cutawayEnabled;
+		AddConsoleString(g_cutawayEnabled ? "Avatar cutaway ON" : "Avatar cutaway OFF");
+	}
+
 	if (IsKeyPressed(KEY_F6))
 	{
 		g_useScreenSpaceMeshOutline = !g_useScreenSpaceMeshOutline;
@@ -1380,11 +1900,17 @@ void MainState::HandleDebugKeys()
 		AddConsoleString(g_LuaDebug ? "Lua debug mode ENABLED" : "Lua debug mode DISABLED");
 	}
 
-	// Drop a shell on the ground under the camera. It launches after the fuse.
-	// F9 is the engine's bounding-box toggle.
+	// F2: Object Editor (Sandbox only). Shift+F2: drop a shell on the ground
+	// under the camera; it launches after the fuse. F9 is the engine's
+	// bounding-box toggle.
 	if (IsKeyPressed(KEY_F2))
 	{
-		PlaceTestFirework();
+		if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+			PlaceTestFirework();
+		else if (m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX)
+			g_StateMachine->PushState(STATE_OBJECTEDITORSTATE, false);
+		else
+			AddConsoleString("The Object Editor is only available in Sandbox mode.", YELLOW);
 	}
 
 	if (IsKeyPressed(KEY_F10))
@@ -3185,25 +3711,9 @@ void MainState::ApplyNpcPathResults()
 // (objects with a base above it are hidden).
 static float FindRoofCutoff(U7Object* avatar)
 {
-	constexpr float kNoRoof = 16.0f;
-	if (!avatar || !g_pathfindingSystem)
-		return kNoRoof;
-
-	const int tx = static_cast<int>(floorf(avatar->m_Pos.x));
-	const int tz = static_cast<int>(floorf(avatar->m_Pos.z));
-	const float roofBand = floorf(avatar->m_Pos.y + 0.001f) + 4.0f;
-	float roof = 1e9f;
-	for (const auto& ov : g_pathfindingSystem->GetOverlappingObjects(tx, tz))
-	{
-		U7Object* o = ov.obj;
-		if (!o || o == avatar || o->m_isContained || o->GetIsDead())
-			continue;
-		const float top = PathfindingSystem::GetObjectSurfaceY(o);
-		if (top <= roofBand)
-			continue;
-		roof = std::min(roof, std::max(o->m_Pos.y, roofBand));
-	}
-	return roof < 1e8f ? roof - 0.001f : kNoRoof;
+	if (!avatar)
+		return 16.0f;
+	return FindRoofCutoffAt(avatar->m_Pos, avatar);
 }
 
 void MainState::RunPendingRoundTripCheck()
@@ -3275,7 +3785,7 @@ void MainState::Update()
 		}
 	}
 
-	if (MainStateModes::MAIN_STATE_MODE_SANDBOX != m_gameMode)
+	if (MainStateModes::MAIN_STATE_MODE_SANDBOX != m_gameMode || g_releaseTourRunning)
 	{
 		if (g_dungeonViewActive)
 		{
@@ -3362,6 +3872,11 @@ void MainState::Update()
 		{
 			CameraInput();
 			HandleAvatarMovement();
+		}
+		else if (!m_paused && g_releaseTourRunning)
+		{
+			// The tour blocks input and walks the Avatar by script.
+			MaybeUpdatePartyFollowing();
 		}
 		CameraUpdate();
 
@@ -3480,6 +3995,7 @@ void MainState::Update()
 			}
 		}
 
+
 		// Calculate g_mouseOverUI RIGHT BEFORE UpdateSortedVisibleObjects
 		CalculateMouseOverUI();
 
@@ -3500,7 +4016,7 @@ void MainState::Update()
 
 	// Combat freecam: hard-stop after all pan/follow so the drawn frame never
 	// overshoots the Avatar-on-screen border (early clamp bounced against WASD).
-	if (g_isCombatMode)
+	if (g_isCombatMode && !g_releaseTourRunning)
 		ClampCombatCameraKeepAvatarOnScreen();
 
 	// Rotate U7 glisten bands (224-254); translucent shapes use static xform bake colors
@@ -3533,7 +4049,7 @@ void MainState::Update()
 	// Show/hide debug tools window based on game mode
 	if (m_debugToolsWindow)
 	{
-		if (m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX)
+		if (m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX && m_showUIElements)
 		{
 			if (!m_debugToolsWindow->IsVisible())
 			{
@@ -4671,7 +5187,8 @@ void MainState::Draw()
 		g_gumpManager->Draw();
 	}
 
-	if (g_isCombatMode && m_combatMode)
+	// The release tour films combat without the banner across the top.
+	if (g_isCombatMode && m_combatMode && !g_releaseTourRunning)
 		m_combatMode->DrawHud(*this);
 
 	DrawCombatConsole();
@@ -6704,11 +7221,15 @@ void MainState::EnterCombatMode()
 {
 	if (!kCombatStateEnabled || g_isCombatMode)
 		return;
+	if (g_releaseTourRunning && !g_releaseTourFight)
+		return;
 
 	Log("MainState::EnterCombatMode");
 	SetFirstPersonMouseLook(false);
 
-	const CombatStyle style = GetCombatStylePreference();
+	// The release tour picks the combat style itself, whatever the player's setting.
+	const CombatStyle style = !g_releaseTourRunning ? GetCombatStylePreference()
+		: g_releaseTourOriginalCombat ? CombatStyle::Original : CombatStyle::TurnBased;
 	m_combatMode = CreateCombatMode(style);
 
 	g_isCombatMode = true;
@@ -7147,6 +7668,17 @@ void MainState::NotifyCombatantCannotContinue(U7Object* member, const std::strin
 	if (!g_isCombatMode || !member)
 		return;
 
+	// Release tour: nobody is there to give orders, so fight on by itself.
+	if (g_releaseTourRunning)
+	{
+		member->m_combatOrderMode = CombatOrderMode::Automatic;
+		member->m_combatMoveOrder = false;
+		member->m_combatSpellId = -1;
+		member->m_combatSpellTargetId = 0;
+		member->m_combatSpellHasTile = false;
+		return;
+	}
+
 	// Finished/blocked manual action → Hold until the player gives a new order.
 	member->m_combatOrderMode = CombatOrderMode::Hold;
 	member->m_combatMoveOrder = false;
@@ -7458,7 +7990,9 @@ void MainState::MaybeUpdatePartyFollowing()
 	// behind, turned in quarter turns. Each follower walks a path (or the
 	// Avatar's trail) to a slot that has been checked as reachable, or stands
 	// still. Nobody walks straight at a slot that has not been checked.
-	if (!g_Player || !IsCameraLockedToAvatar() || !g_allowInput || !g_pathfindingSystem)
+	if (!g_Player || !g_pathfindingSystem)
+		return;
+	if (!g_releaseTourRunning && (!IsCameraLockedToAvatar() || !g_allowInput))
 		return;
 
 	U7Object* avatar = g_Player->GetAvatarObject();
@@ -7726,7 +8260,7 @@ void MainState::BuildSandboxHelpGUI()
 
 	textY += 48;
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
+	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Object Editor\nShift+F2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
 								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 
@@ -7766,6 +8300,9 @@ int MainState::SpawnMonster(int monsterType, int x, int y, int z)
 		spawned->m_BaseAttack = static_cast<float>(monData.m_damage);
 		spawned->m_BaseDefense = monData.m_armor; // natural armor from MONSTERS.DAT
 		spawned->m_combat = monData.m_combat;
+		// Original: a creature's Magic and Mana both start at its Intelligence.
+		spawned->m_magic = static_cast<float>(monData.m_intelligence);
+		spawned->m_mana = spawned->m_magic;
 
 		spawned->m_currentActivity = 0; // Default to combat activity
 

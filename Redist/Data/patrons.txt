@@ -1,0 +1,41 @@
+# Patreon parade marchers, in marching order.
+# One patron per line: Name   or   Name, npcId
+# npcId picks which NPC's sprite the patron wears (e.g. 113 is a horse).
+# Without one, the patron borrows a free townsperson as they are.
+Greg, 254
+Poutchouli, 113
+Mister Fisp, 113
+Nighthawk, 16
+Shokupan, 175
+Hoythrixious, 197
+Eric, 244
+Tjaard, 141
+Lora, 151
+Kat, 204
+Majuular, 241
+Triscle, 115
+Neil the Cave Dweller, 17
+Gaul, 23
+Furroy, 218
+Sam the Jack, 228
+Johnny, 171
+UrAnt, 103
+Andrew, 251
+Nathan, 165
+Thirith, 142
+Mystical One, 162
+Eldiran
+Joseph
+Ben Citak
+FreeManPhil
+Gronkh
+Devin
+Norman Roy
+Bryan Evans
+Vanthium
+Paul Bettner
+Gabi Margadant
+Marko Mitschker
+Mark Rogotowicz
+Adina Kruijssen
+Wolfgang Lughofer

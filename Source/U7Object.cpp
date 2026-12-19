@@ -174,6 +174,9 @@ void U7Object::Draw()
 		return;
 	}
 
+	// Keyhole: cut this object only if it stands in front of the focus unit.
+	SetAvatarCutawayExempt(!AvatarCutawayCutsObject(this));
+
 	// Dispatch to type-specific drawing.
 	switch (m_UnitType)
 	{
@@ -2616,6 +2619,54 @@ void U7Object::MendWounds(bool mendMana)
 			if (m_mana > maxMana)
 				m_mana = maxMana;
 		}
+	}
+}
+
+// Original hourly recovery (decomp itable.cpp UpdateNPCStatus):
+// - HP: +strength/16 (at least 1), capped at strength, for anyone knocked out,
+//   anyone not in the party, or a party member who is well fed (food >= 10).
+// - Mana (human NPCs only): recover half the missing mana, rounded up, at
+//   least 1. Poison, hunger and cold do not stop it.
+// - Party members with food left lose 1 food.
+// A knocked-out NPC who gets back to 1 HP wakes through the sleep timer.
+void UpdateNpcStatusHourly()
+{
+	for (auto& entry : g_NPCData)
+	{
+		NPCData* npc = entry.second.get();
+		if (!npc)
+			continue;
+		auto objIt = g_objectList.find(npc->m_objectID);
+		if (objIt == g_objectList.end() || !objIt->second)
+			continue;
+		U7Object* obj = objIt->second.get();
+		if (obj->IsDeathStatus() || obj->GetIsDead())
+			continue;
+
+		const bool inParty = g_Player && g_Player->NPCIDInParty(obj->m_NPCID);
+		const int strength = static_cast<int>(npc->str);
+		if (obj->m_hp <= 0.0f || !inParty || npc->food >= 10)
+		{
+			if (strength > 0 && obj->m_hp < static_cast<float>(strength))
+			{
+				const int increment = std::max(1, strength >> 4);
+				obj->m_hp = std::min(static_cast<float>(strength), obj->m_hp + static_cast<float>(increment));
+			}
+		}
+
+		if (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC)
+		{
+			const int maxMana = static_cast<int>(npc->magic);
+			int mana = static_cast<int>(obj->m_mana);
+			if (mana < maxMana)
+			{
+				const int restored = (mana + maxMana + 1) / 2;
+				obj->m_mana = static_cast<float>(restored == mana ? mana + 1 : restored);
+			}
+		}
+
+		if (inParty && npc->food > 0)
+			--npc->food;
 	}
 }
 
@@ -5091,7 +5142,8 @@ void U7Object::MonsterUpdate()
 			// Already chasing: keep approaching even if path flickers briefly.
 			const bool alreadyAggroed = (m_target != 0);
 
-			if (!g_isCombatMode && (inEnrollRange || (alreadyAggroed && inChaseRange)))
+			// Monsters leave the release tour alone until it starts a fight.
+			if (!g_isCombatMode && !g_releaseTourRunning && (inEnrollRange || (alreadyAggroed && inChaseRange)))
 			{
 				// New aggro needs wall LOS + a real ValidateMove path (no crow-fly stubs).
 				// Already-aggroed keep closing without re-flooding every frame.
@@ -5452,6 +5504,71 @@ static int SplitFieldDisplayFrame(bool playStartup, float animStart, int animFra
 	return loopStart + ((step - animFrames) % loopFrames);
 }
 
+namespace
+{
+	// Brion's orrery in Moonglow: Britannia (765) at the centre, with Trammel
+	// (766) and Felucca (958) each on a stalk beside it. Each moon is drawn going
+	// round Britannia on its own orbit; Felucca takes three times as long, as its
+	// cycle in the sky is about three times Trammel's. Only the drawing moves;
+	// the objects stay where they were placed.
+	constexpr int kOrreryBritanniaShape = 765;
+	constexpr int kOrreryTrammelShape = 766;
+	constexpr int kOrreryFeluccaShape = 958;
+	constexpr float kTrammelOrbitRadius = 1.6f;   // tiles
+	constexpr float kFeluccaOrbitRadius = 2.6f;
+	constexpr float kTrammelOrbitSeconds = 12.0f;
+	constexpr float kFeluccaOrbitSeconds = 36.0f;
+}
+
+bool OrreryMoonPosition(const U7Object* moon, Vector3& outPos)
+{
+	if (!moon || !moon->m_shapeData)
+		return false;
+	const bool trammel = moon->m_ObjectType == kOrreryTrammelShape;
+	if (!trammel && moon->m_ObjectType != kOrreryFeluccaShape)
+		return false;
+
+	// Find Britannia beside the moons once, then keep it.
+	static int britanniaId = -1;
+	U7Object* britannia = nullptr;
+	if (britanniaId >= 0)
+	{
+		auto it = g_objectList.find(britanniaId);
+		if (it != g_objectList.end() && it->second && it->second->m_ObjectType == kOrreryBritanniaShape
+			&& std::fabs(it->second->m_Pos.x - moon->m_Pos.x) <= 4.0f
+			&& std::fabs(it->second->m_Pos.z - moon->m_Pos.z) <= 4.0f)
+			britannia = it->second.get();
+	}
+	if (!britannia)
+	{
+		britanniaId = -1;
+		for (auto& [id, object] : g_objectList)
+		{
+			if (object && object->m_ObjectType == kOrreryBritanniaShape
+				&& std::fabs(object->m_Pos.x - moon->m_Pos.x) <= 4.0f
+				&& std::fabs(object->m_Pos.z - moon->m_Pos.z) <= 4.0f)
+			{
+				britanniaId = id;
+				britannia = object.get();
+				break;
+			}
+		}
+	}
+	if (!britannia || !britannia->m_shapeData)
+		return false;
+
+	// The moon's draw origin that puts it right on Britannia's centre.
+	const Vector3 center = Vector3Add(Vector3Subtract(
+		Vector3Add(britannia->m_Pos, britannia->m_shapeData->m_TweakPos),
+		moon->m_shapeData->m_TweakPos), moon->m_instanceOffset);
+	const float radius = trammel ? kTrammelOrbitRadius : kFeluccaOrbitRadius;
+	const float seconds = trammel ? kTrammelOrbitSeconds : kFeluccaOrbitSeconds;
+	const float a = -2.0f * PI * static_cast<float>(GetTime()) / seconds + (trammel ? 0.0f : 2.3f);
+	outPos = Vector3{ center.x + radius * std::cos(a), moon->m_Pos.y + moon->m_instanceOffset.y,
+		center.z + radius * std::sin(a) };
+	return true;
+}
+
 void U7Object::StaticDraw()
 {
 	// Statics are drawn through the normal shapeData path below in InteractiveDraw
@@ -5631,7 +5748,7 @@ void U7Object::InteractiveDraw()
 	} else {
 		// Skeletal custom meshes: play while Auto/Scripted, rest pose while Frozen.
 		// Extinguish one-shot / rest uses m_meshPoseAnim + m_meshPoseFrame.
-		bool playMeshAnim = (m_animMode != ObjectAnimMode::Frozen);
+		bool playMeshAnim = (m_animMode != ObjectAnimMode::Frozen) || GetTime() < m_meshAnimUntil;
 		int freezeFrame = 0;
 		const char* skeletalClip = nullptr;
 
@@ -5672,8 +5789,12 @@ void U7Object::InteractiveDraw()
 		}
 
 		g_flatCellLighting = cellLitFlat;
-		m_shapeData->Draw(m_Pos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
-			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip);
+		// The orrery's moons are drawn on their orbits round Britannia.
+		Vector3 drawPos = Vector3Add(m_Pos, m_instanceOffset);
+		OrreryMoonPosition(this, drawPos);
+		m_shapeData->Draw(drawPos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
+			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip,
+			m_instanceScale, m_instanceYaw);
 		g_flatCellLighting = false;
 	}
 }
@@ -6082,6 +6203,9 @@ void U7Object::HatchMonsterEggNow()
 				spawned->m_BaseAttack = (monData->m_damage > 0 ? monData->m_damage : 5.0f);
 				spawned->m_BaseDefense = monData->m_armor;
 				spawned->m_combat = (monData->m_combat > 0 ? monData->m_combat : 10.0f);
+				// Original: a creature's Magic and Mana both start at its Intelligence.
+				spawned->m_magic = static_cast<float>(monData->m_intelligence);
+				spawned->m_mana = spawned->m_magic;
 			}
 			else
 			{
@@ -6392,9 +6516,9 @@ void U7Object::BuildMonsterWalkTextures()
 {
 	// SHAPES.VGA clips always: actions a sheet leaves out still have frames.
 	m_walkTexturesUpright = false;
-	m_sheetActionTextures = NpcActionTextures{};
-	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
-		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
+	m_monsterSprites = std::make_unique<MonsterActionSprites>();
+	if (FillNpcActionTextures(m_monsterSprites->actions, m_ObjectType))
+		CopyWalkTexturesFromActions(m_monsterSprites->actions, m_walkTextures);
 	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
 		m_walkTextures.clear();
 
@@ -6406,7 +6530,7 @@ void U7Object::BuildMonsterWalkTextures()
 		if (LoadCharacterSheet("Images/WalkSheets/Types/" + *typeStem + ".png", walk, actions))
 		{
 			m_walkTextures = std::move(walk);
-			m_sheetActionTextures = actions;
+			m_monsterSprites->sheet = actions;
 			m_walkTexturesUpright = true;
 		}
 	}
@@ -7828,6 +7952,19 @@ void U7Object::DrawCorpseFlat()
 	sd.DrawAsFlat(m_Pos, renderColor, Vector3{ 1, 1, 1 }, centerOnPos);
 }
 
+// Which way a chair or bench faces. Every one cycles north, east, south, west by
+// frame (Exult Sit_schedule). False if the object is not a seat.
+static bool GetSeatFacing(const U7Object* seat, Vector3& facing)
+{
+	if (!seat || (seat->m_ObjectType != 873 && seat->m_ObjectType != 292))
+		return false;
+	static const Vector3 kSeatFacing[4] = {
+		{ 0, 0, -1 }, { 1, 0, 0 }, { 0, 0, 1 }, { -1, 0, 0 }
+	};
+	facing = kSeatFacing[seat->m_Frame & 3];
+	return true;
+}
+
 void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkTextures, bool uprightSheet)
 {
 	// Upright poses (sit, and a lie frame that is not drawn as a ground flat).
@@ -7900,8 +8037,12 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	const NpcActionTextures* actions = GetNpcActionTextures();
 	// Character-sheet art for the other actions. Only with a sheet's walk strip.
 	// NPCs keep theirs in NPCData; monsters on the object.
-	const NpcActionTextures& sheetSource = m_NPCData ? m_NPCData->m_sheetActionTextures : m_sheetActionTextures;
-	const NpcActionTextures* sheets = (uprightSheet && sheetSource.valid) ? &sheetSource : nullptr;
+	const NpcActionTextures* sheetSource = nullptr;
+	if (m_NPCData)
+		sheetSource = &m_NPCData->m_sheetActionTextures;
+	else if (m_monsterSprites)
+		sheetSource = &m_monsterSprites->sheet;
+	const NpcActionTextures* sheets = (uprightSheet && sheetSource && sheetSource->valid) ? sheetSource : nullptr;
 	auto sheetTexture = [&](NpcAnimAction action, int phase) -> Texture*
 	{
 		if (!sheets)
@@ -8093,6 +8234,32 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 
 	constexpr float kDropShadowScale = 1.5f;
 	Vector3 shadowFeet = m_Pos;
+
+	// Sit toward the front of the seat. The sitter is a flat card, so in the
+	// middle of the chair the seat cuts through the legs. Drawing only: the
+	// sitter's real position stays on the chair's tile.
+	if (poseOverride && IsSittingPose() && m_furnitureObjectId >= 0)
+	{
+		auto seatIt = g_objectList.find(m_furnitureObjectId);
+		Vector3 facing;
+		if (seatIt != g_objectList.end() && GetSeatFacing(seatIt->second.get(), facing))
+		{
+			constexpr float kSitForward = 0.4f; // tiles
+			finalPos = Vector3Add(finalPos, Vector3Scale(facing, kSitForward));
+			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(facing, kSitForward));
+
+			// Facing us, the legs hang in front of the seat. Moving toward an
+			// orthographic camera changes only what the card draws in front of.
+			constexpr float kSitTowardCamera = 0.8f; // tiles
+			if (g_camera.projection == CAMERA_ORTHOGRAPHIC
+				&& Vector3DotProduct(cameraVector, facing) > -0.1f)
+			{
+				finalPos = Vector3Add(finalPos,
+					Vector3Scale(Vector3Normalize(cameraAngle), kSitTowardCamera));
+			}
+		}
+	}
+
 	if (drawingUprightSheet)
 	{
 		// An upright walk-sheet card covers the back half of the shadow, so the
@@ -8185,8 +8352,12 @@ void U7Object::DrawMeshId()
 	Color idColor = MakeMeshOutlineIdColor(m_ID);
 	idColor.a = static_cast<unsigned char>(std::clamp(
 		static_cast<int>(std::lround(255.0f * fade)), 0, 255));
-	// Match InteractiveDraw → ShapeData::Draw (shape scale, not object m_Scaling).
-	m_shapeData->DrawMeshId(m_Pos, m_Angle, idColor);
+	// Match InteractiveDraw → ShapeData::Draw (shape scale times the Object
+	// Editor's instance scale, not object m_Scaling).
+	// The orrery's moons outline where they are drawn, on their orbits.
+	Vector3 drawPos = Vector3Add(m_Pos, m_instanceOffset);
+	OrreryMoonPosition(this, drawPos);
+	m_shapeData->DrawMeshId(drawPos, m_Angle, idColor, m_instanceScale, m_instanceYaw);
 }
 
 // Exult Schedule::wait. schedule_npcs does not move an NPC who is already waiting.
@@ -8886,7 +9057,19 @@ static bool TryStepOffSharedSquare(U7Object* unit)
 
 	const int tileX = (int)floorf(unit->m_Pos.x);
 	const int tileZ = (int)floorf(unit->m_Pos.z);
-	if (!g_pathfindingSystem->IsTileOccupiedByAnotherUnit(tileX, tileZ, unit->m_Pos.y, unit))
+	// Only step off for someone who means to stay here and got here first.
+	// Units passing through never push anyone, and a unit that was here first
+	// stays put while a newcomer finds another tile.
+	const U7Object* holder = g_pathfindingSystem->FindTileHolder(tileX, tileZ, unit->m_Pos.y, unit);
+	if (!holder)
+		return false;
+	if (unit->m_tileEnteredTime < holder->m_tileEnteredTime)
+		return false;
+	if (unit->m_tileEnteredTime == holder->m_tileEnteredTime && unit->m_ID < holder->m_ID)
+		return false;
+	// Still walking through this tile toward somewhere else: keep going.
+	if (unit->m_isMoving
+		&& ((int)floorf(unit->m_Dest.x) != tileX || (int)floorf(unit->m_Dest.z) != tileZ))
 		return false;
 
 	U7Object* focus = (unit->m_target > 0) ? GetObjectFromID(unit->m_target) : nullptr;
@@ -8969,6 +9152,16 @@ void U7Object::UpdateMovement()
 	// Pirates (and anyone else) already sharing a square walk off before the
 	// waypoint snap or an in-range hold can pin them there. Crow-fly cancel
 	// below must not drop this one-tile step.
+	{
+		const int tx = (int)floorf(m_Pos.x);
+		const int tz = (int)floorf(m_Pos.z);
+		if (tx != m_tileEnteredX || tz != m_tileEnteredZ)
+		{
+			m_tileEnteredX = tx;
+			m_tileEnteredZ = tz;
+			m_tileEnteredTime = GetTime();
+		}
+	}
 	const bool steppingOffShared = TryStepOffSharedSquare(this);
 
 	// Walk-to-use: close enough to operate → cancel pathfinding and fire.
@@ -9028,7 +9221,7 @@ void U7Object::UpdateMovement()
 			const int wpX = (int)floorf(wp.x);
 			const int wpZ = (int)floorf(wp.z);
 			const bool occupied = g_pathfindingSystem
-				&& g_pathfindingSystem->IsTileOccupiedByAnotherUnit(wpX, wpZ, m_Pos.y, this);
+				&& g_pathfindingSystem->IsTileOccupiedByAnotherUnit(wpX, wpZ, m_Pos.y, this, isLastWaypoint);
 			if (!occupied)
 			{
 				SetPos(wp);
@@ -9693,7 +9886,7 @@ void U7Object::UpdateHeldDoor()
 	{
 		for (int x = minX; x <= maxX; ++x)
 		{
-			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this))
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this, true))
 				return;
 		}
 	}
@@ -9764,7 +9957,9 @@ bool U7Object::UpdateNpcPathMovement()
 				return true;
 			}
 
-			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this))
+			const Vector3& lastWp = m_pathWaypoints.back();
+			const bool endsHere = nextTx == (int)floorf(lastWp.x) && nextTz == (int)floorf(lastWp.z);
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this, endsHere))
 			{
 				m_npcBlockedTime += dt;
 				if (m_npcBlockedTime < kNpcBlockedRepathSec)
@@ -9786,6 +9981,15 @@ bool U7Object::UpdateNpcPathMovement()
 					return true;
 				}
 				// Still blocked: walk through rather than deadlock in a doorway.
+				// Never through someone in a chair or bed: try another way, or stop.
+				if (g_pathfindingSystem->IsTileHeldBySeatedUnit(nextTx, nextTz, standY, this))
+				{
+					m_npcBlockedTime = 0.0f;
+					m_npcRepathedForBlock = false;
+					if (!RequestNpcRepath())
+						StopNpcWalk(true);
+					return true;
+				}
 			}
 
 			OpenDoorOnTile(nextTx, nextTz);
@@ -9967,6 +10171,12 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 	}
 
 	m_boundingBox = { boundingBoxAnchorPoint, Vector3Add(boundingBoxAnchorPoint, dims) };
+	// Object Editor offset moves what you see, so clicks follow it.
+	if (m_hasInstanceEdit && !characterCentered && !lyingFlatCharacter)
+	{
+		m_boundingBox.min = Vector3Add(m_boundingBox.min, m_instanceOffset);
+		m_boundingBox.max = Vector3Add(m_boundingBox.max, m_instanceOffset);
+	}
 
 	if (characterCentered)
 	{
@@ -10089,8 +10299,8 @@ const NpcActionTextures* U7Object::GetNpcActionTextures() const
 {
 	if (m_NPCData && m_NPCData->m_actionTextures.valid)
 		return &m_NPCData->m_actionTextures;
-	if (m_actionTextures.valid)
-		return &m_actionTextures;
+	if (m_monsterSprites && m_monsterSprites->actions.valid)
+		return &m_monsterSprites->actions;
 	return nullptr;
 }
 
@@ -10721,6 +10931,13 @@ void U7Object::SitOnObject(U7Object* chair)
 	// Keep NPC feet Y; chairs are ground furniture.
 	sitPos.y = m_Pos.y;
 	SetPos(sitPos);
+	// Face the way the chair does, not the way we walked up to it.
+	Vector3 facing;
+	if (GetSeatFacing(chair, facing))
+	{
+		m_Direction = facing;
+		m_Angle = float(((chair->m_Frame & 3) * 90 + 180) % 360);
+	}
 	SetOverrideFrame(GetSitFrameForFacing());
 }
 
