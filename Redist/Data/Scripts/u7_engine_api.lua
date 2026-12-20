@@ -845,6 +845,14 @@ function tour_spawn_monster(shape, x, z) end
 ---@param ... integer spell numbers
 function tour_fight(...) end
 
+---Release tour: light every unlit lamppost, candle, sconce and torch within
+---radius tiles of (x, z), as using each one would.
+---@param x number
+---@param z number
+---@param radius number tiles
+---@return integer count how many were lit
+function tour_light_all(x, z, radius) end
+
 ---Release tour: start an original (real-time) fight, already under way. The
 ---Avatar opens with the spell on the nearest enemy.
 ---@param spell_id? integer a spell number from spells.json

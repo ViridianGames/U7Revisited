@@ -30,9 +30,9 @@ local function fly(x, z, zoom, angle, seconds)
     wait(seconds)
 end
 
+-- Runs the clock from from_hour to to_hour over seconds while the camera moves.
 -- events, if given, is a list of { seconds, function } run on the way.
-local function fly_clock(x, z, zoom, angle, seconds, from_hour, to_hour, events)
-    camera_fly_to(x, z, zoom, angle, seconds)
+local function run_clock(seconds, from_hour, to_hour, events)
     local start = get_ticks()
     local elapsed = 0
     local next_event = 1
@@ -50,12 +50,28 @@ local function fly_clock(x, z, zoom, angle, seconds, from_hour, to_hour, events)
     set_time_of_day(to_hour % 24, 0)
 end
 
+local function fly_clock(x, z, zoom, angle, seconds, from_hour, to_hour, events)
+    camera_fly_to(x, z, zoom, angle, seconds)
+    run_clock(seconds, from_hour, to_hour, events)
+end
+
+-- One unbroken flight through several views, { x, z, zoom, angle } each: no
+-- slowing down at the ones on the way, only at the end.
+local function fly_path_clock(views, seconds, from_hour, to_hour, events)
+    local args = {}
+    for _, v in ipairs(views) do
+        for i = 1, 4 do args[#args + 1] = v[i] end
+    end
+    camera_fly_path(seconds, table.unpack(args))
+    run_clock(seconds, from_hour, to_hour, events)
+end
+
 -- The wait is a touch shorter than the fade: the engine drops the black as
 -- soon as a fade-out finishes.
 -- setup, if given, runs while the screen is black, after the clock is set.
 local function cut_to(x, z, zoom, angle, hour, setup)
     fade_out(1)
-    wait(0.9)
+    wait(1.05)   -- fully black before anything moves
     close_all_roofs()
     set_time_of_day(hour, 0)
     camera_fly_to(x, z, zoom, angle, 0)
@@ -130,9 +146,10 @@ local BLUE_BOAR_9PM = {
     { 27, 906, 1385, 16 },   -- Raymundo
 }
 
--- The Blue Boar's harpsichord and harp, found from Judith's seat beside them.
+-- The Blue Boar's harpsichord, found from Judith's seat beside it. (The harp,
+-- shape 745 with track 58, is left out.)
 -- Same calls as using them in play: the tune, and notes rising over them.
-local INSTRUMENTS = { { 689, 57 }, { 745, 58 } }   -- shape, music track
+local INSTRUMENTS = { { 689, 57 } }   -- shape, music track
 
 local function blue_boar_instruments()
     local judith = get_npc_object_id(40)
@@ -169,6 +186,19 @@ local function party_home()
     end
 end
 
+-- Wait until the Avatar is within a tile of (x, z), or `limit` seconds pass.
+local function wait_for_avatar(x, z, limit)
+    local id = get_npc_object_id(AVATAR)
+    local start = get_ticks()
+    while get_ticks() - start < limit do
+        local pos = get_object_position(id)
+        if pos and math.abs(pos[1] - x) <= 1 and math.abs(pos[3] - z) <= 1 then
+            return
+        end
+        wait(0.1)
+    end
+end
+
 -- Cast a spell (its number in spells.json), then wait. Mana is topped up.
 local function cast(seconds, spell, x, z)
     set_npc_property(AVATAR, 5, 100)
@@ -186,6 +216,9 @@ end
 --          on from the one before, so start should match where that one ended.
 --          (Played alone with ONLY_STOP, every stop cuts to its start.)
 --   play   the moves
+-- Where the push-in at the telescope ends: on its eyepiece.
+local EYEPIECE = { 2880, 1453 }
+
 local stops = {
     -- 1. Trinsic, morning: the opening shot.
     {
@@ -243,6 +276,8 @@ local stops = {
     {
         start = { 894, 1374, 20, 0, 21 },
         play = function()
+            close_roof(908, 1367)   -- or it rains inside the inn
+            clear_barks()           -- the inn's chatter goes with it
             fly_clock(892, 1702, 34, 0, 14, 21, 32, {
                 { 0.5, function() set_weather(2, 0, 2, true) end },   -- heavy rain, at once
                 { 3.5, lightning },
@@ -257,13 +292,18 @@ local stops = {
 
     -- 5. The whole world is open: one unbroken swoop from Paws, over Britain
     --    and Cove, then across the sea to Moonglow, the day passing on the
-    --    way, turning to come in on the observatory from the north-west.
+    --    way, turning to come in over the observatory from the north-west.
+    --    Every roof stays off from here to the telescope, so the swoop looks
+    --    into every building on the way.
     {
         start = { 894, 1715, 24, 0, 8 },
         play = function()
-            fly_clock(915, 1420, 36, 0, 6, 8, 10)        -- Britain
-            fly_clock(1640, 1290, 36, 90, 10, 10, 14)    -- Cove
-            fly_clock(2872, 1453, 26, 180, 12, 14, 19)   -- Moonglow
+            open_all_roofs(true)
+            fly_path_clock({
+                { 915, 1420, 36, 0 },      -- Britain
+                { 1640, 1290, 36, 90 },    -- Cove
+                { 2890, 1424, 26, 180 },   -- Moonglow: the observatory, orrery and all
+            }, 30, 8, 19)
         end,
     },
 
@@ -271,17 +311,19 @@ local stops = {
     --     picture fades, then the sky through the Avatar's eyes. The planets,
     --     stars and moons only show in first person.
     {
-        start = { 2872, 1453, 26, 180, 19 },
+        start = { 2890, 1424, 26, 180, 19 },
         play = function()
-            -- Early evening, sun still up: seen from the north-west so the
-            -- observatory isn't in the way. Drift slowly for a few seconds so
-            -- the viewer takes in the telescope, then push in and fade.
+            open_all_roofs(true)   -- already on in the full tour
+            -- Early evening, sun still up: from the open observatory, glide
+            -- over to the telescope slowly enough to take it in, then push in
+            -- on the eyepiece and fade.
             camera_fly_to(2872, 1452, 22, 180, 4)
             wait(4)
-            camera_fly_to(2872, 1451, 8, 180, 4)
+            camera_fly_to(EYEPIECE[1], EYEPIECE[2], 8, 180, 4)
             wait(1)
             fade_out(3)
-            wait(2.9)
+            wait(3.05)
+            open_all_roofs(false)
             -- Night falls under the black.
             set_time_of_day(4, 0)
             -- Under the black: stand the Avatar on the east side of the
@@ -293,9 +335,12 @@ local stops = {
             tour_first_person_look(345, 20, 0, 12)
             wait(0.5)
             fade_in(1.5)
-            -- Drift up through the planets.
+            -- Drift up through the planets, a shooting star crossing the
+            -- view left to right a few seconds in.
             tour_first_person_look(325, 40, 11)
-            wait(12)
+            wait(4)
+            tour_shooting_star(-25, 14, 45, 12, 1.6)
+            wait(8)
         end,
     },
 
@@ -306,8 +351,9 @@ local stops = {
             place_party(2216, 1671)
             camera_follow_npc(AVATAR, 22, 0, 2)
             wait(2)
-            set_npc_dest(AVATAR, 2238, 0, 1662)
-            wait(2.5)
+            set_npc_dest(AVATAR, 2228, 0, 1671)
+            wait_for_avatar(2228, 1671, 6)
+            wait(1)   -- a moment to take in the horror of the room
             -- Just inside the room: original combat, the Avatar opening with
             -- Energy Mist.
             tour_fight_original(60)
@@ -342,8 +388,11 @@ local stops = {
 
     -- 9. Finale at the castle gate: fireworks either side, then fade out.
     {
-        start = { 937, 1240, 28, 0, 22 }, cut = true,
-        setup = party_home,   -- up from the dragon's lair
+        start = { 937, 1240, 28, 0, 21 }, cut = true,   -- dusk: lamps lit, sky not yet black
+        setup = function()
+            party_home()                      -- up from the dragon's lair
+            tour_light_all(937, 1240, 30)     -- every lamp and candle round the gate
+        end,
         play = function()
             camera_fly_to(937, 1236, 24, 0, 16)
             wait(1)
@@ -358,7 +407,8 @@ local stops = {
                 set_off_firework(right[1], right[2], 0)
                 wait(0.6)
             end
-            wait(3.5)
+            wait(3.3)   -- the push-in finishes here
+            wait(5)     -- hold on the gate for the wrap-up
             fade_out(2)
             wait(1.9)
         end,

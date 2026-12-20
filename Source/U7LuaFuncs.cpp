@@ -889,6 +889,48 @@ static int LuaSetObjectShape(lua_State *L)
     return 0;
 }
 
+// tour_light_all(x, z, radius) -> count. Lights every unlit lamppost, candle,
+// sconce and torch within radius tiles of (x, z), as using each one would.
+static int LuaTourLightAll(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float z = (float)luaL_checknumber(L, 2);
+    const float radius = (float)luaL_checknumber(L, 3);
+    // Unlit shape -> lit shape (the lit ones are TFA light sources).
+    static const std::pair<int, int> kLights[] = {
+        { 889, 526 },   // lamppost
+        { 336, 338 },   // candle
+        { 481, 435 },   // sconce
+        { 595, 701 },   // torch
+    };
+    std::vector<std::pair<int, int>> toLight;
+    const int c0x = std::max(0, (int)((x - radius) / 16.0f)), c1x = std::min(191, (int)((x + radius) / 16.0f));
+    const int c0z = std::max(0, (int)((z - radius) / 16.0f)), c1z = std::min(191, (int)((z + radius) / 16.0f));
+    for (int cx = c0x; cx <= c1x; ++cx)
+        for (int cz = c0z; cz <= c1z; ++cz)
+            for (U7Object* object : g_chunkObjectMap[cx][cz])
+            {
+                if (!object || object->m_isContained || object->GetIsDead())
+                    continue;
+                if (std::fabs(object->m_Pos.x - x) > radius || std::fabs(object->m_Pos.z - z) > radius)
+                    continue;
+                for (const auto& [unlit, lit] : kLights)
+                    if (object->m_ObjectType == unlit)
+                        toLight.push_back({ (int)object->m_ID, lit });
+            }
+    // Same path as set_object_shape (animation, pathfinding refresh).
+    for (const auto& [id, lit] : toLight)
+    {
+        lua_settop(L, 0);
+        lua_pushinteger(L, id);
+        lua_pushinteger(L, lit);
+        LuaSetObjectShape(L);
+    }
+    lua_settop(L, 0);
+    lua_pushinteger(L, (lua_Integer)toLight.size());
+    return 1;
+}
+
 // Opcode 0011
 static int LuaGetObjectShape(lua_State *L)
 {
@@ -2653,6 +2695,44 @@ static int LuaCameraFlyTo(lua_State *L)
     return 0;
 }
 
+// camera_fly_path(seconds, x, z, zoom, angle, x, z, zoom, angle, ...)
+// One flight through each view in turn: eases out of the current view and into
+// the last, at an even speed in between, without stopping on the way. Returns
+// at once, like camera_fly_to.
+static int LuaCameraFlyPath(lua_State *L)
+{
+    const float seconds = (float)luaL_checknumber(L, 1);
+    std::vector<CameraPathKey> keys;
+    for (int i = 2; i + 3 <= lua_gettop(L); i += 4)
+    {
+        CameraPathKey key;
+        key.target = Vector3{ std::clamp((float)luaL_checknumber(L, i), 0.0f, 3071.0f), 0.0f,
+                              std::clamp((float)luaL_checknumber(L, i + 1), 0.0f, 3071.0f) };
+        key.distance = std::clamp((float)luaL_checknumber(L, i + 2), 8.0f, 80.0f);
+        key.rotation = (float)luaL_checknumber(L, i + 3) * DEG2RAD;
+        keys.push_back(key);
+    }
+    StartCameraPath(keys, seconds);
+    return 0;
+}
+
+// clear_barks() - takes every spoken line off the screen now.
+static int LuaClearBarks(lua_State *L)
+{
+    (void)L;
+    if (g_mainState)
+        g_mainState->ClearBarks();
+    return 0;
+}
+
+// open_all_roofs(on) - every building shows its ground floor while on (the
+// release tour turns it off at the end).
+static int LuaOpenAllRoofs(lua_State *L)
+{
+    g_allRoofsOpen = lua_toboolean(L, 1) != 0;
+    return 0;
+}
+
 // camera_follow_npc(npc_id, zoom, angle, seconds)
 // Moves to an NPC like camera_fly_to, then stays with them until the next move.
 static int LuaCameraFollowNpc(lua_State *L)
@@ -2797,6 +2877,39 @@ static int LuaTourFirstPersonLook(lua_State *L)
 {
     TourFirstPersonLook((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3),
                         (float)luaL_optnumber(L, 4, -1.0));
+    return 0;
+}
+
+// tour_shooting_star(right, up, across, down, seconds) - a shooting star in the
+// current view: it starts `right` and `up` degrees from the centre of the
+// view and crosses `across` degrees to the right (negative: to the left),
+// falling `down` degrees, over `seconds`.
+static int LuaTourShootingStar(lua_State *L)
+{
+    if (!g_WeatherSystem)
+        return 0;
+    const float right = (float)luaL_checknumber(L, 1) * DEG2RAD;
+    const float up = (float)luaL_checknumber(L, 2) * DEG2RAD;
+    const float across = (float)luaL_checknumber(L, 3) * DEG2RAD;
+    const float down = (float)luaL_checknumber(L, 4) * DEG2RAD;
+    const float seconds = (float)luaL_checknumber(L, 5);
+    Vector3 forward = Vector3Subtract(g_camera.target, g_camera.position);
+    if (Vector3LengthSqr(forward) < 1.0e-6f || seconds <= 0.0f)
+        return 0;
+    forward = Vector3Normalize(forward);
+    Vector3 rightV = Vector3CrossProduct(forward, Vector3{ 0.0f, 1.0f, 0.0f });
+    if (Vector3LengthSqr(rightV) < 1.0e-6f)
+        return 0;
+    rightV = Vector3Normalize(rightV);
+    const Vector3 upV = Vector3CrossProduct(rightV, forward);
+    auto look = [&](float r, float u) {
+        return Vector3Normalize(Vector3Add(forward,
+            Vector3Add(Vector3Scale(rightV, std::tan(r)), Vector3Scale(upV, std::tan(u)))));
+    };
+    const Vector3 from = look(right, up);
+    const Vector3 to = look(right + across, up - down);
+    const float angle = std::acos(std::clamp(Vector3DotProduct(from, to), -1.0f, 1.0f)) * RAD2DEG;
+    g_WeatherSystem->LaunchShootingStar(from, Vector3Subtract(to, from), angle / seconds, seconds);
     return 0;
 }
 
@@ -8218,15 +8331,20 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "set_off_firework", LuaSetOffFirework);
     g_ScriptingSystem->RegisterScriptFunction( "tour_spawn_monster", LuaTourSpawnMonster);
     g_ScriptingSystem->RegisterScriptFunction( "tour_fight", LuaTourFight);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_light_all", LuaTourLightAll);
     g_ScriptingSystem->RegisterScriptFunction( "tour_fight_original", LuaTourFightOriginal);
     g_ScriptingSystem->RegisterScriptFunction( "tour_stop_fight", LuaTourStopFight);
     g_ScriptingSystem->RegisterScriptFunction( "tour_first_person", LuaTourFirstPerson);
     g_ScriptingSystem->RegisterScriptFunction( "tour_first_person_look", LuaTourFirstPersonLook);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_shooting_star", LuaTourShootingStar);
     g_ScriptingSystem->RegisterScriptFunction( "tour_enemies_left", LuaTourEnemiesLeft);
     g_ScriptingSystem->RegisterScriptFunction( "tour_cast", LuaTourCast);
     g_ScriptingSystem->RegisterScriptFunction( "open_roof", LuaOpenRoof);
     g_ScriptingSystem->RegisterScriptFunction( "close_roof", LuaCloseRoof);
     g_ScriptingSystem->RegisterScriptFunction( "close_all_roofs", LuaCloseAllRoofs);
+    g_ScriptingSystem->RegisterScriptFunction( "camera_fly_path", LuaCameraFlyPath);
+    g_ScriptingSystem->RegisterScriptFunction( "open_all_roofs", LuaOpenAllRoofs);
+    g_ScriptingSystem->RegisterScriptFunction( "clear_barks", LuaClearBarks);
     g_ScriptingSystem->RegisterScriptFunction( "show_ui_elements", LuaShowUIElements);
     g_ScriptingSystem->RegisterScriptFunction( "hide_ui_elements", LuaHideUIElements);
 

@@ -105,9 +105,10 @@ local function spot_near(obj_id, shape_hint)
     if not pos then
         return nil
     end
-    -- Prefer a free adjacent tile; fall back to a slight offset.
+    -- The thread goes just south of the wheel, as in the original, where the
+    -- camera sees it.
     local offsets = {
-        {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1},
+        {0, 1}, {1, 0}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1},
     }
     for i = 1, #offsets do
         local ox, oz = offsets[i][1], offsets[i][2]
@@ -249,15 +250,22 @@ function activity_sew(npc_id)
         -- Create spindle of thread next to the wheel and pick it up
         ----------------------------------------------------------------
         elseif state == "get_thread" then
-            stand_up(npc_id)
             local wheel = find_closest(npc_id, SPINWHEEL, 12)
             if not wheel then
+                stand_up(npc_id)
                 state = "get_wool"
             else
+                -- The thread comes off the wheel while she is still seated,
+                -- and sits there a moment before she gets up for it, so it
+                -- can be seen.
                 local sx, sy, sz = spot_near(wheel)
                 if sx then
                     spindle = place_object_at(SPINDLE, math.random(0, 9), sx, sy, sz, QUAL_OURS)
                 end
+                if valid_id(spindle) and object_exists(spindle) then
+                    wait(1.0)
+                end
+                stand_up(npc_id)
                 if valid_id(spindle) and object_exists(spindle) then
                     walk_to_object(npc_id, spindle, 1.2)
                     face_npc(npc_id, spindle)

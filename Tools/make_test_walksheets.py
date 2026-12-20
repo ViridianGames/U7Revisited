@@ -17,6 +17,13 @@ Sheet layout (what LoadCharacterSheet in the engine expects):
   Art with other frame counts can say so in <sheet>.txt beside the PNG, one
   "<animation> <frames>" per line in column order.
 
+Beside each sheet, <sheet>.hot records, for every cell made from an original
+frame, that frame and where its hotspot landed, so the engine can put a held
+weapon in the hand (WIHH.DAT offsets are relative to the hotspot):
+  <column> <row> <frame> <mirrored 0/1> <hotspot x> <hotspot y> <turn> <scale>
+in sheet-cell pixels from the cell's top-left; turn is the degrees the art was
+rotated, anticlockwise on screen.
+
 The original art has only north and south facings; the engine mirrors them
 for the other directions. The rows here copy that mapping
 (FillActionAllDirs in NpcAnimation.cpp) so a sheet shows what the game
@@ -239,12 +246,12 @@ def widen(im, hot, factor):
     return wide.convert("RGBA"), (hot[0] * wide.width / im.width, hot[1])
 
 
-def pose_image(shapes, palette, shape, base, pose):
+def pose_image(shapes, palette, shape, base, pose, with_frame=False):
     """Same fallback order as SourceFrameForPose."""
     for frame in (base + pose, base + VISIBLE_POSE[pose], base, 0):
         got = frame_image(shapes, palette, shape, frame)
         if got is not None:
-            return got
+            return (got[0], got[1], frame) if with_frame else got
     return None
 
 
@@ -304,9 +311,9 @@ def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
     for base, mirrored in ROWS:
         row = []
         for pose in poses:
-            got = pose_image(shapes, palette, shape, base, pose)
+            got = pose_image(shapes, palette, shape, base, pose, with_frame=True)
             if got is not None:
-                im, (hx, hy) = got
+                im, (hx, hy), frame = got
                 if mirrored:
                     im = im.transpose(Image.FLIP_LEFT_RIGHT)
                     hx = im.width - hx
@@ -314,8 +321,11 @@ def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
                 # frame, which takes the standing turn.
                 own = frame_image(shapes, palette, shape, base + pose) is not None
                 pair = turn if own else DEFAULT_TURN
-                im, hot = tilt(im, (hx, hy), mirrored, scale, pair[0] if base == 0 else pair[1])
-                got = widen(im, hot, width)
+                t = pair[0] if base == 0 else pair[1]
+                im, hot = tilt(im, (hx, hy), mirrored, scale, t)
+                im, hot = widen(im, hot, width)
+                # The turn as tilt() applies it: anticlockwise on screen.
+                got = (im, hot, (frame, mirrored, t if mirrored else -t))
             row.append(got)
         cells.append(row)
     return cells
@@ -330,6 +340,13 @@ def band_x(im, top):
     return sum(xs) / len(xs) if xs else im.width / 2
 
 
+def cell_hot(col, row, x, y, got):
+    """(col, row, frame, mirrored, hotspot x, hotspot y, turn) for <sheet>.hot:
+    the frame placed with its top-left at (x, y) in its cell."""
+    im, hot, (frame, mirrored, turn) = got
+    return (col, row, frame, mirrored, x + hot[0], y + hot[1], turn)
+
+
 def make_action_sheet(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
     """An action other than walking (and a four-legged creature's walk too).
     The feet stay planted, so every frame sits on the cell bottom (the ground
@@ -338,7 +355,8 @@ def make_action_sheet(shapes, palette, shape, scale, width, poses, turn=DEFAULT_
     person's walk does, fails here: in a swing the top of the frame is the
     raised arm."""
     if shape in QUADRUPEDS:
-        return layout_hotspot(build_two_way_cells(shapes, palette, shape, scale, width, poses), poses)
+        # No hand positions: four-legged creatures hold no weapons.
+        return layout_hotspot(build_two_way_cells(shapes, palette, shape, scale, width, poses), poses), []
     return layout_planted(build_cells(shapes, palette, shape, scale, width, poses, turn), poses)
 
 
@@ -347,7 +365,7 @@ def layout_planted(cells, poses):
     on its feet (see make_action_sheet)."""
     present = [g for row in cells for g in row if g is not None]
     if not present:
-        return None
+        return None, []
 
     side_h = max(g[0].height for g in present)
     half = 0.0
@@ -368,6 +386,7 @@ def layout_planted(cells, poses):
     side = int(math.ceil(max(side_h, 2 * half))) + 2
 
     sheet = Image.new("RGBA", (side * len(poses), side * len(ROWS)), (0, 0, 0, 0))
+    hots = []
     for r, (row, shift) in enumerate(zip(cells, anchors)):
         if shift is None:
             continue
@@ -378,7 +397,8 @@ def layout_planted(cells, poses):
             im = g[0]
             x = c * side + int(round(anchor_x - band_x(im, top=False)))
             sheet.alpha_composite(im, (x, r * side + side - im.height))
-    return sheet
+            hots.append(cell_hot(c, r, x - c * side, side - im.height, g))
+    return sheet, hots
 
 
 def make_sheet(shapes, palette, shape, scale, width):
@@ -388,7 +408,7 @@ def make_sheet(shapes, palette, shape, scale, width):
     cells = build_cells(shapes, palette, shape, scale, width, WALK_POSES)
     present = [g for row in cells for g in row if g is not None]
     if not present:
-        return None
+        return None, []
 
     # Line the frames up by the head, not the feet. Rotated, a stride reaches
     # down the screen (in the oblique view the leading foot is nearer the
@@ -430,6 +450,7 @@ def make_sheet(shapes, palette, shape, scale, width):
     side = int(math.ceil(max(side_h, 2 * half))) + 2
 
     sheet = Image.new("RGBA", (side * len(WALK_POSES), side * len(ROWS)), (0, 0, 0, 0))
+    hots = []
     for r, (row, inf) in enumerate(zip(cells, info)):
         if inf is None:
             continue
@@ -446,7 +467,8 @@ def make_sheet(shapes, palette, shape, scale, width):
                 im = im.crop((0, 0, im.width, keep))
             x = c * side + int(round(anchor_x - head_x(im)))
             sheet.alpha_composite(im, (x, r * side + head_y))
-    return sheet
+            hots.append(cell_hot(c, r, x - c * side, head_y, g))
+    return sheet, hots
 
 
 # Monsters drawn like people (leaning figures with the same pose frames), so
@@ -604,44 +626,62 @@ def save_sheet(im, path):
     im.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(path, optimize=True)
 
 
-def combine_strips(strips):
+def combine_strips(strips, strip_hots):
     """Lay strip sheets side by side in one character sheet. Every cell takes the
     largest strip's cell size; smaller cells sit centred on the bottom, so the
-    ground line and the pixel scale (the engine's kSheetPixelsPerTile) hold."""
+    ground line and the pixel scale (the engine's kSheetPixelsPerTile) hold.
+    The hotspot records move with their cells."""
     side = max(im.height // len(ROWS) for im in strips)
     columns = sum(im.width // (im.height // len(ROWS)) for im in strips)
     sheet = Image.new("RGBA", (columns * side, side * len(ROWS)), (0, 0, 0, 0))
+    hots = []
     x0 = 0
-    for im in strips:
+    for im, strip in zip(strips, strip_hots):
         cell = im.height // len(ROWS)
         for c in range(im.width // cell):
             for r in range(len(ROWS)):
                 src = im.crop((c * cell, r * cell, (c + 1) * cell, (r + 1) * cell))
                 sheet.alpha_composite(src, (x0 + c * side + (side - cell) // 2, r * side + side - cell))
+        for (col, row, frame, mirrored, hx, hy, turn) in strip:
+            hots.append((x0 // side + col, row, frame, mirrored,
+                         hx + (side - cell) // 2, hy + side - cell, turn))
         x0 += (im.width // cell) * side
-    return sheet
+    return sheet, hots
+
+
+def save_hots(hots, scale, path):
+    """<sheet>.hot: see the notes at the top of this file."""
+    with open(path, "w") as f:
+        f.write("# col row frame mirrored hotspot_x hotspot_y turn scale"
+                " (Tools/make_test_walksheets.py)\n")
+        for (col, row, frame, mirrored, hx, hy, turn) in sorted(hots, key=lambda h: (h[1], h[0])):
+            f.write("%d %d %d %d %.2f %.2f %g %d\n" % (col, row, frame, int(mirrored), hx, hy, turn, scale))
 
 
 def write_sheets(shapes, palette, stem, shape, label, args):
     """One character sheet: the walk strip, then each action's strip in the
     engine's default layout order (walk 4, ready 1, attack1h 4, attack2h 4,
     shoot 2, cast 1, kneel 1, sit 1, up 1, out 1)."""
-    walk = make_sheet(shapes, palette, shape, args.scale, args.widen)
+    walk, walk_hots = make_sheet(shapes, palette, shape, args.scale, args.widen)
     if walk is None:
         print("skip %s: shape %d has no walk frames" % (label, shape))
         return False
     strips = [walk]
+    strip_hots = [walk_hots]
     if not args.walk_only:
         for suffix, poses in ACTIONS.items():
-            act = make_action_sheet(shapes, palette, shape, args.scale, args.widen, poses,
-                                    turn=SHAPE_TURN.get((shape, suffix), TURN.get(suffix, DEFAULT_TURN)))
+            act, act_hots = make_action_sheet(shapes, palette, shape, args.scale, args.widen, poses,
+                                              turn=SHAPE_TURN.get((shape, suffix), TURN.get(suffix, DEFAULT_TURN)))
             if act is None:
                 # Keep the columns where the engine expects them.
                 cell = walk.height // len(ROWS)
                 act = Image.new("RGBA", (cell * len(poses), walk.height), (0, 0, 0, 0))
+                act_hots = []
             strips.append(act)
-    sheet = combine_strips(strips)
+            strip_hots.append(act_hots)
+    sheet, hots = combine_strips(strips, strip_hots)
     save_sheet(sheet, os.path.join(args.out, stem + ".png"))
+    save_hots(hots, args.scale, os.path.join(args.out, stem + ".hot"))
     print("%-28s shape %4d -> %s.png (%dx%d)" % (label, shape, stem, sheet.width, sheet.height))
     return True
 

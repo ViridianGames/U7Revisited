@@ -8317,13 +8317,20 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	ApplyFirstPersonViewFade(lighting, m_Pos);
 	ApplyInvisibilityGhostTint(lighting);
 
+	// Seen from behind, the weapon is held out in front of the figure: drawn
+	// first and a hair farther back, so the body covers what it should.
+	DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, true);
 	DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
 		Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
+	const bool heldDrawn = DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, false);
 	EndShaderMode();
 
-	// Casting glow outside alphaDiscard: 859 frames are tiny; linear filter + 0.5
-	// alpha cutoff was discarding almost every stretched sample.
-	DrawCastingFramesOverlay(finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting);
+	// The casting glow normally goes in the hand above. Figures without hand
+	// points for the pose fall back to the old free-standing glow, drawn
+	// outside alphaDiscard: 859 frames are tiny, and linear filter + 0.5 alpha
+	// cutoff was discarding almost every stretched sample.
+	if (!heldDrawn)
+		DrawCastingFramesOverlay(finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting);
 }
 
 void U7Object::CustomMeshDraw(Color color)
@@ -11498,6 +11505,256 @@ void U7Object::DisplayCastingFrames()
 void U7Object::HideCastingFrames()
 {
 	m_castingMode = CastingMode::NotCasting;
+}
+
+// Held weapons (DrawHeldWeapon). The original pictures are one pixel wide in
+// places; turned 45 degrees on the GPU their diagonal steps touch only at the
+// corners and the blade breaks into dots. So each picture is baked once per
+// angle: Scale2x twice (smooths the steps into solid diagonals), then turned
+// with bilinear sampling on premultiplied alpha.
+static constexpr int kHeldWeaponBake = 4;
+
+struct HeldWeaponPicture
+{
+	Texture texture{};
+	int sourceWidth = 0;   // the original picture, in its own pixels
+	int sourceHeight = 0;
+};
+
+static Image Scale2xImage(const Image& src)
+{
+	const int w = src.width, h = src.height;
+	Image out = GenImageColor(w * 2, h * 2, BLANK);
+	const Color* in = static_cast<const Color*>(src.data);
+	Color* o = static_cast<Color*>(out.data);
+	// Near colours count as the same: blades are shaded pixel to pixel, and
+	// exact Scale2x would leave their steps touching only at the corners.
+	auto same = [](Color a, Color b) {
+		const bool oa = a.a >= 128, ob = b.a >= 128;
+		if (oa != ob)
+			return false;
+		if (!oa)
+			return true;
+		return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b) < 200;
+	};
+	auto at = [&](int x, int y) { return in[std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1)]; };
+	for (int y = 0; y < h; ++y)
+	{
+		for (int x = 0; x < w; ++x)
+		{
+			const Color p = at(x, y);
+			const Color a = (y > 0) ? at(x, y - 1) : BLANK;
+			const Color b = (x < w - 1) ? at(x + 1, y) : BLANK;
+			const Color c = (x > 0) ? at(x - 1, y) : BLANK;
+			const Color d = (y < h - 1) ? at(x, y + 1) : BLANK;
+			Color e0 = p, e1 = p, e2 = p, e3 = p;
+			if (!same(c, b) && !same(a, d))
+			{
+				if (same(c, a)) e0 = c;
+				if (same(a, b)) e1 = b;
+				if (same(d, c)) e2 = c;
+				if (same(b, d)) e3 = d;
+			}
+			o[(y * 2) * (w * 2) + x * 2] = e0;
+			o[(y * 2) * (w * 2) + x * 2 + 1] = e1;
+			o[(y * 2 + 1) * (w * 2) + x * 2] = e2;
+			o[(y * 2 + 1) * (w * 2) + x * 2 + 1] = e3;
+		}
+	}
+	return out;
+}
+
+// Turn anticlockwise on screen (image y down) about the centre, growing the
+// picture to fit.
+static Image TurnImage(const Image& src, float degrees)
+{
+	const float t = degrees * DEG2RAD;
+	const float c = std::cos(t), s = std::sin(t);
+	const int w = src.width, h = src.height;
+	const int ow = static_cast<int>(std::ceil(std::fabs(w * c) + std::fabs(h * s))) + 2;
+	const int oh = static_cast<int>(std::ceil(std::fabs(w * s) + std::fabs(h * c))) + 2;
+	Image out = GenImageColor(ow, oh, BLANK);
+	const Color* in = static_cast<const Color*>(src.data);
+	Color* o = static_cast<Color*>(out.data);
+	const float scx = w * 0.5f, scy = h * 0.5f, dcx = ow * 0.5f, dcy = oh * 0.5f;
+	for (int y = 0; y < oh; ++y)
+	{
+		for (int x = 0; x < ow; ++x)
+		{
+			// Inverse of x' = x c + y s, y' = -x s + y c.
+			const float dx = x + 0.5f - dcx, dy = y + 0.5f - dcy;
+			const float sx = dx * c - dy * s + scx - 0.5f;
+			const float sy = dx * s + dy * c + scy - 0.5f;
+			const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+			const float fx = sx - x0, fy = sy - y0;
+			float acc[4] = { 0, 0, 0, 0 };
+			for (int k = 0; k < 4; ++k)
+			{
+				const int xx = x0 + (k & 1), yy = y0 + (k >> 1);
+				if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+					continue;
+				const float wgt = ((k & 1) ? fx : 1.0f - fx) * ((k >> 1) ? fy : 1.0f - fy);
+				const Color p = in[yy * w + xx];
+				const float a = p.a / 255.0f * wgt;
+				acc[0] += p.r * a; acc[1] += p.g * a; acc[2] += p.b * a; acc[3] += a;
+			}
+			if (acc[3] <= 0.0f)
+				continue;
+			o[y * ow + x] = Color{
+				static_cast<unsigned char>(std::clamp(acc[0] / acc[3], 0.0f, 255.0f)),
+				static_cast<unsigned char>(std::clamp(acc[1] / acc[3], 0.0f, 255.0f)),
+				static_cast<unsigned char>(std::clamp(acc[2] / acc[3], 0.0f, 255.0f)),
+				static_cast<unsigned char>(std::clamp(acc[3] * 255.0f, 0.0f, 255.0f)) };
+		}
+	}
+	return out;
+}
+
+static const HeldWeaponPicture* GetHeldWeaponPicture(int shape, int frame, bool mirrored, float degrees)
+{
+	static std::unordered_map<long long, HeldWeaponPicture> s_pictures;
+	int angle = static_cast<int>(std::lround(degrees)) % 360;
+	if (angle < 0)
+		angle += 360;
+	const long long key = ((static_cast<long long>(shape) * 64 + frame) * 2 + (mirrored ? 1 : 0)) * 360 + angle;
+	auto it = s_pictures.find(key);
+	if (it != s_pictures.end())
+		return it->second.texture.id != 0 ? &it->second : nullptr;
+
+	HeldWeaponPicture& picture = s_pictures[key];
+	const ShapeData& data = g_shapeTable[shape][frame];
+	if (!data.m_texture)
+		return nullptr;
+	Image source = (data.m_texture->m_Image.data != nullptr)
+		? ImageCopy(data.m_texture->m_Image)
+		: LoadImageFromTexture(data.m_texture->m_Texture);
+	if (source.data == nullptr || source.width <= 0 || source.height <= 0)
+		return nullptr;
+	ImageFormat(&source, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+	picture.sourceWidth = source.width;
+	picture.sourceHeight = source.height;
+	if (mirrored)
+		ImageFlipHorizontal(&source);
+	Image twice = Scale2xImage(source);
+	Image big = Scale2xImage(twice);   // kHeldWeaponBake = 4
+	Image turned = TurnImage(big, static_cast<float>(angle));
+	picture.texture = LoadTextureFromImage(turned);
+	SetTextureFilter(picture.texture, TEXTURE_FILTER_BILINEAR);
+	UnloadImage(source);
+	UnloadImage(twice);
+	UnloadImage(big);
+	UnloadImage(turned);
+	return picture.texture.id != 0 ? &picture : nullptr;
+}
+
+bool U7Object::DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 cardDims, float cardRotation, Color lighting, bool behindPass)
+{
+	// Exult draws the weapon from the hand point of the figure's frame and the
+	// grip point of the weapon's in-hand frame (WIHH.DAT), both relative to
+	// their frames' hotspots. While a spell is cast, the casting glow (shape
+	// 859) takes the weapon's place and goes through the same placement.
+	if (!body || IsDeathStatus())
+		return false;
+	const SpriteFrameInfo* figure = FindSpriteFrameInfo(body);
+	if (!figure || figure->frame < 0 || figure->frame >= 32)
+		return false;
+	const bool casting = m_castingMode == CastingMode::ShowCastingFrames;
+	// Frames 0-15 show the figure's back (behindPass: see DrawWalkBillboard).
+	// The spell glow is the point of the moment, so it always goes in front.
+	if (((figure->frame < 16) && !casting) != behindPass)
+		return false;
+	int weaponShape = -1;
+	if (casting)
+		weaponShape = (m_castingShape > 0 && m_castingShape < 1024) ? m_castingShape : 859;
+	else if (U7Object* weapon = GetEquippedWeapon(this))
+		weaponShape = weapon->m_ObjectType;
+	if (weaponShape < 0 || weaponShape >= 1024)
+		return false;
+
+	// Exult's frame table: in hand, or pointing north / east / south mid-swing,
+	// or the casting frames' up and out.
+	int weaponFrame = 1;
+	switch (figure->frame)
+	{
+	case 4: case 7: case 22: case 25: weaponFrame = 4; break;
+	case 5: case 8: case 21: case 24: weaponFrame = 3; break;
+	case 6: case 9: case 20: case 23: weaponFrame = 2; break;
+	case 14: case 30: weaponFrame = 5; break;
+	case 15:          weaponFrame = 6; break;
+	case 31:          weaponFrame = 7; break;
+	default: break;
+	}
+
+	int handX = 0, handY = 0, gripX = 0, gripY = 0;
+	if (!GetWeaponInHandOffset(m_ObjectType, figure->frame, handX, handY)
+		|| !GetWeaponInHandOffset(weaponShape, weaponFrame, gripX, gripY))
+		return false;   // lying down, or not a weapon drawn in the hand
+	ShapeData& weaponData = g_shapeTable[weaponShape][weaponFrame];
+	if (!weaponData.m_texture || weaponData.m_texture->m_Texture.id == 0)
+		return false;
+
+	// The weapon picture, mirrored and turned to match the figure, baked
+	// smooth at kHeldWeaponBake times its size (see BakeHeldWeapon).
+	const float turnTotal = figure->turnDegrees + cardRotation;
+	const HeldWeaponPicture* picture = GetHeldWeaponPicture(weaponShape, weaponFrame, figure->mirrored, turnTotal);
+	if (!picture)
+		return false;
+
+	// In original frame pixels: the weapon's hotspot from the figure's, and the
+	// weapon picture's centre from its own hotspot.
+	float offX = static_cast<float>(gripX - handX);
+	float offY = static_cast<float>(gripY - handY);
+	float centreX = picture->sourceWidth * 0.5f - (weaponData.m_xleft + 0.5f);
+	const float centreY = picture->sourceHeight * 0.5f - (weaponData.m_yabove + 0.5f);
+	if (figure->mirrored)
+	{
+		offX = -offX;
+		centreX = -centreX;
+	}
+
+	// Into the body texture: turned and scaled as the art was (image y down,
+	// turn anticlockwise on screen), from the figure's hotspot there.
+	const float turn = figure->turnDegrees * DEG2RAD;
+	const float ct = std::cos(turn), st = std::sin(turn);
+	auto toTexture = [&](float x, float y) {
+		return Vector2{ (x * ct + y * st) * figure->scale, (-x * st + y * ct) * figure->scale };
+	};
+	const Vector2 off = toTexture(offX, offY);
+	const Vector2 centre = toTexture(centreX, centreY);
+	const float px = figure->hotX + off.x + centre.x;
+	const float py = figure->hotY + off.y + centre.y;
+
+	// Texture pixels to the card, then the card's own turn (raylib turns
+	// billboards anticlockwise on screen for positive angles). raylib 5.0's
+	// DrawBillboardPro draws size.x times the picture's width/height, so the
+	// card is cardDims.x * width/height wide.
+	const float perPxX = cardDims.x / static_cast<float>(body->height);
+	const float perPxY = cardDims.y / static_cast<float>(body->height);
+	const float lx = (px - body->width * 0.5f) * perPxX;
+	const float ly = (body->height * 0.5f - py) * perPxY;
+	const float cr = cardRotation * DEG2RAD;
+	const float rx = lx * std::cos(cr) - ly * std::sin(cr);
+	const float ry = lx * std::sin(cr) + ly * std::cos(cr);
+
+	const Matrix view = GetCameraMatrix(g_camera);
+	const Vector3 right = Vector3Normalize(Vector3{ view.m0, view.m4, view.m8 });
+	Vector3 pos = Vector3Add(cardCenter, Vector3Add(Vector3Scale(right, rx), Vector3{ 0.0f, ry, 0.0f }));
+	// A hair in front of the figure (behind it, seen from behind) so the two
+	// cards don't fight.
+	Vector3 toCamera = Vector3Subtract(g_camera.position, g_camera.target);
+	if (Vector3LengthSqr(toCamera) > 1e-6f)
+		pos = Vector3Add(pos, Vector3Scale(Vector3Normalize(toCamera), behindPass ? -0.05f : 0.05f));
+
+	// Already turned: drawn square to the screen. size.x is divided by the
+	// picture's width/height to undo raylib's stretch.
+	const Texture& tex = picture->texture;
+	const float pixels = figure->scale / static_cast<float>(kHeldWeaponBake);
+	const float wantW = tex.width * pixels * perPxX;
+	const float wantH = tex.height * pixels * perPxY;
+	const Vector2 size{ wantW * static_cast<float>(tex.height) / static_cast<float>(tex.width), wantH };
+	DrawBillboardPro(g_camera, tex, Rectangle{ 0, 0, float(tex.width), float(tex.height) },
+		pos, Vector3{ 0, 1, 0 }, size, Vector2{ 0, 0 }, 0.0f, casting ? WHITE : lighting);
+	return true;
 }
 
 void U7Object::DrawCastingFramesOverlay(Vector3 finalPos, Vector2 bodyDims, float billboardAngle, Color lighting)

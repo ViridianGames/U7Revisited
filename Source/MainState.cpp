@@ -1392,6 +1392,31 @@ void SetOffFirework()
 	PlaceTestFirework();
 }
 
+// Each burst lights the ground below in its own colour, bright at first and
+// fading as the sparks do.
+int GetFireworkLights(FireworkLight* out, int maxLights)
+{
+	int count = 0;
+	for (const FireworkShell& shell : g_fireworkShells)
+	{
+		if (count >= maxLights)
+			break;
+		if (!shell.active || !shell.bursting)
+			continue;
+		const float fade = 1.0f - shell.burstAge / std::max(0.1f, shell.burstTime * 0.8f);
+		if (fade <= 0.0f)
+			continue;
+		// Mostly the shell's colour, washed a little toward white.
+		auto wash = [](unsigned char c) { return static_cast<unsigned char>(c + (255 - c) * 0.35f); };
+		FireworkLight& light = out[count++];
+		light.x = shell.burstPos.x;
+		light.z = shell.burstPos.z;
+		light.color = Color{ wash(shell.color.r), wash(shell.color.g), wash(shell.color.b), 255 };
+		light.strength = fade * fade;
+	}
+	return count;
+}
+
 // A shell at a world tile, on the ground there. Release tour finale.
 void SetOffFireworkAt(int x, int z, float fuse, int colorIndex)
 {
@@ -1489,11 +1514,54 @@ void TourStartFight(const std::vector<int>& spellIds, bool original)
 	g_mainState->BeginCombatFighting();
 }
 
+// Between the tour's fights: every party member back to full hit points
+// (strength, as Restoration counts it), awake and clear of poison and
+// paralysis, so the next fight starts fresh.
+static void TourRestoreParty()
+{
+	if (!g_Player)
+		return;
+	for (int npcId : g_Player->GetPartyMemberIds())
+	{
+		U7Object* member = nullptr;
+		if (npcId == 0)
+			member = g_Player->GetAvatarObject();
+		else if (g_NPCData.find(npcId) != g_NPCData.end() && g_NPCData[npcId])
+			member = GetObjectFromID(g_NPCData[npcId]->m_objectID);
+		if (!member || member->GetIsDead() || member->IsDeathStatus())
+			continue;
+		if ((member->m_flags & kObjFlagParalyzed) != 0)
+		{
+			member->m_flags &= ~kObjFlagParalyzed;
+			member->AnnounceStatusFlag(kObjFlagParalyzed, false);
+		}
+		if ((member->m_flags & kObjFlagPoisoned) != 0)
+		{
+			member->m_flags &= ~kObjFlagPoisoned;
+			member->StopPoisonTimer();
+			member->AnnounceStatusFlag(kObjFlagPoisoned, false);
+		}
+		int str = (npcId == 0) ? g_Player->GetStr()
+			: (member->m_NPCData ? static_cast<int>(member->m_NPCData->str) : 1);
+		if (str < 1)
+			str = 1;
+		const bool knockedOut = member->IsKnockedOut();
+		if (member->m_hp < static_cast<float>(str))
+			member->m_hp = static_cast<float>(str);
+		if (knockedOut)
+			member->TryWakeFromHealing();
+	}
+}
+
 void TourStopFight()
 {
 	g_releaseTourFight = false;
 	g_releaseTourSpells.clear();
 	g_releaseTourOriginalCombat = false;
+	// Spells still running (an Energy Mist keeps striking, and sounding,
+	// after the last enemy is gone) end with the fight.
+	ClearSeventhCirclePending();
+	TourRestoreParty();
 	if (!g_isCombatMode)
 		return;
 	// Leaving combat puts the camera back on the Avatar.
@@ -1704,6 +1772,7 @@ namespace
 		StopCameraFlight();
 		g_openBuildings = std::move(g_releaseTour.openBuildings);
 		g_releaseTour.openBuildings.clear();
+		g_allRoofsOpen = false;
 
 		g_mainState->m_fadeState = MainState::FadeState::FADE_NONE;
 		g_mainState->m_showUIElements = true;
@@ -4135,12 +4204,16 @@ void MainState::Update()
 		{
 			m_fadeTime = m_fadeDuration;
 			m_fadeState = FadeState::FADE_NONE;
+			// The tour changes scenes under the black; don't let it show
+			// before the script fades back in.
+			m_fadeHoldBlack = g_releaseTourRunning;
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
 
 	else if (m_fadeState == FadeState::FADE_IN)
 	{
+		m_fadeHoldBlack = false;
 		m_fadeTime -= g_Engine->LastFrameInSeconds();
 		if (m_fadeTime < 0)
 		{
@@ -4149,8 +4222,13 @@ void MainState::Update()
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
+	else if (m_fadeHoldBlack && g_releaseTourRunning)
+	{
+		m_currentFadeAlpha = 255;
+	}
 	else if (!m_awaitingInitialScheduleSettle)
 	{
+		m_fadeHoldBlack = false;
 		m_currentFadeAlpha = 0;
 	}
 	// else: hold black (alpha 255) while initial schedule pathfinds drain
@@ -5043,7 +5121,10 @@ void MainState::Draw()
 
 	DrawGroundSpellTargetMarker();
 
-	DrawTestFireworks();
+	// With the screen-space outline, fireworks go on after it (below), or the
+	// outline pass draws other objects' black edges over the sparks.
+	if (!worldToRT)
+		DrawTestFireworks();
 
 	EndMode3D();
 
@@ -5052,6 +5133,13 @@ void MainState::Draw()
 		EndTextureMode();
 		DrawMeshOutlineIdPass(m_showObjects);
 		BlitWorldWithMeshOutline();
+
+		// Light in the air, in front of everything: no depth test.
+		BeginWorldMode3D(g_camera);
+		rlDisableDepthTest();
+		DrawTestFireworks();
+		rlEnableDepthTest();
+		EndMode3D();
 	}
 
 	float ratio = float(g_Engine->m_ScreenWidth) / float(g_Engine->m_RenderWidth);
@@ -5367,6 +5455,7 @@ void MainState::SetupGame()
 	LoadSpellData();
 	LoadEquipmentSlotsConfig();
 	LoadWeaponData();
+	LoadWeaponInHandData();
 	LoadAmmoData();
 	LoadArmorData();
 	LoadEquipData();

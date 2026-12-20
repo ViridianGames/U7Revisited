@@ -37,6 +37,13 @@ namespace
 		return (shape == 696 || shape == 1011) && frame >= 3 && frame <= 16;
 	}
 
+	// Glass counters: the glass is fully clear texels, so they must be cut out
+	// or they would hide what is on display inside.
+	bool IsGlassCounterMesh(int shape, int frame)
+	{
+		return shape == 518 && ((frame >= 0 && frame <= 9) || (frame >= 20 && frame <= 24));
+	}
+
 	// Yaw about the mast axis in the cloth glTF (StaticBone / base mesh XZ
 	// center ≈ origin) — NOT FlagBone00, which is the cloth–pole seam and
 	// made the pivot sit at the fabric join instead of the hinge center.
@@ -2024,7 +2031,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				// Cutout meshes: discard empty texels so they write no depth and
 				// blend nothing. Palette-bound materials keep the palette shader.
 				const bool cutout = matBackup.empty() && g_alphaDiscard.id > 0 &&
-					IsBedCoverMesh(m_shape, m_frame);
+					(IsBedCoverMesh(m_shape, m_frame) || IsGlassCounterMesh(m_shape, m_frame));
 				std::vector<Shader> cutoutBackup;
 				if (cutout)
 				{

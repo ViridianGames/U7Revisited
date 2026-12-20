@@ -392,6 +392,25 @@ static bool IsObjectOverBuilding(const U7Object* object, int buildingGroup)
 	return false;
 }
 
+static bool IsObjectOverAnyBuilding(const U7Object* object)
+{
+	if (!g_pathfindingSystem || !object->m_objectData)
+		return false;
+	const int width = std::max(1, static_cast<int>(object->m_objectData->m_width));
+	const int depth = std::max(1, static_cast<int>(object->m_objectData->m_depth));
+	const int maxTX = static_cast<int>(std::floor(object->m_Pos.x));
+	const int maxTZ = static_cast<int>(std::floor(object->m_Pos.z));
+	for (int tz = maxTZ - depth + 1; tz <= maxTZ; ++tz)
+	{
+		for (int tx = maxTX - width + 1; tx <= maxTX; ++tx)
+		{
+			if (g_pathfindingSystem->GetViewGroupAt(tx, tz) >= 0)
+				return true;
+		}
+	}
+	return false;
+}
+
 float FindRoofCutoffAt(Vector3 position, const U7Object* ignore)
 {
 	constexpr float kNoRoof = 16.0f;
@@ -416,6 +435,7 @@ float FindRoofCutoffAt(Vector3 position, const U7Object* ignore)
 }
 
 std::vector<OpenBuilding> g_openBuildings;
+bool g_allRoofsOpen = false;
 
 bool OpenBuildingRoof(int tileX, int tileZ, float floorY)
 {
@@ -474,6 +494,13 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildin
 			object->m_Visible = false;
 			return;
 		}
+	}
+	// Everything above the ground floor of any building (g_allRoofsOpen). The
+	// ground floor's ceiling is 4 up, as in OpenBuildingRoof without a roof.
+	if (g_allRoofsOpen && object->m_Pos.y > 4.0f - 0.001f && IsObjectOverAnyBuilding(object))
+	{
+		object->m_Visible = false;
+		return;
 	}
 
 	if (!object->GetIsDead())
@@ -1856,6 +1883,9 @@ struct CameraFlight
 	float rotationDelta = 0.f;  // Shortest way around
 	int followObjectId = -1;    // Keeps toTarget on this object
 	double followTime = 0.0;
+	// StartCameraPath: views along the way, sampled evenly by ground distance.
+	std::vector<CameraPathKey> pathSamples;
+	std::vector<float> pathLengths;   // ground distance to each sample
 };
 static CameraFlight g_cameraFlight;
 
@@ -1873,6 +1903,8 @@ void StartCameraFlight(Vector3 target, float distance, float rotation, float sec
 
 	g_cameraFlight.active = true;
 	g_cameraFlight.followObjectId = -1;
+	g_cameraFlight.pathSamples.clear();
+	g_cameraFlight.pathLengths.clear();
 	g_cameraFlight.startTime = GetTime();
 	g_cameraFlight.seconds = std::max(0.f, seconds);
 	g_cameraFlight.fromTarget = g_camera.target;
@@ -1898,6 +1930,63 @@ void StartCameraFollow(int objectId, float distance, float rotation, float secon
 	g_cameraFlight.active = true;  // Stays on after the move itself is done
 	g_cameraFlight.followObjectId = objectId;
 	g_cameraFlight.followTime = GetTime();
+}
+
+void StartCameraPath(const std::vector<CameraPathKey>& keys, float seconds)
+{
+	if (keys.empty())
+		return;
+	StartCameraFlight(keys.back().target, keys.back().distance, keys.back().rotation, seconds);
+
+	// The views to pass through, from here; each turn the short way round.
+	std::vector<CameraPathKey> points;
+	points.push_back({ g_camera.target, g_cameraDistance, g_cameraRotation });
+	for (const CameraPathKey& key : keys)
+	{
+		CameraPathKey k = key;
+		k.target.y = 0.f;
+		k.rotation = points.back().rotation + remainderf(key.rotation - points.back().rotation, 2.f * PI);
+		points.push_back(k);
+	}
+	points[0].target.y = 0.f;
+
+	// Catmull-Rom through them, sampled finely, with the ground distance run
+	// so far at each sample: the flight moves at an even speed along it.
+	constexpr int kSamplesPerLeg = 64;
+	auto at = [&](int i) { return points[std::clamp(i, 0, static_cast<int>(points.size()) - 1)]; };
+	auto spline = [](float p0, float p1, float p2, float p3, float u) {
+		return 0.5f * ((2.f * p1) + (-p0 + p2) * u + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * u * u
+			+ (-p0 + 3.f * p1 - 3.f * p2 + p3) * u * u * u);
+	};
+	std::vector<CameraPathKey>& samples = g_cameraFlight.pathSamples;
+	std::vector<float>& lengths = g_cameraFlight.pathLengths;
+	for (int leg = 0; leg + 1 < static_cast<int>(points.size()); ++leg)
+	{
+		const CameraPathKey p0 = at(leg - 1), p1 = at(leg), p2 = at(leg + 1), p3 = at(leg + 2);
+		for (int s = (leg == 0 ? 0 : 1); s <= kSamplesPerLeg; ++s)
+		{
+			const float u = static_cast<float>(s) / kSamplesPerLeg;
+			CameraPathKey k;
+			k.target = { spline(p0.target.x, p1.target.x, p2.target.x, p3.target.x, u), 0.f,
+				spline(p0.target.z, p1.target.z, p2.target.z, p3.target.z, u) };
+			// Zoom and turn don't overshoot: smoothstep within the leg.
+			const float e = u * u * (3.f - 2.f * u);
+			k.distance = Lerp(p1.distance, p2.distance, e);
+			k.rotation = Lerp(p1.rotation, p2.rotation, e);
+			const float run = samples.empty() ? 0.f
+				: lengths.back() + Vector3Distance(samples.back().target, k.target)
+				  + 0.25f * fabsf(k.distance - samples.back().distance);
+			samples.push_back(k);
+			lengths.push_back(run);
+		}
+	}
+	if (lengths.empty() || lengths.back() <= 0.f)
+	{
+		samples.clear();
+		lengths.clear();
+	}
+	if (g_cameraFlight.seconds <= 0.0)
+		ApplyCameraFlight();
 }
 
 void StopCameraFlight()
@@ -1933,9 +2022,28 @@ static void ApplyCameraFlight()
 		t = std::clamp(static_cast<float>((GetTime() - g_cameraFlight.startTime) / g_cameraFlight.seconds), 0.f, 1.f);
 	const float eased = t * t * (3.f - 2.f * t);
 
-	g_camera.target = Vector3Lerp(g_cameraFlight.fromTarget, g_cameraFlight.toTarget, eased);
-	g_cameraDistance = Lerp(g_cameraFlight.fromDistance, g_cameraFlight.toDistance, eased);
-	g_cameraRotation = g_cameraFlight.fromRotation + g_cameraFlight.rotationDelta * eased;
+	if (!g_cameraFlight.pathSamples.empty())
+	{
+		// Along the path, by ground distance.
+		const std::vector<float>& lengths = g_cameraFlight.pathLengths;
+		const std::vector<CameraPathKey>& samples = g_cameraFlight.pathSamples;
+		const float want = eased * lengths.back();
+		const size_t hi = std::min<size_t>(samples.size() - 1,
+			static_cast<size_t>(std::lower_bound(lengths.begin(), lengths.end(), want) - lengths.begin()));
+		const size_t lo = hi > 0 ? hi - 1 : 0;
+		const float span = lengths[hi] - lengths[lo];
+		const float f = span > 1e-5f ? (want - lengths[lo]) / span : 0.f;
+		g_camera.target = Vector3Lerp(samples[lo].target, samples[hi].target, f);
+		g_cameraDistance = Lerp(samples[lo].distance, samples[hi].distance, f);
+		g_cameraRotation = Lerp(samples[lo].rotation, samples[hi].rotation, f);
+	}
+	else
+	{
+		g_camera.target = Vector3Lerp(g_cameraFlight.fromTarget, g_cameraFlight.toTarget, eased);
+		g_cameraDistance = Lerp(g_cameraFlight.fromDistance, g_cameraFlight.toDistance, eased);
+		g_cameraRotation = g_cameraFlight.fromRotation + g_cameraFlight.rotationDelta * eased;
+	}
+	g_cameraRotation = fmodf(g_cameraRotation, 2.f * PI);
 	if (g_cameraRotation < 0.f)
 		g_cameraRotation += 2.f * PI;
 	if (g_cameraRotation >= 2.f * PI)
@@ -6674,6 +6782,62 @@ static bool ReadStaticDatFile(const std::string& path, std::vector<unsigned char
 	return true;
 }
 
+namespace
+{
+	// WIHH.DAT: per shape, 32 frames of (x, y); x or y past 63 means none.
+	std::vector<std::array<unsigned char, 64>> g_weaponInHand;
+	std::vector<bool> g_hasWeaponInHand;
+	std::unordered_map<const Texture*, SpriteFrameInfo> g_spriteFrameInfo;
+}
+
+void LoadWeaponInHandData()
+{
+	g_weaponInHand.assign(1024, {});
+	g_hasWeaponInHand.assign(1024, false);
+	const std::string path = CombatStaticDataPath() + "/STATIC/WIHH.DAT";
+	std::vector<unsigned char> buf;
+	if (!ReadStaticDatFile(path, buf) || buf.size() < 2048)
+		return;
+	// 1024 offsets, then 64-byte records (as Exult's Shapes_vga_file reads it).
+	int count = 0;
+	for (int shape = 0; shape < 1024; ++shape)
+	{
+		const size_t offset = buf[shape * 2] | (buf[shape * 2 + 1] << 8);
+		if (offset == 0 || offset < 2048 || offset + 64 > buf.size())
+			continue;
+		std::copy(buf.begin() + offset, buf.begin() + offset + 64, g_weaponInHand[shape].begin());
+		g_hasWeaponInHand[shape] = true;
+		++count;
+	}
+	Log("Loaded WIHH.DAT: hand positions for " + std::to_string(count) + " shapes");
+}
+
+bool GetWeaponInHandOffset(int shape, int frame, int& x, int& y)
+{
+	if (shape < 0 || shape >= static_cast<int>(g_hasWeaponInHand.size()) || !g_hasWeaponInHand[shape]
+		|| frame < 0 || frame >= 32)
+		return false;
+	const unsigned char px = g_weaponInHand[shape][frame * 2];
+	const unsigned char py = g_weaponInHand[shape][frame * 2 + 1];
+	if (px > 63 || py > 63)
+		return false;
+	x = px;
+	y = py;
+	return true;
+}
+
+void RegisterSpriteFrameInfo(const Texture* texture, const SpriteFrameInfo& info)
+{
+	if (texture)
+		g_spriteFrameInfo[texture] = info;
+}
+
+const SpriteFrameInfo* FindSpriteFrameInfo(const Texture* texture)
+{
+	auto it = g_spriteFrameInfo.find(texture);
+	return it == g_spriteFrameInfo.end() ? nullptr : &it->second;
+}
+
 void LoadWeaponData()
 {
 	g_weaponDataMap.clear();
@@ -7666,6 +7830,29 @@ namespace
 		std::vector<std::vector<Texture*>> grid;
 		if (LoadSheetGrid(grid, path) && grid.size() == 8)
 		{
+			// <sheet>.hot: each cell's original frame and hotspot, for held weapons.
+			std::string hotPath = path;
+			const size_t dot = hotPath.rfind('.');
+			if (dot != std::string::npos)
+				hotPath.erase(dot);
+			hotPath += ".hot";
+			std::ifstream hotFile(hotPath);
+			std::string line;
+			while (hotFile && std::getline(hotFile, line))
+			{
+				if (line.empty() || line[0] == '#')
+					continue;
+				std::istringstream in(line);
+				int col = 0, row = 0, mirrored = 0;
+				SpriteFrameInfo info;
+				if (!(in >> col >> row >> info.frame >> mirrored >> info.hotX >> info.hotY
+					>> info.turnDegrees >> info.scale))
+					continue;
+				info.mirrored = mirrored != 0;
+				if (row >= 0 && row < 8 && col >= 0 && col < static_cast<int>(grid[row].size()))
+					RegisterSpriteFrameInfo(grid[row][col], info);
+			}
+
 			const int columns = static_cast<int>(grid[0].size());
 			int column = 0;
 			bool any = false;

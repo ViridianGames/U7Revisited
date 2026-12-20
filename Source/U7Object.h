@@ -576,6 +576,9 @@ public:
 	void HideCastingFrames();
 	CastingMode GetCastingMode() const { return m_castingMode; }
 	void DrawCastingFramesOverlay(Vector3 finalPos, Vector2 bodyDims, float billboardAngle, Color lighting);
+	// The wielded weapon in the hand, drawn over the figure (Exult paint_weapon).
+	// True when it drew (the weapon, or the casting glow in its place).
+	bool DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 cardDims, float cardRotation, Color lighting, bool behindPass);
 	bool IsNpcAttackAnimPlaying() const { return m_npcAnimPlaying; }
 	bool ConsumeNpcAnimHitEvent(); // true once when strike/release phase is reached
 

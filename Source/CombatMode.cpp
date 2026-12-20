@@ -13,6 +13,7 @@
 #include "rlgl.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <queue>
@@ -983,6 +984,12 @@ void TurnBasedCombatMode::StartUnitTurn(MainState& main)
 		{
 			BeginInterTurnPause();
 			return;
+		}
+		{
+			std::string name = UnitLabel(unit);
+			if (!name.empty())
+				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+			AddCombatConsoleString(name + "'s turn.", WHITE);
 		}
 
 			// An Tym. Each hostile stamped at cast skips their own turns. Party and

@@ -2636,6 +2636,7 @@ void LoadingState::LoadInitialGameState()
 	// Load equipment slot configuration
 	LoadEquipmentSlotsConfig();
 	LoadWeaponData();
+	LoadWeaponInHandData();
 	LoadAmmoData();
 	LoadArmorData();
 	LoadEquipData();

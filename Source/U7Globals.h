@@ -123,6 +123,28 @@ struct EquipRecord
 class U7Object;
 
 void LoadWeaponData();
+
+// Weapons in hand (Exult Actor::figure_weapon_pos). WIHH.DAT holds, per shape
+// and frame (0-31), the hand point of a figure or the grip point of a weapon,
+// in frame pixels from the hotspot. False when the frame has none.
+void LoadWeaponInHandData();
+bool GetWeaponInHandOffset(int shape, int frame, int& x, int& y);
+
+// What a character texture shows, so a weapon can be put in its hand: the
+// original frame, whether the art is mirrored, and where that frame's hotspot
+// sits in the texture after any turn and scaling (character sheets are the
+// original frames turned upright and scaled; see Tools/make_test_walksheets.py).
+struct SpriteFrameInfo
+{
+	int frame = -1;           // 0-31 in the figure's shape
+	bool mirrored = false;    // flipped left-right
+	float hotX = 0.0f;        // hotspot in texture pixels
+	float hotY = 0.0f;
+	float turnDegrees = 0.0f; // art turned this far, anticlockwise on screen
+	float scale = 1.0f;       // texture pixels per original pixel
+};
+void RegisterSpriteFrameInfo(const Texture* texture, const SpriteFrameInfo& info);
+const SpriteFrameInfo* FindSpriteFrameInfo(const Texture* texture);
 void LoadAmmoData();
 void LoadArmorData();
 void LoadEquipData();
@@ -614,6 +636,11 @@ void StartCameraFlight(Vector3 target, float distance, float rotation, float sec
 // The same, but keeps following an object until the next flight or StopCameraFlight.
 void StartCameraFollow(int objectId, float distance, float rotation, float seconds);
 void StopCameraFlight();
+// One smooth flight through several views (target, zoom, rotation in radians):
+// it eases out of the current view and into the last one only, at an even
+// speed over the ground in between.
+struct CameraPathKey { Vector3 target; float distance; float rotation; };
+void StartCameraPath(const std::vector<CameraPathKey>& keys, float seconds);
 bool IsCameraFlying();
 
 // Move the Avatar and party onto a world tile (lowest walkable surface).
@@ -706,6 +733,16 @@ bool IsFireProjectileLightShape(int shape);
 /// TFA light-source flag, or a fire projectile currently in flight.
 bool ObjectEmitsDynamicLight(const U7Object* obj);
 
+// A bursting firework's light on the ground below it (MainState.cpp).
+struct FireworkLight
+{
+	float x = 0.0f;
+	float z = 0.0f;
+	Color color{ 255, 255, 255, 255 };
+	float strength = 0.0f;   // 1 at the burst, fading to 0
+};
+int GetFireworkLights(FireworkLight* out, int maxLights);
+
 /// Inclusive chunk range currently covered by the camera frustum (ground + tall-object pad).
 /// Used by object visibility; falls back to a distance-based radius if unprojection fails.
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ);
@@ -771,6 +808,9 @@ struct OpenBuilding
 	float cutoff = 16.0f;
 };
 extern std::vector<OpenBuilding> g_openBuildings;
+// Every building shows its ground floor, as if each roof were open (the
+// release tour's swoop over the world).
+extern bool g_allRoofsOpen;
 
 // Take the roof off the building over this tile. floorY is the floor to look
 // at (0 = ground floor). False if no building stands there.

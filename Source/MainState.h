@@ -361,6 +361,8 @@ public:
 	float m_fadeDuration = 0; // 0.0 to 1.0
 	float m_fadeTime = 0;
 	unsigned char m_currentFadeAlpha = 255;
+	// Release tour: a finished fade-out stays black until the next fade-in.
+	bool m_fadeHoldBlack = false;
 
 	bool m_ranIntroScript = false;
 	bool m_introScriptRunning = false;
