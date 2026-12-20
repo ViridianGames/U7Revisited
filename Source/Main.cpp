@@ -19,6 +19,7 @@
 #include "raylib.h"
 #include "U7Globals.h"
 #include "U7LuaFuncs.h"
+#include "U7Localization.h"
 #include "MainState.h"
 #include "TitleState.h"
 #include "OptionsState.h"
@@ -332,28 +333,37 @@ int main(int argv, char** argc)
 
       g_DrawScale = g_Engine->m_ScreenHeight / g_Engine->m_RenderHeight;
 
+      U7Localization::Init();
+      g_ResourceManager->m_TexturePathResolver = U7Localization::LocalizedPath;
+      const std::vector<int>& fontCodepoints = U7Localization::FontCodepoints();
+      auto loadUiFont = [&fontCodepoints](const char* path, int size)
+      {
+         const std::string localized = U7Localization::LocalizedPath(path);
+         return LoadFontEx(localized.c_str(), size, const_cast<int*>(fontCodepoints.data()), int(fontCodepoints.size()));
+      };
+
       float baseFontSize = 9;
       const char* fontPath = "Data/Fonts/softsquare.ttf";
       const char* babyfontPath = "Data/Fonts/birdseed.ttf";
 
       g_fontSize = baseFontSize * int(g_DrawScale);
-      Font font = LoadFontEx(fontPath, g_fontSize, NULL, 0);
+      Font font = loadUiFont(fontPath, g_fontSize);
       g_Font = make_shared<Font>(font);
 
-      Font smallFont = LoadFontEx(fontPath, baseFontSize, NULL, 0);
+      Font smallFont = loadUiFont(fontPath, baseFontSize);
       g_SmallFont = make_shared<Font>(smallFont);
 
       const char* conversationFontPath = "Data/Fonts/lantern.ttf"; float conversationFontSize = 18;
       //const char* conversationFontPath = "Data/Fonts/magicbook.ttf"; float conversationFontSize = 24;
       //const char* conversationFontPath = "Data/Fonts/curse.ttf"; float conversationFontSize = 28;
       //const char* conversationFontPath = "Data/Fonts/softsquare.ttf"; float conversationFontSize = 18;
-      Font conversationFont = LoadFontEx(conversationFontPath, conversationFontSize, NULL, 0);
+      Font conversationFont = loadUiFont(conversationFontPath, conversationFontSize);
       g_ConversationFont = make_shared<Font>(conversationFont);
-      Font conversationSmallFont = LoadFontEx(babyfontPath, 22, NULL, 0);
+      Font conversationSmallFont = loadUiFont(babyfontPath, 22);
       g_ConversationSmallFont = make_shared<Font>(conversationSmallFont);
 
       const char* guiFontPath = "Data/Fonts/babyblocks.ttf"; float guiFontSize = 8;
-      Font guiFont = LoadFontEx(guiFontPath, guiFontSize, NULL, 0);
+      Font guiFont = loadUiFont(guiFontPath, guiFontSize);
       g_guiFont = make_shared<Font>(guiFont);
 
 
@@ -456,8 +466,8 @@ int main(int argv, char** argc)
       //  Initialize scripts
 
       string directoryPath("Data/Scripts");
-      g_ScriptingSystem->LoadScript(directoryPath + "/global_flags_and_constants.lua");
-      g_ScriptingSystem->LoadScript(directoryPath + "/u7_engine_api.lua");
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/global_flags_and_constants.lua"));
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/u7_engine_api.lua"));
 
       for (const auto& entry : directory_iterator(directoryPath))
       {
@@ -479,7 +489,7 @@ int main(int argv, char** argc)
                   continue;
                }
 
-               g_ScriptingSystem->LoadScript(filepath);
+               g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(filepath));
             }
          }
       }
@@ -489,7 +499,7 @@ int main(int argv, char** argc)
       RegisterAllLuaFunctions();
 
       // Decompiled-script name/arity compatibility (must load after C++ registrations).
-      g_ScriptingSystem->LoadScript(directoryPath + "/compat_aliases.lua");
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/compat_aliases.lua"));
 
       //  Make walk frames
 		//g_ResourceManager->GetTexture("Images/VillagerWalkFixed.png", false);

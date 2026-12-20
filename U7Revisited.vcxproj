@@ -448,6 +448,7 @@
     <ClCompile Include="Source\U7Object.cpp" />
     <ClCompile Include="Source\U7Player.cpp" />
     <ClCompile Include="Source\U7ScriptUtils.cpp" />
+    <ClCompile Include="Source\U7Localization.cpp" />
     <ClCompile Include="Source\U7SpriteEffects.cpp" />
     <ClCompile Include="Source\U7UsecodeArgs.cpp" />
     <ClCompile Include="Source\WeatherSystem.cpp" />
@@ -549,6 +550,7 @@
     <ClInclude Include="Source\U7Object.h" />
     <ClInclude Include="Source\U7Player.h" />
     <ClInclude Include="Source\U7ScriptUtils.h" />
+    <ClInclude Include="Source\U7Localization.h" />
     <ClInclude Include="Source\U7SpriteEffects.h" />
     <ClInclude Include="Source\U7UsecodeArgs.h" />
     <ClInclude Include="Source\WeatherSystem.h" />
