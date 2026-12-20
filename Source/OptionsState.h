@@ -53,6 +53,8 @@ enum OptionGuiElements
 
 	GUI_OPTIONS_KEYHOLE_LABEL,
 	GUI_OPTIONS_KEYHOLE_CHECKBOX,
+
+	GUI_OPTIONS_MAIN_MENU_BUTTON,
 };
 
 enum class OptionsTab
@@ -78,6 +80,10 @@ public:
 	void CreateOptionsGUI();
 	void SetActiveTab(OptionsTab tab);
 	void SyncCombatStyleRadios();
+	// The System tab's menu buttons, stacked and centred: Back to Game (Back
+	// from the title screen), Save/Load, Back to Main Menu, Quit. Only those
+	// that apply show, and only on the System tab.
+	void LayoutMenuButtons();
 	void ApplyCombatStyleFromRadios();
 
 	std::shared_ptr<Gui> m_Gui = nullptr;

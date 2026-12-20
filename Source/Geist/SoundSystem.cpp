@@ -689,3 +689,13 @@ void SoundSystem::SetGlobalMusicVolume(float newVolume)
       }
    }
 }
+
+void SoundSystem::StopWorldSounds()
+{
+   ClearAllInstruments();
+   ClearAllLoopingSfx();
+   if (m_isDuckingBgm)
+      RestoreBgmFromInstrumentDuck();
+   if (!m_currentMusicName.empty())
+      StopMusic(m_currentMusicName);
+}

@@ -279,6 +279,37 @@ bool GameSerializer::HasPristineWorld()
 	return s_hasPristine;
 }
 
+namespace
+{
+	std::string s_newGameSnapshot;
+}
+
+void GameSerializer::CaptureNewGameSnapshot()
+{
+	std::ostringstream stream;
+	if (SaveToStream(stream, "New game"))
+	{
+		s_newGameSnapshot = stream.str();
+		Log("GameSerializer::CaptureNewGameSnapshot - " + std::to_string(s_newGameSnapshot.size() / 1024) + " KB");
+	}
+	else
+	{
+		s_newGameSnapshot.clear();
+		Log("GameSerializer::CaptureNewGameSnapshot - FAILED: " + s_lastError);
+	}
+}
+
+bool GameSerializer::RestoreNewGameSnapshot()
+{
+	if (s_newGameSnapshot.empty())
+	{
+		SetError("No new-game snapshot");
+		return false;
+	}
+	std::istringstream stream(s_newGameSnapshot);
+	return LoadFromStream(stream);
+}
+
 std::optional<std::string> GameSerializer::TakePendingSessionJson()
 {
 	std::optional<std::string> pending = std::move(s_pendingSessionJson);

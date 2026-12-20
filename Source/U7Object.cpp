@@ -11508,11 +11508,14 @@ void U7Object::HideCastingFrames()
 }
 
 // Held weapons (DrawHeldWeapon). The original pictures are one pixel wide in
-// places; turned 45 degrees on the GPU their diagonal steps touch only at the
-// corners and the blade breaks into dots. So each picture is baked once per
-// angle: Scale2x twice (smooths the steps into solid diagonals), then turned
-// with bilinear sampling on premultiplied alpha.
+// places, and their diagonal steps touch only at the corners: turned 45
+// degrees, a blade broke into dots. So each picture is baked once per angle,
+// kHeldWeaponBake times larger, by drawing every pixel as a square a little
+// bigger than itself (kHeldWeaponPixelSize), turned: squares that touched only
+// at a corner now overlap, and the line stays whole. Pixels keep their colour,
+// with no blending.
 static constexpr int kHeldWeaponBake = 4;
+static constexpr float kHeldWeaponPixelSize = 1.5f;   // in the picture's own pixels
 
 struct HeldWeaponPicture
 {
@@ -11521,90 +11524,57 @@ struct HeldWeaponPicture
 	int sourceHeight = 0;
 };
 
-static Image Scale2xImage(const Image& src)
-{
-	const int w = src.width, h = src.height;
-	Image out = GenImageColor(w * 2, h * 2, BLANK);
-	const Color* in = static_cast<const Color*>(src.data);
-	Color* o = static_cast<Color*>(out.data);
-	// Near colours count as the same: blades are shaded pixel to pixel, and
-	// exact Scale2x would leave their steps touching only at the corners.
-	auto same = [](Color a, Color b) {
-		const bool oa = a.a >= 128, ob = b.a >= 128;
-		if (oa != ob)
-			return false;
-		if (!oa)
-			return true;
-		return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b) < 200;
-	};
-	auto at = [&](int x, int y) { return in[std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1)]; };
-	for (int y = 0; y < h; ++y)
-	{
-		for (int x = 0; x < w; ++x)
-		{
-			const Color p = at(x, y);
-			const Color a = (y > 0) ? at(x, y - 1) : BLANK;
-			const Color b = (x < w - 1) ? at(x + 1, y) : BLANK;
-			const Color c = (x > 0) ? at(x - 1, y) : BLANK;
-			const Color d = (y < h - 1) ? at(x, y + 1) : BLANK;
-			Color e0 = p, e1 = p, e2 = p, e3 = p;
-			if (!same(c, b) && !same(a, d))
-			{
-				if (same(c, a)) e0 = c;
-				if (same(a, b)) e1 = b;
-				if (same(d, c)) e2 = c;
-				if (same(b, d)) e3 = d;
-			}
-			o[(y * 2) * (w * 2) + x * 2] = e0;
-			o[(y * 2) * (w * 2) + x * 2 + 1] = e1;
-			o[(y * 2 + 1) * (w * 2) + x * 2] = e2;
-			o[(y * 2 + 1) * (w * 2) + x * 2 + 1] = e3;
-		}
-	}
-	return out;
-}
-
-// Turn anticlockwise on screen (image y down) about the centre, growing the
-// picture to fit.
-static Image TurnImage(const Image& src, float degrees)
+// Turns anticlockwise on screen (image y down) about the centre and enlarges
+// by kHeldWeaponBake, growing the picture to fit.
+static Image BakeHeldWeaponImage(const Image& src, float degrees)
 {
 	const float t = degrees * DEG2RAD;
 	const float c = std::cos(t), s = std::sin(t);
 	const int w = src.width, h = src.height;
-	const int ow = static_cast<int>(std::ceil(std::fabs(w * c) + std::fabs(h * s))) + 2;
-	const int oh = static_cast<int>(std::ceil(std::fabs(w * s) + std::fabs(h * c))) + 2;
+	const float scale = static_cast<float>(kHeldWeaponBake);
+	const float pad = kHeldWeaponPixelSize;   // room for the enlarged squares at the edges
+	const int ow = static_cast<int>(std::ceil((std::fabs(w * c) + std::fabs(h * s) + 2.0f * pad) * scale));
+	const int oh = static_cast<int>(std::ceil((std::fabs(w * s) + std::fabs(h * c) + 2.0f * pad) * scale));
 	Image out = GenImageColor(ow, oh, BLANK);
 	const Color* in = static_cast<const Color*>(src.data);
 	Color* o = static_cast<Color*>(out.data);
 	const float scx = w * 0.5f, scy = h * 0.5f, dcx = ow * 0.5f, dcy = oh * 0.5f;
+	const float half = kHeldWeaponPixelSize * 0.5f;
 	for (int y = 0; y < oh; ++y)
 	{
 		for (int x = 0; x < ow; ++x)
 		{
-			// Inverse of x' = x c + y s, y' = -x s + y c.
-			const float dx = x + 0.5f - dcx, dy = y + 0.5f - dcy;
-			const float sx = dx * c - dy * s + scx - 0.5f;
-			const float sy = dx * s + dy * c + scy - 0.5f;
-			const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
-			const float fx = sx - x0, fy = sy - y0;
-			float acc[4] = { 0, 0, 0, 0 };
-			for (int k = 0; k < 4; ++k)
+			// Back into the picture's pixels: inverse of x' = x c + y s, y' = -x s + y c.
+			const float dx = (x + 0.5f - dcx) / scale, dy = (y + 0.5f - dcy) / scale;
+			const float sx = dx * c - dy * s + scx;
+			const float sy = dx * s + dy * c + scy;
+			const int px = static_cast<int>(std::floor(sx)), py = static_cast<int>(std::floor(sy));
+			// The nearest opaque pixel whose enlarged square covers this point.
+			float best = half;
+			int found = -1;
+			for (int yy = py - 1; yy <= py + 1; ++yy)
 			{
-				const int xx = x0 + (k & 1), yy = y0 + (k >> 1);
-				if (xx < 0 || yy < 0 || xx >= w || yy >= h)
-					continue;
-				const float wgt = ((k & 1) ? fx : 1.0f - fx) * ((k >> 1) ? fy : 1.0f - fy);
-				const Color p = in[yy * w + xx];
-				const float a = p.a / 255.0f * wgt;
-				acc[0] += p.r * a; acc[1] += p.g * a; acc[2] += p.b * a; acc[3] += a;
+				for (int xx = px - 1; xx <= px + 1; ++xx)
+				{
+					if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+						continue;
+					const Color p = in[yy * w + xx];
+					if (p.a < 128)
+						continue;
+					const float d = std::max(std::fabs(sx - (xx + 0.5f)), std::fabs(sy - (yy + 0.5f)));
+					if (d <= best)
+					{
+						best = d;
+						found = yy * w + xx;
+					}
+				}
 			}
-			if (acc[3] <= 0.0f)
-				continue;
-			o[y * ow + x] = Color{
-				static_cast<unsigned char>(std::clamp(acc[0] / acc[3], 0.0f, 255.0f)),
-				static_cast<unsigned char>(std::clamp(acc[1] / acc[3], 0.0f, 255.0f)),
-				static_cast<unsigned char>(std::clamp(acc[2] / acc[3], 0.0f, 255.0f)),
-				static_cast<unsigned char>(std::clamp(acc[3] * 255.0f, 0.0f, 255.0f)) };
+			if (found >= 0)
+			{
+				Color p = in[found];
+				p.a = 255;
+				o[y * ow + x] = p;
+			}
 		}
 	}
 	return out;
@@ -11635,14 +11605,10 @@ static const HeldWeaponPicture* GetHeldWeaponPicture(int shape, int frame, bool 
 	picture.sourceHeight = source.height;
 	if (mirrored)
 		ImageFlipHorizontal(&source);
-	Image twice = Scale2xImage(source);
-	Image big = Scale2xImage(twice);   // kHeldWeaponBake = 4
-	Image turned = TurnImage(big, static_cast<float>(angle));
+	Image turned = BakeHeldWeaponImage(source, static_cast<float>(angle));
 	picture.texture = LoadTextureFromImage(turned);
 	SetTextureFilter(picture.texture, TEXTURE_FILTER_BILINEAR);
 	UnloadImage(source);
-	UnloadImage(twice);
-	UnloadImage(big);
 	UnloadImage(turned);
 	return picture.texture.id != 0 ? &picture : nullptr;
 }
@@ -11694,7 +11660,7 @@ bool U7Object::DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 c
 		return false;
 
 	// The weapon picture, mirrored and turned to match the figure, baked
-	// smooth at kHeldWeaponBake times its size (see BakeHeldWeapon).
+	// at kHeldWeaponBake times its size (see BakeHeldWeaponImage).
 	const float turnTotal = figure->turnDegrees + cardRotation;
 	const HeldWeaponPicture* picture = GetHeldWeaponPicture(weaponShape, weaponFrame, figure->mirrored, turnTotal);
 	if (!picture)

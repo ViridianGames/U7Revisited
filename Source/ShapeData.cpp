@@ -17,6 +17,7 @@
 #include "U7Globals.h"
 #include "WeatherSystem.h"
 #include "ShapeData.h"
+#include "PathfindingSystem.h"
 
 using namespace std;
 
@@ -439,6 +440,14 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	if (y <= 0.0f)
 	{
 		y = 0.01f;
+	}
+	else if (PathfindingSystem::IsMountainTopShape(m_shape))
+	{
+		// Mountain tops (dungeon ceilings) sit on mountain and cave-wall
+		// models whose tops are exactly at this lift; the 0.12 below opened
+		// a dark seam between the two along every edge. The flats pass's
+		// polygon offset already wins over the coplanar model tops.
+		y += 0.0f;
 	}
 	else
 	{

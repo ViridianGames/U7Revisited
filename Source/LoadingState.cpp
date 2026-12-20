@@ -472,6 +472,8 @@ void LoadingState::UpdateLoading()
 	// The world as a fresh start has it: a load resets to this first, so
 	// loading in the same session matches loading after a restart.
 	GameSerializer::CapturePristineWorld();
+	// And all of it, before any game changes it: "Back to Main Menu" puts it back.
+	GameSerializer::CaptureNewGameSnapshot();
 	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }
 

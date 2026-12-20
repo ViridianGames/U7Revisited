@@ -44,6 +44,20 @@ void TitleState::OnEnter()
 	ClearConsole();
 	m_LastUpdate = 0;
 	m_showNewGamePlasma = false;
+	// Coming back from a game ("Back to Main Menu"): the menu as at start-up,
+	// taking clicks again, faded in from the black the game left.
+	m_TitleGui->m_Active = true;
+	m_TitleGui->m_AcceptingInput = true;
+	m_TitleGui->m_ActiveElement = -1;
+	m_CreditsGui->m_Active = false;
+	m_CreditsGui->m_ActiveElement = -1;
+	m_MaleFemaleGui->m_Active = false;
+	m_MaleFemaleGui->m_AcceptingInput = true;
+	m_fadingOut = false;
+	static bool s_firstEntry = true;   // the start-up cut from loading stays as it was
+	if (!s_firstEntry)
+		FadeIn(1.0f);
+	s_firstEntry = false;
 	g_SoundSystem->PlayMusic(BuildU7MusicPath(22));
 }
 
@@ -455,10 +469,19 @@ void TitleState::UpdateTitle()
 
 	if (m_TitleGui->m_ActiveElement == GUI_TITLE_BUTTON_LOAD_TRINSIC_DEMO)
 	{
-		Log("MainState::OpenLoadSaveGump - Pushing load/save state");
-		dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE))->m_gameMode = MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO;
-		dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE))->m_loadOnEntry = true;
-		g_StateMachine->MakeStateTransition(STATE_MAINSTATE);
+		// The load dialog opens over the title screen; closing it comes back
+		// here, and a load starts the game (LoadSaveState).
+		Log("TitleState - Load Game: pushing load/save state");
+		m_TitleGui->m_ActiveElement = -1;
+		MainState* mainState = dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE));
+		mainState->m_gameMode = MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO;   // loading is off in Sandbox
+		mainState->m_loadOnEntry = false;
+		if (auto* loadSave = dynamic_cast<LoadSaveState*>(g_StateMachine->GetState(STATE_LOADSAVESTATE)))
+		{
+			loadSave->SetAllowSaving(false);
+			loadSave->SetOpenedFromTitle(true);
+		}
+		g_StateMachine->PushState(STATE_LOADSAVESTATE);
 
 		//		FixObjectListForLoading();
 		// if (m_fadeState != FadeState::FADE_OUT)

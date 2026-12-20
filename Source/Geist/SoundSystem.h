@@ -89,6 +89,8 @@ public:
    // Looped ambient SFX (e.g. pool water); replays while registered.
    void PlayLoopingSoundEffect(int objectId, const std::string& soundPath, float maxRange = -1.0f, bool stopWhenNotVisible = false);
    void StopLoopingSoundEffect(int objectId);
+   // Everything the game world is playing: music, instruments, looping effects.
+   void StopWorldSounds();
 
    void SetGlobalSoundVolume(float newVolume);
    void SetGlobalMusicVolume(float newVolume);

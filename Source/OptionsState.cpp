@@ -40,11 +40,9 @@ void OptionsState::OnEnter()
 	m_openedFromTitle = (g_StateMachine && g_StateMachine->GetPreviousState() == STATE_TITLESTATE);
 	m_hideSaveLoad = m_openedFromTitle || (g_mainState && !g_mainState->IsSaveLoadAllowed());
 
-	if (auto* saveBtn = m_Gui->GetElement(GUI_OPTIONS_SAVE_GAME_BUTTON).get())
-	{
-		saveBtn->m_Visible = !m_hideSaveLoad;
-		saveBtn->m_Active = !m_hideSaveLoad;
-	}
+	// From the title screen there is no game to go back to or leave.
+	if (auto* back = m_Gui->GetElement(GUI_OPTIONS_BACK_TO_GAME_BUTTON).get())
+		back->m_String = m_openedFromTitle ? "Back" : "Back to Game";
 
 	SyncCombatStyleRadios();
 	// F9 can flip the keyhole while playing; show its current state.
@@ -72,12 +70,6 @@ void OptionsState::SetActiveTab(OptionsTab tab)
 		auto el = m_Gui->GetElement(id);
 		if (!el)
 			continue;
-		if (id == GUI_OPTIONS_SAVE_GAME_BUTTON && m_hideSaveLoad)
-		{
-			el->m_Visible = false;
-			el->m_Active = false;
-			continue;
-		}
 		el->m_Visible = showSystem;
 		// Keep inactive notification inactive unless it has text.
 		if (id == GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)
@@ -106,16 +98,50 @@ void OptionsState::SetActiveTab(OptionsTab tab)
 		gp->m_Active = true;
 	}
 
-	// Footer buttons stay on both tabs.
-	for (int id : { GUI_OPTIONS_BACK_TO_GAME_BUTTON, GUI_OPTIONS_QUIT_GAME_BUTTON })
+	LayoutMenuButtons();
+}
+
+void OptionsState::LayoutMenuButtons()
+{
+	constexpr float kPanelCentreX = 320.0f;   // the panel runs 190-450
+	constexpr float kTop = 212.0f;            // under the System rows
+	constexpr float kStep = 16.0f;            // buttons are 12 high
+	std::vector<GuiElement*> shown;
+	for (int id : { GUI_OPTIONS_BACK_TO_GAME_BUTTON, GUI_OPTIONS_SAVE_GAME_BUTTON,
+	                GUI_OPTIONS_MAIN_MENU_BUTTON, GUI_OPTIONS_QUIT_GAME_BUTTON })
 	{
-		auto el = m_Gui->GetElement(id);
+		GuiElement* el = m_Gui->GetElement(id).get();
 		if (!el)
 			continue;
-		el->m_Visible = true;
-		el->m_Active = true;
+		bool show = (m_activeTab == OptionsTab::System);
+		if (id == GUI_OPTIONS_SAVE_GAME_BUTTON && m_hideSaveLoad)
+			show = false;
+		if (id == GUI_OPTIONS_MAIN_MENU_BUTTON && m_openedFromTitle)
+			show = false;
+		el->m_Visible = show;
+		el->m_Active = show;
+		if (show)
+			shown.push_back(el);
+	}
+	// One width for all, the widest label's (as GuiStretchButton draws it:
+	// 0.85 of the measured width), plus the caps and a margin.
+	int width = 0;
+	for (GuiElement* el : shown)
+	{
+		const Vector2 text = MeasureTextEx(*g_guiFont, el->m_String.c_str(), float(g_guiFont->baseSize), 1);
+		width = std::max(width, int(text.x * 0.85f)
+			+ int(g_ActiveButtonL->m_sourceRect.width + g_ActiveButtonR->m_sourceRect.width) + 14);
+	}
+	float y = kTop;
+	for (GuiElement* el : shown)
+	{
+		el->m_Width = width;
+		el->m_Pos.x = std::floor(kPanelCentreX - width * 0.5f);
+		el->m_Pos.y = y;
+		y += kStep;
 	}
 }
+
 
 void OptionsState::SyncCombatStyleRadios()
 {
@@ -213,13 +239,23 @@ void OptionsState::Update()
 		return;
 	}
 
-	if (activeId == GUI_OPTIONS_QUIT_GAME_BUTTON)
+	if (activeId == GUI_OPTIONS_MAIN_MENU_BUTTON && !m_openedFromTitle && g_mainState)
 	{
 		g_Engine->m_EngineConfig.SetNumber("music_volume", g_SoundSystem->GetGlobalMusicVolume());
 		g_Engine->m_EngineConfig.SetNumber("sound_volume", g_SoundSystem->GetGlobalSoundVolume());
 		g_Engine->m_EngineConfig.Save();
 		g_StateMachine->PopState();
-		g_Engine->m_Done = true;
+		g_mainState->ReturnToMainMenu();   // ends with the move to the title screen
+		return;
+	}
+
+	if (activeId == GUI_OPTIONS_QUIT_GAME_BUTTON)
+	{
+		g_Engine->m_EngineConfig.SetNumber("music_volume", g_SoundSystem->GetGlobalMusicVolume());
+		g_Engine->m_EngineConfig.SetNumber("sound_volume", g_SoundSystem->GetGlobalSoundVolume());
+		g_Engine->m_EngineConfig.Save();
+		// Ask first, as the other quit paths do; "No" comes back here.
+		g_StateMachine->PushState(STATE_ASKEXITSTATE);
 		return;
 	}
 
@@ -393,11 +429,10 @@ void OptionsState::CreateOptionsGUI()
 	reso->m_Active = false;
 	m_systemElementIds.push_back(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA);
 
-	y += 30;
+	// Save/Load is placed with the other menu buttons (LayoutMenuButtons).
 	m_Gui->AddStretchButton(GUI_OPTIONS_SAVE_GAME_BUTTON, 224, y, 70, "Save/Load",
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
-	m_systemElementIds.push_back(GUI_OPTIONS_SAVE_GAME_BUTTON);
 
 	// ---- Gameplay tab content (same contentTop) ----
 	m_gameplayElementIds.clear();
@@ -450,9 +485,12 @@ void OptionsState::CreateOptionsGUI()
 	keyholeBox->m_Selected = g_cutawayEnabled;
 	m_gameplayElementIds.push_back(GUI_OPTIONS_KEYHOLE_CHECKBOX);
 
-	// Footer (always visible)
+	// Menu buttons (System tab; LayoutMenuButtons places them)
 	y = 240;
-	m_Gui->AddStretchButton(GUI_OPTIONS_BACK_TO_GAME_BUTTON, 260, y, 50, "Back",
+	m_Gui->AddStretchButton(GUI_OPTIONS_BACK_TO_GAME_BUTTON, 260, y, 50, "Back to Game",
+	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
+	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
+	m_Gui->AddStretchButton(GUI_OPTIONS_MAIN_MENU_BUTTON, 300, y, 50, "Back to Main Menu",
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                        g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	m_Gui->AddStretchButton(GUI_OPTIONS_QUIT_GAME_BUTTON, 320, y, 50, "Quit",

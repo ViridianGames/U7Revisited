@@ -439,14 +439,19 @@ void MainState::Init(const string& configfile)
 void MainState::OnEnter()
 {
 	g_lastTime = 0;
-	g_minute = 0;
-	g_hour = 7;
-	g_scheduleTime = 2;
-	g_dayOfMonth = 1;
-	g_month = 1;
-	g_britannianYear = 361;
-	SyncBritannianDayIndexFromCalendar();
-	g_seanceExpireAtMinute = -1;
+	// A game loaded from the title screen keeps the save's date and time.
+	const bool loadedFromTitle = (m_gameMode == MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO && m_loadOnEntry);
+	if (!loadedFromTitle)
+	{
+		g_minute = 0;
+		g_hour = 7;
+		g_scheduleTime = 2;
+		g_dayOfMonth = 1;
+		g_month = 1;
+		g_britannianYear = 361;
+		SyncBritannianDayIndexFromCalendar();
+		g_seanceExpireAtMinute = -1;
+	}
 
 	m_heightCutoff = 16.0f; // Draw everything unless the player is inside.
 	m_finderObjectIds.clear();  // Object Finder results belong to the previous session
@@ -505,8 +510,8 @@ void MainState::OnEnter()
 			m_introScriptRunning = false;
 			LockCameraToAvatar();
 			g_allowInput = true;
-			dynamic_cast<LoadSaveState*>(g_StateMachine->GetState(STATE_LOADSAVESTATE))->SetAllowSaving(false);
-			OpenLoadSaveGump();
+			// The save was loaded over the title screen (LoadSaveState); the
+			// world is already the save's.
 
 			m_fadeState = FadeState::FADE_IN;
 			m_fadeDuration = 1.0f;
@@ -8541,4 +8546,83 @@ void MainState::SpawnDebugDuelingField()
 		+ " pirates. Press C to fight.",
 		YELLOW);
 	AddConsoleString("Debug: Ctrl+Shift+D reloads the arena.", WHITE);
+}
+
+void MainState::ReturnToMainMenu()
+{
+	Log("MainState::ReturnToMainMenu - ending the game in progress");
+
+	// Whatever is running ends first, while its objects still exist.
+	if (g_releaseTourRunning)
+		EndReleaseTour();
+	if (g_isCombatMode)
+		LeaveCombatMode();
+	if (g_gumpManager)
+		g_gumpManager->CloseAllGumps();
+	ClearBarks();
+	SetFirstPersonMouseLook(false);
+	g_firstPersonEnabled = false;
+	StopCameraFlight();
+	g_openBuildings.clear();
+	g_allRoofsOpen = false;
+	for (FireworkShell& shell : g_fireworkShells)
+		shell = FireworkShell{};
+	if (g_ScriptingSystem)
+		g_ScriptingSystem->ClearAllCoroutines();
+	ClearSeventhCirclePending();
+	g_flyingProjectiles.clear();
+	if (g_SoundSystem)
+		g_SoundSystem->StopWorldSounds();
+
+	// The world as a new game starts it: objects, NPCs, party, flags, time,
+	// weather. Same path as loading a save.
+	PresentBusyFrame("Returning to the main menu...");
+	{
+		SpellClockHold holdTimers;
+		if (GameSerializer::RestoreNewGameSnapshot())
+			RebuildWorldFromLoadedData();
+		else
+		{
+			EndBusyFrame();
+			Log("MainState::ReturnToMainMenu - could not restore the new game: " + GameSerializer::GetLastError());
+		}
+	}
+
+	// This state's own record of the session, as at first entry.
+	m_ranIntroScript = false;
+	m_introScriptRunning = false;
+	m_newGamePlasmaUntil = 0.0;
+	m_awaitingInitialScheduleSettle = false;
+	m_initialScheduleQuietFrames = 0;
+	m_initialScheduleTimeout = 0.0f;
+	m_showUIElements = true;
+	m_hasShownWelcomeMessages = false;
+	m_helpConsoleLineShown = false;
+	m_npcSchedulesEnabled = false;
+	m_npcPathfindingEnabled = false;
+	m_loadOnEntry = false;
+	m_paused = false;
+	m_isPopupShowing = false;
+	m_fadeState = FadeState::FADE_NONE;
+	m_fadeHoldBlack = false;
+	m_currentFadeAlpha = 255;
+	m_allowMovingStaticObjects = false;
+	m_selectedObject = 0;
+	m_heightCutoff = 16.0f;
+	m_statsPanelMode = StatsPanelMode::Stats;
+	m_statsPanelPaperdollNpcId = -1;
+	g_allowInput = true;
+	g_cameraLockObjectId = -1;
+	// The title screen's camera, as at start-up (Main.cpp).
+	g_cameraDistance = 26.0f;
+	g_cameraRotation = 0.0f;
+	g_CameraMovementSpeed = Vector3{ 0.0f, 0.0f, 0.0f };
+	g_camera.target = Vector3{ 1071.0f, 0.0f, 2209.0f };
+	g_camera.position = Vector3Add(g_camera.target, Vector3{ g_cameraDistance, g_cameraDistance, g_cameraDistance });
+	g_camera.fovy = g_cameraDistance;
+	if (auto* loadSave = dynamic_cast<LoadSaveState*>(g_StateMachine->GetState(STATE_LOADSAVESTATE)))
+		loadSave->SetAllowSaving(true);
+	ClearConsole();
+
+	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }

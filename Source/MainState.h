@@ -68,6 +68,9 @@ public:
    
    void SetupGame();
    void RebuildWorldFromLoadedData();  // Rebuild spatial indexing after loading a save
+   // Ends the game in progress, puts the world back as a new game starts it
+   // and goes to the title screen ("Back to Main Menu" in Options).
+   void ReturnToMainMenu();
 
    void OpenGump(int id);
    void OpenSpellbookGump(int npcId);

@@ -24,6 +24,9 @@ public:
 	virtual void Draw() override;
 
 	void SetAllowSaving(bool allowSaving) { m_allowSaving = allowSaving; }
+	// Opened over the title screen ("Load Game"): closing goes back to the
+	// title, and a load starts the game. Cleared when the dialog closes.
+	void SetOpenedFromTitle(bool fromTitle) { m_openedFromTitle = fromTitle; }
 
 private:
 	// GUI instance
@@ -41,6 +44,7 @@ private:
 	int m_selectedSlot = -1;
 
 	bool m_allowSaving = true; // Sometimes we only want the player to be able to load.
+	bool m_openedFromTitle = false;
 
 	// Ghost serializer for loading the GUI
 	std::unique_ptr<GhostSerializer> m_serializer;

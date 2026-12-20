@@ -35,6 +35,11 @@ public:
 	// in the same session gives the same world as loading after a restart.
 	static void CapturePristineWorld();
 	static bool HasPristineWorld();
+	// The whole world as a new game starts it, kept in memory (taken once the
+	// map is loaded). Restoring it puts everything back as before any play, for
+	// "Back to Main Menu". Call RebuildWorldFromLoadedData after restoring.
+	static void CaptureNewGameSnapshot();
+	static bool RestoreNewGameSnapshot();
 
 	// Save to memory, load it back, and compare the world before and after,
 	// field by field (independently of the save code), plus a second save
