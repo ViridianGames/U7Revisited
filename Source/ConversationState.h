@@ -37,6 +37,10 @@ public:
 		std::vector<int> data;
 		int npcId;
 		int frame;
+		// Spoken dialogue: the whole text of the call, on its first page only, and who says it.
+		std::string voiceText;
+		std::string voiceSpeaker;
+		bool voiced = false;
 	};
 
 	ConversationState()
@@ -64,6 +68,7 @@ public:
 		m_npcFrame = frame;
 		m_mainNpcId = npcId;
 		m_mainNpcFrame = frame;
+		m_queueSpeakerId = npcId;
 	}
 
 	// reset_conv_face: back to the NPC the conversation was started with.
@@ -77,7 +82,7 @@ public:
 		AddStep(step);
 	}
 
-	void AddStep(ConversationStep step) { m_steps.push_back(step); }
+	void AddStep(ConversationStep step);
 
 	// Pages that fit the main dialogue panel. One entry when the text already fits.
 	// A break is moved back to the start of a sentence that would not finish
@@ -113,6 +118,7 @@ public:
 	int m_npcFrame;
 	int m_mainNpcId = 0;     // who the conversation was started with
 	int m_mainNpcFrame = 0;
+	int m_queueSpeakerId = 0;  // whose portrait the last queued step leaves up
 	int m_secondSpeakerId;
 	int m_secondSpeakerFrame;
 

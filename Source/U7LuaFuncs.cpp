@@ -217,13 +217,15 @@ static int LuaAddDialogue(lua_State *L)
     NPCDebugPrint("LUA: add_dialogue called with " + text);
 
     const std::vector<std::string> pages = ConversationState::SplitDialogueToFit(text);
-    for (const std::string& page : pages)
+    for (size_t i = 0; i < pages.size(); ++i)
     {
         ConversationState::ConversationStep step;
         step.type = ConversationState::ConversationStepType::STEP_ADD_DIALOGUE;
-        step.dialog = page;
+        step.dialog = pages[i];
         step.npcId = 0;
         step.frame = 0;
+        if (i == 0)
+            step.voiceText = text;  // spoken once, across all its pages
         g_ConversationState->AddStep(step);
     }
 
@@ -255,6 +257,7 @@ static int LuaSecondSpeaker(lua_State *L)
     step.dialog = secondSpeakerDialog;
     step.npcId = npc_id;
     step.frame = frame;
+    step.voiceText = secondSpeakerDialog;
     g_ConversationState->AddStep(step);
 
     return  lua_yield(L, 0);

@@ -10,6 +10,7 @@
 #include "Geist/ScriptingSystem.h"
 #include "U7Globals.h"
 #include "U7Localization.h"
+#include "U7Voice.h"
 #include "U7Object.h"
 #include "MainState.h"
 #include "rlgl.h"
@@ -3352,6 +3353,9 @@ void MainState::ShowBarkNow(U7Object* object, const std::string& text, float dur
 	m_barkText = text;
 	if (autoUpdate && object)
 		m_barkText = GetObjectDisplayName(object);
+	// Spoken barks: only what people say, not item names, and never over dialogue.
+	else if (object && object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && U7Voice::IsEnabled())
+		U7Voice::SpeakIfIdle(U7Voice::NpcSpeaker(object->m_NPCID) + "|bark", text);
 }
 
 void MainState::AdvanceBarkQueue()

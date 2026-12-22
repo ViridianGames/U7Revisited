@@ -1,4 +1,5 @@
 #include "Geist/Globals.h"
+#include "U7Voice.h"
 #include "Geist/Logging.h"
 #include "Geist/Gui.h"
 #include "Geist/ParticleSystem.h"
@@ -633,8 +634,23 @@ void ConversationState::OnEnter()
 	SetFirstPersonMouseLook(false);
 }
 
+void ConversationState::AddStep(ConversationStep step)
+{
+	if (step.type == ConversationStepType::STEP_CHANGE_PORTRAIT)
+		m_queueSpeakerId = step.npcId;
+	if (!step.voiceText.empty())
+	{
+		// Start making the clip now, so it is ready when the line is shown.
+		const int speaker = (step.type == ConversationStepType::STEP_SECOND_SPEAKER) ? step.npcId : m_queueSpeakerId;
+		step.voiceSpeaker = U7Voice::NpcSpeaker(speaker);
+		U7Voice::Prepare(step.voiceSpeaker, step.voiceText);
+	}
+	m_steps.push_back(step);
+}
+
 void ConversationState::OnExit()
 {
+	U7Voice::Stop();
 	m_scriptEnded = false;
 	m_answers.clear();
 	m_savedAnswers.clear();
@@ -689,6 +705,12 @@ void ConversationState::Update()
 			g_StateMachine->PopState();
 			return;
 		}
+		if (!m_steps[0].voiced)
+		{
+			m_steps[0].voiced = true;
+			if (!m_steps[0].voiceText.empty())
+				U7Voice::Speak(m_steps[0].voiceSpeaker, m_steps[0].voiceText);
+		}
 		m_currentDialogue = m_steps[0].dialog;
 		if (g_InputSystem->WasLButtonClicked())
 			EraseTopStep();
@@ -714,6 +736,12 @@ void ConversationState::Update()
 		case ConversationStepType::STEP_ADD_DIALOGUE:
 			if (!m_secondSpeakerActive)
 			{
+				if (!m_steps[0].voiced)
+				{
+					m_steps[0].voiced = true;
+					if (!m_steps[0].voiceText.empty())
+						U7Voice::Speak(m_steps[0].voiceSpeaker, m_steps[0].voiceText);
+				}
 				m_currentDialogue = m_steps[0].dialog;
 				if (m_steps.size() == 0 && m_answers.size() > 0)
 				{
@@ -739,6 +767,12 @@ void ConversationState::Update()
 			m_secondSpeakerFrame = m_steps[0].frame;
 			m_secondSpeakerDialogue = m_steps[0].dialog;
 			m_secondSpeakerActive = true;
+			if (!m_steps[0].voiced)
+			{
+				m_steps[0].voiced = true;
+				if (!m_steps[0].voiceText.empty())
+					U7Voice::Speak(m_steps[0].voiceSpeaker, m_steps[0].voiceText);
+			}
 			m_waitingForAnswer = false;
 			break;
 		case ConversationStepType::STEP_MULTIPLE_CHOICE:
