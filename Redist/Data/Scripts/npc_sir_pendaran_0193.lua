@@ -15,7 +15,7 @@ function npc_sir_pendaran_0193(eventid, objectref)
             add_dialogue("You are greeted with a stern look on this man's face.")
             set_flag(618, true)
         else
-            add_dialogue("\"^\" .. var_0000 .. \".\" He nods at you.")
+            add_dialogue("\"^" .. var_0000 .. ".\" He nods at you.")
         end
         while true do
             local answer = get_answer()
@@ -26,7 +26,7 @@ function npc_sir_pendaran_0193(eventid, objectref)
                 add_dialogue("\"I am a knight here in Serpent's Hold. 'Tis my job to help protect the citizens of Britannia.\"")
                 add_answer({"Serpent's Hold", "protect"})
             elseif answer == "protect" then
-                add_dialogue("\"Aye, \" .. var_0000 .. \". Britannia can be a dangerous place outside town boundaries. Especially now that the ruling faction have gone soft!\"")
+                add_dialogue("\"Aye, " .. var_0000 .. ". Britannia can be a dangerous place outside town boundaries. Especially now that the ruling faction have gone soft!\"")
                 remove_answer("protect")
                 add_answer({"soft", "ruling faction"})
             elseif answer == "ruling faction" then
@@ -38,17 +38,17 @@ function npc_sir_pendaran_0193(eventid, objectref)
                 remove_answer({"worthless", "soft"})
                 add_answer("Fellowship")
             elseif answer == "Fellowship" then
-                add_dialogue("\"A noble group of people who strive to instill a greater sense of spiritual knowledge throughout all of Britannia. 'Twill be but a matter of time, \" .. var_0000 .. \", before all people will see the wisdom.\"")
+                add_dialogue("\"A noble group of people who strive to instill a greater sense of spiritual knowledge throughout all of Britannia. 'Twill be but a matter of time, " .. var_0000 .. ", before all people will see the wisdom.\"")
                 remove_answer("Fellowship")
             elseif answer == "Serpent's Hold" then
                 add_dialogue("\"I live here in the hold with my lady.\"")
                 add_answer("lady")
                 remove_answer("Serpent's Hold")
             elseif answer == "lady" then
-                add_dialogue("\"Her name is Jehanne, \" .. var_0000 .. \",\" he says suspiciously. \"She is the provisioner.\"")
+                add_dialogue("\"Her name is Jehanne, " .. var_0000 .. ",\" he says suspiciously. \"She is the provisioner.\"")
                 remove_answer("lady")
             elseif answer == "statue" then
-                add_dialogue("\"Terrible shame, \" .. var_0000 .. \".\" He eyes you coldly.")
+                add_dialogue("\"Terrible shame, " .. var_0000 .. ".\" He eyes you coldly.")
                 if get_flag(605) then
                     add_answer("Thou didst do it!")
                 end
@@ -69,10 +69,10 @@ function npc_sir_pendaran_0193(eventid, objectref)
                 add_dialogue("Nodding his agreement, he sighs again, and turns away.")
                 return
             elseif answer == "no need" then
-                add_dialogue("\"No, no, \" .. var_0000 .. \". Thou hast shown me the way. I must repent.\" He turns away from you to reflect on his decision.")
+                add_dialogue("\"No, no, " .. var_0000 .. ". Thou hast shown me the way. I must repent.\" He turns away from you to reflect on his decision.")
                 return
             elseif answer == "bye" then
-                add_dialogue("\"Good day to thee, \" .. var_0000 .. \".\"")
+                add_dialogue("\"Good day to thee, " .. var_0000 .. ".\"")
                 break
             end
         end

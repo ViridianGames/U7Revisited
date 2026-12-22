@@ -19,12 +19,12 @@ function npc_lady_tory_0200(eventid, objectref)
             add_dialogue("The woman smiles at you compassionately.")
             set_flag(625, true)
         else
-            add_dialogue("Tory smiles and reaches out to you. \"Hello, \" .. var_0000 .. \". I sense thou art troubled.\"")
+            add_dialogue("Tory smiles and reaches out to you. \"Hello, " .. var_0000 .. ". I sense thou art troubled.\"")
         end
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am Lady Tory, \" .. var_0001 .. \".\"")
+                add_dialogue("\"I am Lady Tory, " .. var_0001 .. ".\"")
                 if not get_flag(631) then
                     add_dialogue("\"Mother of Riky,\" she says, sobbing.")
                     add_answer("Riky")
@@ -41,13 +41,13 @@ function npc_lady_tory_0200(eventid, objectref)
                         var_0004 = utility_party_has_items_1073(2, 359, 730, 1, 357)
                         if var_0004 then
                             utility_set_party_quest_prop8_1041(100)
-                            add_dialogue("\"I cannot begin to express my gratitude, \" .. var_0001 .. \". Thank thee ever so much!\"")
+                            add_dialogue("\"I cannot begin to express my gratitude, " .. var_0001 .. ". Thank thee ever so much!\"")
                             add_dialogue("She begins sobbing for joy. \"Pl-please set him back gently in the cradle.\"")
                             set_flag(632, true)
                         else
                             var_0005 = utility_party_has_items_1073(359, 359, 730, 1, 357)
                             if var_0005 then
-                                add_dialogue("\"Why, that's not my little Riky, \" .. var_0001 .. \". Thou hast someone else's child. Oh, where could my boy have been taken?\" she says, crying.")
+                                add_dialogue("\"Why, that's not my little Riky, " .. var_0001 .. ". Thou hast someone else's child. Oh, where could my boy have been taken?\" she says, crying.")
                             else
                                 add_dialogue("\"But, I see no child with thee. Thine humor is quite dark. Please return when thou art carrying my baby boy!\"")
                                 return
@@ -58,7 +58,7 @@ function npc_lady_tory_0200(eventid, objectref)
                     end
                 else
                     set_flag(631, true)
-                    add_dialogue("\"My poor baby boy. He -- he was taken one night by cruel harpies who wanted a child for their own. I -- I know not where they have taken him, but I have heard some of the knights mention that a group of the vile women-birds cluster around the shrine of Honor. But, they have not yet been able to defeat them.\" She sniffs. \"But thou \" .. var_0001 .. \", thou wilt help me get my child back. Oh, please, wilt thou?\"")
+                    add_dialogue("\"My poor baby boy. He -- he was taken one night by cruel harpies who wanted a child for their own. I -- I know not where they have taken him, but I have heard some of the knights mention that a group of the vile women-birds cluster around the shrine of Honor. But, they have not yet been able to defeat them.\" She sniffs. \"But thou " .. var_0001 .. ", thou wilt help me get my child back. Oh, please, wilt thou?\"")
                     var_0006 = ask_yes_no()
                     if var_0006 then
                         add_dialogue("\"I cannot thank thee enough for helping me!\" She appears to have cheered up greatly.")
@@ -129,7 +129,7 @@ function npc_lady_tory_0200(eventid, objectref)
                 var_0008 = npc_id_in_party(1)
                 if var_0008 then
                     second_speaker(1, 0, "Iolo smiles proudly.")
-                    second_speaker(1, 0, "\"My shop has, er, grown a bit since thou wert here last, \" .. var_0000 .. \".\"")
+                    second_speaker(1, 0, "\"My shop has, er, grown a bit since thou wert here last, " .. var_0000 .. ".\"")
                 end
                 remove_answer("Sir Jordan")
             elseif answer == "bye" then
