@@ -4,7 +4,7 @@
   u7voice.py cast   VOICE_DIR [SPEAKER ...]     design one reference voice per speaker of cast.txt
   u7voice.py speak  OUT_BASE SPEAKER TEXT_FILE   make OUT_BASE.ogg (called by the engine)
   u7voice.py say    VOICE_DIR SPEAKER "text"     make a clip by hand and print its path
-  u7voice.py prewarm VOICE_DIR SCRIPTS_DIR [NPC_NUMBER ...]
+  u7voice.py prewarm VOICE_DIR SCRIPTS_DIR [--recheck-short] [NPC_NUMBER ...]
                                                make the fixed add_dialogue lines of NPC scripts
                                                ahead of time (all NPCs in number order by default)
 
@@ -219,6 +219,34 @@ def voice_for(voice_dir, speaker):
     raise SystemExit('no reference voice for ' + speaker + ' (run: u7voice.py cast ' + voice_dir + ')')
 
 
+def heard_ok(url, key, language, text, path):
+    want = words(text)
+    return len(want & words(transcribe(url, key, path, language))) / max(len(want), 1) >= 0.75
+
+
+def make_segment(url, key, language, text, ref, rtext, path):
+    """Short lines sometimes come out clipped ("Lebt wohl, Avatar!" -> "Lebt wohl."): those are
+    checked with a transcription and made again with another seed."""
+    tries = 4 if len(text.split()) <= 8 else 1
+    for seed in range(1, tries + 1):
+        generate(url, key, [('text', text), ('language', language), ('ref_audio', ref),
+                            ('ref_text', rtext), ('seed', str(seed))], path)
+        if tries == 1 or heard_ok(url, key, language, text, path):
+            return True
+    return False
+
+
+def short_clip_ok(voice_dir, speaker, text, clip):
+    """For prewarm: check an existing clip of a short line."""
+    if len(clean(text).split()) > 8:
+        return True
+    url, key, language = settings(voice_dir)
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = os.path.join(tmp, 'c.wav')
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', clip, wav], check=True)
+        return heard_ok(url, key, language, ' '.join(p for _, p in segments(text)), wav)
+
+
 def make_clip(voice_dir, speaker, text, out_base):
     url, key, language = settings(voice_dir)
     bark = speaker.endswith('|bark')
@@ -231,8 +259,7 @@ def make_clip(voice_dir, speaker, text, out_base):
         for i, (speech, part) in enumerate(parts):
             ref, rtext = voice_for(voice_dir, speaker if speech else 'narrator')
             path = os.path.join(tmp, '%03d.wav' % i)
-            generate(url, key, [('text', part), ('language', language), ('ref_audio', ref),
-                                ('ref_text', rtext), ('seed', '1')], path)
+            make_segment(url, key, language, part, ref, rtext, path)
             pieces.append(path)
         listing = os.path.join(tmp, 'list.txt')
         gap = os.path.join(tmp, 'gap.wav')
@@ -282,7 +309,7 @@ def capitalize_marks(s):
     return ''.join(out)
 
 
-def cmd_prewarm(voice_dir, scripts_dir, only):
+def cmd_prewarm(voice_dir, scripts_dir, only, recheck=False):
     jobs = []
     for fn in sorted(os.listdir(scripts_dir)):
         m = re.match(r'npc_.+_(\d{4})\.lua$', fn)
@@ -302,8 +329,10 @@ def cmd_prewarm(voice_dir, scripts_dir, only):
     for _, speaker, text in jobs:
         base = os.path.join(voice_dir, clip_key(speaker, text))
         if os.path.exists(base + '.ogg'):
-            done += 1
-            continue
+            if not (recheck and not short_clip_ok(voice_dir, speaker, text, base + '.ogg')):
+                done += 1
+                continue
+            print('remaking:', speaker, text[:60], flush=True)
         try:
             make_clip(voice_dir, speaker, text, base)
             made += 1
@@ -324,7 +353,8 @@ def main():
         out_base, speaker, text_file = sys.argv[2:5]
         make_clip(os.path.dirname(out_base), speaker, open(text_file, encoding='utf-8').read(), out_base)
     elif mode == 'prewarm':
-        cmd_prewarm(sys.argv[2], sys.argv[3], set(sys.argv[4:]))
+        args = [a for a in sys.argv[4:] if a != '--recheck-short']
+        cmd_prewarm(sys.argv[2], sys.argv[3], set(args), '--recheck-short' in sys.argv)
     elif mode == 'say':
         voice_dir, speaker, text = sys.argv[2:5]
         print(make_clip(voice_dir, speaker, text, os.path.join(voice_dir, clip_key(speaker, text))))

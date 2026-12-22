@@ -3345,6 +3345,27 @@ void MainState::ClearBarks()
 	m_barkQueue.clear();
 }
 
+// Some scripts bark a sentence in pieces ("...", "wird."). Only whole utterances are spoken:
+// they start with a capital letter (or a quote/ellipsis) and are more than one bare word.
+static bool IsWholeBark(const std::string& text)
+{
+	size_t i = text.find_first_not_of(" \t\"'.");
+	if (i == std::string::npos)
+		return false;
+	if (std::islower(static_cast<unsigned char>(text[i])))
+		return false;
+	size_t words = 0;
+	bool inWord = false;
+	for (unsigned char c : text)
+	{
+		bool letter = std::isalnum(c) || c >= 0x80;
+		if (letter && !inWord)
+			++words;
+		inWord = letter;
+	}
+	return words > 1 || text.find_first_of("!?") != std::string::npos;
+}
+
 void MainState::ShowBarkNow(U7Object* object, const std::string& text, float duration, bool autoUpdate)
 {
 	m_barkObject = object;
@@ -3354,7 +3375,7 @@ void MainState::ShowBarkNow(U7Object* object, const std::string& text, float dur
 	if (autoUpdate && object)
 		m_barkText = GetObjectDisplayName(object);
 	// Spoken barks: only what people say, not item names, and never over dialogue.
-	else if (object && object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && U7Voice::IsEnabled())
+	else if (object && object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && U7Voice::IsEnabled() && IsWholeBark(text))
 		U7Voice::SpeakIfIdle(U7Voice::NpcSpeaker(object->m_NPCID) + "|bark", text);
 }
 
