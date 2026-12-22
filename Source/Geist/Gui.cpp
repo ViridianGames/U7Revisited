@@ -276,6 +276,7 @@ GuiTextButton* Gui::AddTextButton(int ID, int posx, int posy, std::string text, 
 		font = m_Font.get();
 	}
 
+	text = TranslateGuiText(text);
 	Vector2 textDims = MeasureTextEx(*font, text.c_str(), float(font->baseSize) / 2.0f, 1);
 
 	shared_ptr<GuiTextButton> textbutton = make_shared<GuiTextButton>(this);
@@ -426,6 +427,7 @@ GuiStretchButton* Gui::AddStretchButtonCentered(int ID, int posy, string label,
 	std::shared_ptr<Sprite> inactiveLeft, std::shared_ptr<Sprite> inactiveRight, std::shared_ptr<Sprite> inactiveCenter, int indent,
 	Color color, int group, int active, bool shadowed)
 {
+	label = TranslateGuiText(label);
 	float textWidth = float(MeasureText(label.c_str(), m_Font->baseSize));
 	float width = activeLeft->m_sourceRect.width + textWidth + activeRight->m_sourceRect.width;
 

@@ -1,0 +1,118 @@
+# Deutsche Oberflaechentexte fuer U7Revisited (Englisch=Deutsch, eine Zeile je Eintrag)
+
+# Antworten im Gespraech
+Yes=Ja
+No=Nein
+
+# Anrede und Pronomen, die die Engine einsetzt
+Milord=Mylord
+Milady=Mylady
+him=ihm
+her=ihr
+
+# Titelbildschirm
+Start New Game=Neues Spiel
+Load Game=Spiel laden
+Sandbox Mode=Sandkasten-Modus
+Watch The Patreon Parade!=Patreon-Parade ansehen!
+Credits=Mitwirkende
+Options=Optionen
+Quit=Beenden
+Shape Editor=Shape-Editor
+Male=Mann
+Female=Frau
+Name:=Name:
+Back=Zurück
+Start=Start
+CREDITS!=MITWIRKENDE!
+Special Thanks!=Besonderer Dank!
+
+# Optionen
+System=System
+Gameplay=Spiel
+Music Volume:=Musik:
+Sound Volume:=Geräusche:
+Resolution:=Auflösung:
+Fullscreen:=Vollbild:
+Combat Style:=Kampfstil:
+Original=Original
+Real-Time-Pause=Echtzeit mit Pause
+Turn-Based=Rundenbasiert
+Save/Load=Speichern/Laden
+Back to Game=Zurück zum Spiel
+Back to Main Menu=Zum Hauptmenü
+Please restart to change resolution.=Neustart nötig, um die Auflösung zu ändern.
+
+# Spielbildschirm
+Equip=Ausr.
+Stats=Werte
+Pack=Pack
+X:=X:
+Y:=Y:
+Time:=Zeit:
+Date:=Datum:
+Jan=Jan
+Feb=Feb
+Mar=Mär
+Apr=Apr
+May=Mai
+Jun=Jun
+Jul=Jul
+Aug=Aug
+Sep=Sep
+Oct=Okt
+Nov=Nov
+Dec=Dez
+GOLD:=GOLD:
+WEIGHT:=GEWICHT:
+Unknown=Unbekannt
+Sort=Sortieren
+
+# Zauberbuch
+Circle=Kreis
+Linear=Linear
+First=Erster
+Second=Zweiter
+Third=Dritter
+Fourth=Vierter
+Fifth=Fünfter
+Sixth=Sechster
+Seventh=Siebter
+Eighth=Achter
+
+# Meldungen
+Leaving combat.=Kampf beendet.
+Time resumes.=Die Zeit läuft weiter.
+Out of range=Außer Reichweite
+Cannot put lit torch in a container.=Eine brennende Fackel kann nicht in einen Behälter.
+No save file in this slot=Kein Spielstand in diesem Platz
+Please enter a save name=Bitte einen Namen für den Spielstand eingeben
+Press H for help.=Drücke H für Hilfe.
+Press ESC to exit.=ESC zum Beenden.
+
+# Gegenstandsinfo (Tooltip)
+Weight:=Gewicht:
+Volume:=Volumen:
+Damage:=Schaden:
+Armor:=Rüstung:
+Range:=Reichweite:
+Thrown range:=Wurfweite:
+Melee range:=Nahkampf:
+Powers:=Kräfte:
+Special=Spezial
+Fire=Feuer
+Magic=Magie
+Lightning=Blitz
+Ethereal=Ätherisch
+Sonic=Schall
+Sleep=Schlaf
+Charm=Bezaubern
+Curse=Fluch
+Poison=Gift
+Paralyze=Lähmung
+Magebane=Magierbann
+No damage=Kein Schaden
+Lucky=Glück
+Autohit=Trifft immer
+Spell targeting cancelled.=Zielwahl abgebrochen.
+Combat paused.=Kampf pausiert.

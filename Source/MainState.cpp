@@ -9,6 +9,7 @@
 #include "Geist/Engine.h"
 #include "Geist/ScriptingSystem.h"
 #include "U7Globals.h"
+#include "U7Localization.h"
 #include "U7Object.h"
 #include "MainState.h"
 #include "rlgl.h"
@@ -3438,11 +3439,11 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 		float weight = object->GetWeight();
 		std::ostringstream weightStream;
 		weightStream << std::fixed << std::setprecision(weight >= 10.0f ? 0 : 1) << weight;
-		m_objectInfoTooltipWeight = "Weight: " + weightStream.str();
+		m_objectInfoTooltipWeight = U7Localization::Tr("Weight:") + " " + weightStream.str();
 
 		float volume = (object->m_objectData) ? object->m_objectData->m_volume : 0.0f;
 		std::ostringstream volumeStream;
-		volumeStream << "Volume: " << static_cast<int>(volume);
+		volumeStream << U7Localization::Tr("Volume:") << " " << static_cast<int>(volume);
 		m_objectInfoTooltipVolume = volumeStream.str();
 	}
 
@@ -3451,7 +3452,7 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 	{
 		if (const WeaponData* w = GetWeaponData(shapeId))
 		{
-			std::string dmg = "Damage: " + std::to_string(static_cast<int>(w->damage));
+			std::string dmg = U7Localization::Tr("Damage:") + " " + std::to_string(static_cast<int>(w->damage));
 			if (w->damageType != WeaponDamageType::Normal)
 			{
 				const char* typeName = "Special";
@@ -3465,7 +3466,7 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 				default: break;
 				}
 				dmg += " (";
-				dmg += typeName;
+				dmg += U7Localization::Tr(typeName);
 				dmg += ")";
 			}
 			m_objectInfoTooltipCombat.push_back(std::move(dmg));
@@ -3476,13 +3477,13 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 			{
 			case WeaponUses::PoorThrown:
 			case WeaponUses::Thrown:
-				rangeLine = "Thrown range: ";
+				rangeLine = U7Localization::Tr("Thrown range:") + " ";
 				break;
 			case WeaponUses::Ranged:
-				rangeLine = "Range: ";
+				rangeLine = U7Localization::Tr("Range:") + " ";
 				break;
 			default:
-				rangeLine = "Melee range: ";
+				rangeLine = U7Localization::Tr("Melee range:") + " ";
 				break;
 			}
 			rangeLine += std::to_string(static_cast<int>(w->range));
@@ -3494,7 +3495,7 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 					return;
 				if (!powers.empty())
 					powers += ", ";
-				powers += label;
+				powers += U7Localization::Tr(label);
 			};
 			appendPower(WeaponPower::Sleep, "Sleep");
 			appendPower(WeaponPower::Charm, "Charm");
@@ -3507,21 +3508,21 @@ void MainState::ShowObjectInfoTooltip(U7Object* object)
 			{
 				if (!powers.empty())
 					powers += ", ";
-				powers += "Lucky";
+				powers += U7Localization::Tr("Lucky");
 			}
 			if (w->autohit)
 			{
 				if (!powers.empty())
 					powers += ", ";
-				powers += "Autohit";
+				powers += U7Localization::Tr("Autohit");
 			}
 			if (!powers.empty())
-				m_objectInfoTooltipCombat.push_back("Powers: " + powers);
+				m_objectInfoTooltipCombat.push_back(U7Localization::Tr("Powers:") + " " + powers);
 		}
 		else if (const ArmorData* a = GetArmorData(shapeId))
 		{
 			m_objectInfoTooltipCombat.push_back(
-				"Armor: " + std::to_string(static_cast<int>(a->prot)));
+				U7Localization::Tr("Armor:") + " " + std::to_string(static_cast<int>(a->prot)));
 		}
 	}
 
@@ -5170,11 +5171,11 @@ void MainState::Draw()
 		DrawConsole();
 
 		//  Draw XY coordinates below the minimap
-		string minimapXY = "X: " + to_string(int(g_camera.target.x)) + " Y: " + to_string(int(g_camera.target.z)) + " ";
+		string minimapXY = (U7Localization::Tr("X:") + " ") + to_string(int(g_camera.target.x)) + (" " + U7Localization::Tr("Y:") + " ") + to_string(int(g_camera.target.z)) + " ";
 		float textWidth = MeasureText(minimapXY.c_str(), g_Font->baseSize);
 		DrawTextEx(*g_SmallFont, minimapXY.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f }, g_SmallFont->baseSize, 1, WHITE);
 
-		string timeString = "Time: " + to_string(g_hour) + ":" + (g_minute < 10 ? "0" : "") + to_string(g_minute) + " (" + to_string(g_scheduleTime) + ")";
+		string timeString = (U7Localization::Tr("Time:") + " ") + to_string(g_hour) + ":" + (g_minute < 10 ? "0" : "") + to_string(g_minute) + " (" + to_string(g_scheduleTime) + ")";
 		DrawTextEx(*g_SmallFont, timeString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		static const char* kMonthAbbr[12] = {
@@ -5182,8 +5183,8 @@ void MainState::Draw()
 			"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
 		};
 		const unsigned int mon = (g_month < 1u) ? 1u : ((g_month > 12u) ? 12u : g_month);
-		string dateString = "Date: " + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth)
-			+ "/" + kMonthAbbr[mon - 1u];
+		string dateString = (U7Localization::Tr("Date:") + " ") + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth)
+			+ "/" + U7Localization::Tr(kMonthAbbr[mon - 1u]);
 		DrawTextEx(*g_SmallFont, dateString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + 2 * g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		// Draw character panel below xy/time
@@ -5681,7 +5682,7 @@ void MainState::DrawStats()
 	{
 		const auto mode = static_cast<StatsPanelMode>(i);
 		const Rectangle btn = StatsPanelTabRect(i);
-		DrawPartyNameStretchButton(btn.x, btn.y, btn.width, StatsPanelTabLabel(mode),
+		DrawPartyNameStretchButton(btn.x, btn.y, btn.width, U7Localization::Tr(StatsPanelTabLabel(mode)),
 			mode == m_statsPanelMode);
 	}
 

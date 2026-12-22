@@ -1,5 +1,6 @@
 #include "U7GumpStats.h"
 #include "U7Globals.h"
+#include "U7Localization.h"
 #include "U7Object.h"
 #include "Geist/ResourceManager.h"
 #include "Geist/Logging.h"
@@ -85,7 +86,7 @@ void GumpStats::OnEnter()
 				}
 				else
 				{
-					nameText->m_String = "Unknown";
+					nameText->m_String = U7Localization::Tr("Unknown");
 				}
 			}
 		}
@@ -319,7 +320,7 @@ void GumpStats::Draw()
 		{
 			auto goldText = static_cast<GuiTextArea*>(goldElement.get());
 			if (m_npcId == 0)
-				goldText->m_String = "GOLD: " + std::to_string(GetPartyGold());
+				goldText->m_String = (U7Localization::Tr("GOLD:") + " ") + std::to_string(GetPartyGold());
 			else
 				goldText->m_String = "";
 		}
@@ -343,7 +344,7 @@ void GumpStats::Draw()
 				{
 					int currentWeight = static_cast<int>(npcObject->GetWeight());
 					int maxWeight = static_cast<int>(g_Player->GetMaxWeight()); // For now all NPCs use Avatar's max weight
-					weightText->m_String = "WEIGHT: " + std::to_string(currentWeight) + "/" + std::to_string(maxWeight);
+					weightText->m_String = (U7Localization::Tr("WEIGHT:") + " ") + std::to_string(currentWeight) + "/" + std::to_string(maxWeight);
 				}
 			}
 		}

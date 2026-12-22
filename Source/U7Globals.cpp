@@ -1,4 +1,5 @@
 #include "U7Globals.h"
+#include "U7Localization.h"
 #include "U7SpriteEffects.h"
 #include "U7Object.h"
 #include "WeatherSystem.h"
@@ -4917,7 +4918,7 @@ void ClearConsole()
 void AddConsoleString(std::string string, Color color, float starttime)
 {
 	ConsoleString temp;
-	temp.m_String = string;
+	temp.m_String = U7Localization::Tr(string);
 	temp.m_Color = color;
 	temp.m_StartTime = starttime;
 
@@ -4927,7 +4928,7 @@ void AddConsoleString(std::string string, Color color, float starttime)
 void AddConsoleString(std::string string, Color color)
 {
 	ConsoleString temp;
-	temp.m_String = string;
+	temp.m_String = U7Localization::Tr(string);
 	temp.m_Color = color;
 	temp.m_StartTime = GetTime();
 
@@ -6452,8 +6453,11 @@ void PrintNPCPathStats()
 
 // Helper function to parse U7 text format: "a/<singular>//<plural>/s"
 // Returns singular or plural with quantity
-std::string ParseU7TextFormat(const std::string& rawText, int quantity)
+std::string ParseU7TextFormat(const std::string& originalText, int quantity)
 {
+	// Names are only parsed for display, so show the translated entry when a language pack has one.
+	const std::string rawText = U7Localization::ItemName(originalText);
+
 	// Format can be:
 	// "bread" - no slashes, just a name
 	// "a/garlic//s" - article/singular_name/middle_part/plural_suffix

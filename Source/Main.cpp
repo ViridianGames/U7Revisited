@@ -335,12 +335,14 @@ int main(int argv, char** argc)
 
       U7Localization::Init();
       g_ResourceManager->m_TexturePathResolver = U7Localization::LocalizedPath;
+      SetGuiTextTranslator(U7Localization::Tr);
       const std::vector<int>& fontCodepoints = U7Localization::FontCodepoints();
-      auto loadUiFont = [&fontCodepoints](const char* path, int size)
+      auto loadUiFont = [&fontCodepoints](const std::string& path, int size)
       {
          const std::string localized = U7Localization::LocalizedPath(path);
          return LoadFontEx(localized.c_str(), size, const_cast<int*>(fontCodepoints.data()), int(fontCodepoints.size()));
       };
+      SetGuiFontLoader(loadUiFont);
 
       float baseFontSize = 9;
       const char* fontPath = "Data/Fonts/softsquare.ttf";
@@ -441,7 +443,7 @@ int main(int argv, char** argc)
       g_XButton = make_unique<Sprite>(g_ResourceManager->GetTexture("Images/GUI/guielements.png", false), 128, 0, 20, 20);
       g_GitHubButton = make_unique<Sprite>(g_ResourceManager->GetTexture("Images/GUI/guielements.png", false), 148, 0, 16, 16);
 
-      Image image = LoadImage("Images/GUI/gumps.png");
+      Image image = LoadImage(U7Localization::LocalizedPath("Images/GUI/gumps.png").c_str());
       g_statsBackground = make_shared<Texture2D>(LoadTextureFromImage(ImageFromImage(image, {233, 436, 133, 136})));
       UnloadImage(image);
 

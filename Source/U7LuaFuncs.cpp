@@ -1982,11 +1982,11 @@ static int LuaGetLordOrLady(lua_State *L)
     int lord_or_lady = 0; // TODO: g_Player->GetLordOrLady()
     if (g_Player->GetIsMale())
     {
-        lua_pushstring(L, "Milord");
+        lua_pushstring(L, U7Localization::Tr("Milord").c_str());
     }
     else
     {
-        lua_pushstring(L, "Milady");
+        lua_pushstring(L, U7Localization::Tr("Milady").c_str());
     }
     return 1;
 }
@@ -1996,11 +1996,11 @@ static int LuaGetHimOrHer(lua_State *L)
     int lord_or_lady = 0; // TODO: g_Player->GetLordOrLady()
     if (g_Player->GetIsMale())
     {
-        lua_pushstring(L, "him");
+        lua_pushstring(L, U7Localization::Tr("him").c_str());
     }
     else
     {
-        lua_pushstring(L, "her");
+        lua_pushstring(L, U7Localization::Tr("her").c_str());
     }
     return 1;
 }
