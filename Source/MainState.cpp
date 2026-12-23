@@ -28,6 +28,7 @@
 #include "NpcListWindow.h"
 #include "SoundSystem.h"
 #include "CombatMode.h"
+#include "U7LuaFuncs.h"
 #include "CombatState.h"
 #include "WeatherSystem.h"
 #include "GameSerializer.h"
@@ -215,6 +216,86 @@ namespace
 	// Right-justify a stats-panel value against the panel's inner right edge.
 	constexpr float kStatsValueRight = 638.0f;
 
+	// Stats panel art (gumps.png 219,758, 105x136, no text). Its left edge is
+	// 25 pixels right of the old 133-wide crop, which was drawn at 512.
+	constexpr float kStatsPanelDrawX = 537.0f;
+	constexpr float kStatsPanelTop = 200.0f;
+	constexpr float kStatsPanelArtHeight = 136.0f;
+	// Rows 16..111 of the art are plain body; row 112 starts the bottom border
+	// and the icon strip. The panel grows by repeating a body row above it.
+	constexpr float kStatsPanelStretchRow = 60.0f;
+	constexpr float kStatsPanelBottomStart = 112.0f;
+	constexpr float kStatsLabelLeft = kStatsPanelDrawX + 5.0f;
+
+	// Stats tab rows, top to bottom. The labels live here, in one place, so
+	// they can be localized. gapBefore separates the groups.
+	struct StatsRowDef
+	{
+		const char* label;
+		float gapBefore;
+	};
+	enum StatsRow
+	{
+		kStatsRowStr, kStatsRowDex, kStatsRowInt,
+		kStatsRowCombat, kStatsRowMagic,
+		kStatsRowHits, kStatsRowMana, kStatsRowArmor,
+		kStatsRowExp, kStatsRowLevel, kStatsRowTraining,
+		kStatsRowCount
+	};
+	constexpr StatsRowDef kStatsRows[kStatsRowCount] = {
+		{ "Strength:", 0.0f },
+		{ "Dexterity:", 0.0f },
+		{ "Intelligence:", 0.0f },
+		{ "Combat:", 2.0f },
+		{ "Magic:", 0.0f },
+		{ "Hits:", 2.0f },
+		{ "Mana:", 0.0f },
+		{ "Armor:", 0.0f },
+		{ "Exp:", 2.0f },
+		{ "Level:", 0.0f },
+		{ "Training:", 0.0f },
+	};
+
+	float StatsRowHeight()
+	{
+		return float(g_SmallFont.get()->baseSize);
+	}
+
+	// Top of a stats row: one row below the name line, plus the group gaps.
+	float StatsRowY(int row)
+	{
+		float gaps = 0.0f;
+		for (int i = 0; i <= row; ++i)
+			gaps += kStatsRows[i].gapBefore;
+		return 208.0f + float(row + 1) * StatsRowHeight() + gaps;
+	}
+
+	// How far the panel grows past its art. The art fits ten rows, the last
+	// starting 6 pixels of gaps lower (the old layout); each extra row adds one.
+	float StatsPanelExtraHeight()
+	{
+		const float fitsLastY = 208.0f + 10.0f * StatsRowHeight() + 6.0f;
+		const float over = StatsRowY(kStatsRowCount - 1) - fitsLastY;
+		return over > 0.0f ? over : 0.0f;
+	}
+
+	void DrawStatsPanelBackground()
+	{
+		const Texture2D& tex = *g_statsBackground.get();
+		const float w = float(tex.width);
+		const float extra = StatsPanelExtraHeight();
+		DrawTextureRec(tex, Rectangle{ 0, 0, w, kStatsPanelBottomStart },
+			Vector2{ kStatsPanelDrawX, kStatsPanelTop }, WHITE);
+		if (extra > 0.0f)
+		{
+			DrawTexturePro(tex, Rectangle{ 0, kStatsPanelStretchRow, w, 1 },
+				Rectangle{ kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart, w, extra },
+				Vector2{ 0, 0 }, 0, WHITE);
+		}
+		DrawTextureRec(tex, Rectangle{ 0, kStatsPanelBottomStart, w, kStatsPanelArtHeight - kStatsPanelBottomStart },
+			Vector2{ kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart + extra }, WHITE);
+	}
+
 	void DrawStatsValueRight(const std::string& text, float y)
 	{
 		const float fontSize = float(g_SmallFont.get()->baseSize);
@@ -268,7 +349,7 @@ namespace
 		const unsigned int flags = obj->m_flags;
 		const int food = static_cast<int>(npcIt->second->food);
 		float x = kStatAttsBaseX;
-		const float y = kStatAttsBaseY;
+		const float y = kStatAttsBaseY + StatsPanelExtraHeight();
 
 		if ((flags & kObjFlagAsleep) != 0)
 			DrawStatAttsIcon(kStatAttsAsleep, x, y);
@@ -820,8 +901,8 @@ void MainState::CalculateMouseOverUI()
 		return;
 	}
 
-	// Stats panel (right side) - drawn at (512, 200), background is 133x136
-	Rectangle statsPanelRect = { 512 * g_DrawScale, 200 * g_DrawScale, 133 * g_DrawScale, 136 * g_DrawScale };
+	// Stats panel (right side): the old 133x136 area from 512,200, plus any rows added below.
+	Rectangle statsPanelRect = { 512 * g_DrawScale, 200 * g_DrawScale, 133 * g_DrawScale, (136 + StatsPanelExtraHeight()) * g_DrawScale };
 
 	// Equip / Stats / Backpack tabs above the panel
 	Rectangle statsTabsRect = {
@@ -974,7 +1055,7 @@ void MainState::HandleEscapeKey()
 
 	if (g_isCombatMode)
 	{
-		LeaveCombatMode();
+		LeaveCombatModeByPlayer();
 		return;
 	}
 
@@ -1242,6 +1323,7 @@ namespace
 				{
 					shell.bursting = true;
 					shell.burstPos = shell.pos;
+					PlayFireworkBurstSound(shell.burstPos);
 					shell.burstAge = 0.0f;
 					shell.sparkCount = shell.highBurst ? kFireworkSparks : kFireworkSparksIso;
 					// A sphere: every spark at nearly the same speed, all directions.
@@ -1779,7 +1861,19 @@ namespace
 		g_releaseTour.openBuildings.clear();
 		g_allRoofsOpen = false;
 
-		g_mainState->m_fadeState = MainState::FadeState::FADE_NONE;
+		// Ending on (or fading to) black: come back up from black, rather than
+		// snapping to the game for a frame.
+		if (g_mainState->m_fadeState == MainState::FadeState::FADE_OUT || g_mainState->m_fadeHoldBlack
+			|| g_mainState->m_currentFadeAlpha > 0)
+		{
+			g_mainState->m_fadeHoldBlack = false;
+			g_mainState->m_fadeDuration = 1.0f;
+			g_mainState->m_fadeTime = 1.0f;
+			g_mainState->m_currentFadeAlpha = 255;
+			g_mainState->m_fadeState = MainState::FadeState::FADE_IN;
+		}
+		else
+			g_mainState->m_fadeState = MainState::FadeState::FADE_NONE;
 		g_mainState->m_showUIElements = true;
 		g_allowInput = true;
 
@@ -2064,7 +2158,7 @@ void MainState::HandleGameKeys()
 	if (IsKeyPressed(KEY_C))
 	{
 		if (g_isCombatMode)
-			LeaveCombatMode();
+			LeaveCombatModeByPlayer();
 		else if (kCombatStateEnabled)
 			EnterCombatMode();
 	}
@@ -3378,6 +3472,61 @@ void MainState::AdvanceBarkQueue()
 	}
 }
 
+// NPC proximity barks. The original keeps lines for sleeping, preaching,
+// farming, children's games and more in each NPC's proximity event (0) and in
+// the shared remark routine 0x42E, so it must have run that event for nearby
+// NPCs whatever they were doing. Exult only runs it from a few schedules. The
+// check timing is Exult's Npc_proximity_handler (every 2 to 6 seconds for each
+// NPC on or near the screen); the chance of running it at each check is ours.
+namespace
+{
+	constexpr float kProximityBarkRange = 20.0f;   // tiles from the Avatar
+	constexpr int kProximityBarkOdds = 6;          // 1 in this many checks
+	constexpr int kProximityCheckMinMs = 2000;
+	constexpr int kProximityCheckMaxMs = 6000;
+}
+
+void MainState::UpdateNpcProximityBarks()
+{
+	// Not during cutscenes (the intro holds input), except the release tour.
+	if (!g_Player || (!g_allowInput && !g_releaseTourRunning))
+		return;
+	U7Object* avatar = g_Player->GetAvatarObject();
+	if (!avatar)
+		return;
+
+	const double now = GetTime();
+	const Vector3 apos = avatar->GetPos();
+	for (const auto& [npcId, npcData] : g_NPCData)
+	{
+		if (npcId <= 0 || !npcData)
+			continue;
+		U7Object* npc = GetObjectFromID(npcData->m_objectID);
+		const bool near = npc && npc->m_followingSchedule && !npc->IsDeathStatus()
+			&& !g_Player->NPCIDInParty(npcId)
+			&& std::fabs(npc->m_Pos.x - apos.x) <= kProximityBarkRange
+			&& std::fabs(npc->m_Pos.z - apos.z) <= kProximityBarkRange;
+		if (!near)
+		{
+			m_npcProximityNextTime.erase(npcId);
+			continue;
+		}
+
+		auto it = m_npcProximityNextTime.find(npcId);
+		const double wait = GetRandomValue(kProximityCheckMinMs, kProximityCheckMaxMs) / 1000.0;
+		if (it == m_npcProximityNextTime.end())
+		{
+			m_npcProximityNextTime[npcId] = now + wait;
+			continue;
+		}
+		if (now < it->second)
+			continue;
+		it->second = now + wait;
+		if (GetRandomValue(1, kProximityBarkOdds) == 1)
+			RunNpcProximityUsecode(npcId);
+	}
+}
+
 void MainState::Bark(U7Object* object, const std::string& text, float duration)
 {
 	const float showDuration = (duration > 0.0f) ? duration : kDefaultBarkSeconds;
@@ -3588,7 +3737,7 @@ void MainState::DrawObjectInfoTooltip()
 	const float partyColumnLeft = kStatsPanelBoxLeft - MeasurePartyNameColumnWidth();
 	constexpr float kTooltipGap = 8.0f;
 	const float boxX = partyColumnLeft - kTooltipGap - boxWidth;
-	const float boxY = 336.0f - boxHeight;
+	const float boxY = 336.0f + StatsPanelExtraHeight() - boxHeight;
 
 	DrawRectangle(static_cast<int>(boxX), static_cast<int>(boxY),
 		static_cast<int>(boxWidth), static_cast<int>(boxHeight), Color{ 0, 0, 0, 220 });
@@ -4038,6 +4187,12 @@ void MainState::Update()
 					}
 					object->Update();
 				}
+				else if (object->m_isGateEgg)
+				{
+					// Moongates are statics with an egg record: they hatch when
+					// the Avatar steps in.
+					object->GateEggUpdate();
+				}
 				// Re-check after Update (destroy/contain during hatch scripts).
 				if (!object || object->GetIsDead() || object->m_isContained)
 				{
@@ -4055,6 +4210,9 @@ void MainState::Update()
 		// Spell missiles (e.g. Vas Flam fire bolt 856) move/animate outside object Update.
 		if (!m_paused)
 			UpdateFlyingProjectiles();
+
+		if (!m_paused)
+			UpdateNpcProximityBarks();
 
 		// Roof pop-off must run AFTER the global m_Visible=true pass above and BEFORE
 		// UpdateSortedVisibleObjects (which builds the pick list). Otherwise invisible
@@ -5193,7 +5351,7 @@ void MainState::Draw()
 		DrawObjectInfoTooltip();
 
 		//  Draw version number in lower-right
-		DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{ 600, 340 }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{ 600, 340 + StatsPanelExtraHeight() }, g_SmallFont.get()->baseSize, 1, WHITE);
 
 		//DrawOutlinedText(g_SmallFont, to_string(1000 * g_Engine->LastUpdateInSeconds()), Vector2{ 10, 240 }, g_SmallFont.get()->baseSize, 1, WHITE);
 
@@ -5704,7 +5862,7 @@ void MainState::DrawStats()
 	}
 
 	// Stats and Backpack-stub both use the stats background; Backpack has no content yet.
-	DrawTexture(*g_statsBackground.get(), 512, 200, WHITE);
+	DrawStatsPanelBackground();
 
 	if (m_statsPanelMode == StatsPanelMode::Backpack)
 		return;
@@ -5744,6 +5902,7 @@ void MainState::DrawStats()
 
 	int hitsCurrent = 0;
 	int manaCurrent = 0;
+	int armor = 0;
 	auto selectedNpcIt = g_NPCData.find(selectedNpcId);
 	if (selectedNpcIt != g_NPCData.end() && selectedNpcIt->second)
 	{
@@ -5753,6 +5912,8 @@ void MainState::DrawStats()
 		{
 			hitsCurrent = int(selectedObjIt->second->m_hp);
 			manaCurrent = int(selectedObjIt->second->m_mana);
+			// Same total combat uses: ARMOR.DAT protection of every piece worn.
+			armor = GetTotalArmorPoints(selectedObjIt->second.get());
 		}
 	}
 	// U7: max Hits = Strength, max Mana = Magic.
@@ -5760,24 +5921,36 @@ void MainState::DrawStats()
 	const int manaMax = magic;
 	const int level = LevelFromExperience(xp);
 
-	int yoffset = g_SmallFont.get()->baseSize;
-	DrawStatsValueRight(to_string(str), 208.0f + yoffset);
-	DrawStatsValueRight(to_string(dex), 208.0f + 2 * yoffset);
-	DrawStatsValueRight(to_string(iq), 208.0f + 3 * yoffset);
-	DrawStatsValueRight(to_string(combat), 208.0f + 4 * yoffset + 2);
-	DrawStatsValueRight(to_string(magic), 208.0f + 5 * yoffset + 2);
-	DrawStatsValueRight(to_string(hitsCurrent) + "/" + to_string(hitsMax), 208.0f + 6 * yoffset + 3);
-	DrawStatsValueRight(to_string(manaCurrent) + "/" + to_string(manaMax), 208.0f + 7 * yoffset + 4);
-	DrawStatsValueRight(to_string(xp), 208.0f + 8 * yoffset + 5);
-	DrawStatsValueRight(to_string(level), 208.0f + 9 * yoffset + 5);
-	DrawStatsValueRight(to_string(trainingpoints), 208.0f + 10 * yoffset + 6);
+	std::string values[kStatsRowCount];
+	values[kStatsRowStr] = to_string(str);
+	values[kStatsRowDex] = to_string(dex);
+	values[kStatsRowInt] = to_string(iq);
+	values[kStatsRowCombat] = to_string(combat);
+	values[kStatsRowMagic] = to_string(magic);
+	values[kStatsRowHits] = to_string(hitsCurrent) + "/" + to_string(hitsMax);
+	values[kStatsRowMana] = to_string(manaCurrent) + "/" + to_string(manaMax);
+	values[kStatsRowArmor] = to_string(armor);
+	values[kStatsRowExp] = to_string(xp);
+	values[kStatsRowLevel] = to_string(level);
+	values[kStatsRowTraining] = to_string(trainingpoints);
+
+	const float labelSize = float(g_SmallFont.get()->baseSize);
+	for (int row = 0; row < kStatsRowCount; ++row)
+	{
+		const float y = StatsRowY(row);
+		// Drawn twice a pixel apart, like the original art's labels, whose
+		// strokes are two pixels wide. A full outline fills the letters in.
+		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ kStatsLabelLeft, y }, labelSize, 1, BLACK);
+		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ kStatsLabelLeft + 1.0f, y }, labelSize, 1, BLACK);
+		DrawStatsValueRight(values[row], y);
+	}
 
 	// Status icons in the bottom strip (Exult gumps/statatts). Weight lives on Equip (CARRY).
 	DrawSelectedMemberStatusIcons(selectedNpcId);
 
 	// Backpack icon — click handled in UpdateStats (opens selected member's inventory).
 	if (Texture* backpackTex = g_shapeTable[801][0].GetTexture())
-		DrawTextureEx(*backpackTex, Vector2{ 610, 314 }, 0, 1, WHITE);
+		DrawTextureEx(*backpackTex, Vector2{ 610, 314 + StatsPanelExtraHeight() }, 0, 1, WHITE);
 }
 
 void MainState::UpdateStats()
@@ -5832,7 +6005,7 @@ void MainState::UpdateStats()
 	if (m_statsPanelMode != StatsPanelMode::Stats)
 		return;
 
-	if (g_InputSystem->WasLButtonClickedInRegion(610 * g_DrawScale, 314 * g_DrawScale, 16 * g_DrawScale, 10 * g_DrawScale ))
+	if (g_InputSystem->WasLButtonClickedInRegion(610 * g_DrawScale, (314 + StatsPanelExtraHeight()) * g_DrawScale, 16 * g_DrawScale, 10 * g_DrawScale ))
 	{
 		// Open the equipped backpack, not the NPC itself
 		int npcIndex = g_Player->GetSelectedPartyMember();
@@ -7361,6 +7534,14 @@ void MainState::EnterCombatMode()
 	if (m_combatMode)
 		m_combatMode->OnEnter(*this);
 	// Camera lock/unlock is owned by the active combat style (RTwP unlocks).
+}
+
+void MainState::LeaveCombatModeByPlayer()
+{
+	if (!g_isCombatMode)
+		return;
+	LeaveCombatMode();
+	SuppressAutomaticCombat(kManualCombatExitCooldown);
 }
 
 void MainState::LeaveCombatMode()

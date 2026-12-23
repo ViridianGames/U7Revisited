@@ -1293,6 +1293,8 @@ bool U7Object::EngageCombatTarget()
 		auto enterPausedCombatFromHostileAttack = [&]() {
 			if (g_isCombatMode || !g_mainState || m_Team != 1)
 				return;
+			if (IsAutomaticCombatSuppressed())
+				return;
 			const CombatStyle style = GetCombatStylePreference();
 			if (style != CombatStyle::RealTimePause && style != CombatStyle::TurnBased)
 				return;
@@ -5856,6 +5858,9 @@ void U7Object::Update()
 		return;
 	m_lastInterestUpdateFrame = g_CurrentUpdate;
 
+	if (m_isGateEgg)
+		GateEggUpdate();
+
 	// Dispatch to the appropriate type-specific update function.
 	// m_UnitType should be the source of truth.
 	switch (m_UnitType)
@@ -6816,6 +6821,14 @@ void U7Object::HandleTeleporterEgg()
 	}
 
 	m_eggData.m_hasTriggered = true;
+	TeleportPartyToEggDestination();
+}
+
+void U7Object::TeleportPartyToEggDestination()
+{
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar)
+		return;
 
 	// Resolve destination (Exult Teleport_egg::hatch_now).
 	// quality 255 → absolute coords in m_teleportDest.
@@ -6830,7 +6843,11 @@ void U7Object::HandleTeleporterEgg()
 	}
 	else
 	{
-		// Prefer path egg with this quality id.
+		// The path egg with this quality id nearest this one, within 256
+		// tiles (Exult find_nearby_eggs(vec, 275, 256, eggnum, 6)). Path ids
+		// are reused around the world, so the first one found can be a
+		// different place altogether.
+		float bestDistSq = 256.0f * 256.0f * 2.0f + 1.0f;
 		for (const auto& [id, objPtr] : g_objectList)
 		{
 			U7Object* obj = objPtr.get();
@@ -6850,9 +6867,19 @@ void U7Object::HandleTeleporterEgg()
 			{
 				continue;
 			}
-			dest = obj->m_Pos;
-			haveDest = true;
-			break;
+			const float dx = obj->m_Pos.x - m_Pos.x;
+			const float dz = obj->m_Pos.z - m_Pos.z;
+			if (std::fabs(dx) > 256.0f || std::fabs(dz) > 256.0f)
+			{
+				continue;
+			}
+			const float distSq = dx * dx + dz * dz;
+			if (distSq < bestDistSq)
+			{
+				bestDistSq = distSq;
+				dest = obj->m_Pos;
+				haveDest = true;
+			}
 		}
 		// Fallback to packed coords if no path egg found.
 		if (!haveDest && (dest.x != 0.0f || dest.z != 0.0f))
@@ -7068,6 +7095,44 @@ void U7Object::HandleUsecodeEgg()
 	// roll again until it resets.
 	if (justTriggered && !EggRollFails(m_eggData.m_probability))
 		RunEggUsecodeScript();
+}
+
+void U7Object::GateEggUpdate()
+{
+	if (!g_Player || m_isContained)
+		return;
+	U7Object* avatar = g_Player->GetAvatarObject();
+	if (!avatar || avatar->GetIsDead() || avatar->IsDeathStatus())
+		return;
+
+	// Inside the gate: its TFA footprint (SE origin, as doors and roofs) on
+	// about the same floor.
+	const int w = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_width)) : 1;
+	const int d = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_depth)) : 1;
+	const int maxX = static_cast<int>(std::floor(m_Pos.x));
+	const int maxZ = static_cast<int>(std::floor(m_Pos.z));
+	const int ax = static_cast<int>(std::floor(avatar->m_Pos.x));
+	const int az = static_cast<int>(std::floor(avatar->m_Pos.z));
+	const bool inside = ax > maxX - w && ax <= maxX && az > maxZ - d && az <= maxZ
+		&& std::fabs(avatar->m_Pos.y - m_Pos.y) < 2.0f;
+
+	if (!inside)
+	{
+		// Auto-reset gates work again once the Avatar has stepped out.
+		if (m_eggData.m_autoReset)
+			m_eggData.m_hasTriggered = false;
+		return;
+	}
+	if (m_eggData.m_hasTriggered)
+		return;
+	m_eggData.m_hasTriggered = true;
+	if (EggRollFails(m_eggData.m_probability))
+		return;
+
+	if (m_eggData.m_type == EggType::Usecode)
+		RunEggUsecodeScript();
+	else if (m_eggData.m_type == EggType::Teleporter)
+		TeleportPartyToEggDestination();
 }
 
 void U7Object::RunEggUsecodeScript()
@@ -7895,6 +7960,39 @@ namespace
 			}
 			return;
 		}
+	}
+}
+
+int GetRemainsShapeForDeadObject(const U7Object* obj)
+{
+	if (!obj || !obj->IsDeathStatus())
+		return -1;
+	const int remains = RemainsShapeForCreature(obj->m_ObjectType);
+	if (remains >= 0)
+		return remains;
+	// People not in bodies.c (companions and other unique shapes) leave a body.
+	return (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC) ? 400 : -1;
+}
+
+void DisableBodyPaletteAnimation()
+{
+	auto off = [](int shape, int frame)
+	{
+		if (shape < 0 || shape >= static_cast<int>(g_shapeTable.size()) || frame < 0 || frame >= 32)
+			return;
+		g_shapeTable[shape][frame].m_hasPaletteAnim = false;
+	};
+	for (const BodyRemains& entry : kBodyRemains)
+	{
+		off(entry.shape, entry.frame);   // the remains a dead creature is drawn as
+		off(entry.type, 13);             // the creature's own lying-down frames,
+		off(entry.type, 29);             // for when it's downed
+	}
+	// Every frame of the body shapes, for bodies placed in the world too.
+	for (int shape : { 400, 414, 762, 778, 892 })
+	{
+		for (int frame = 0; frame < 32; ++frame)
+			off(shape, frame);
 	}
 }
 
@@ -10784,6 +10882,7 @@ void U7Object::ApplyDeath(bool quiet)
 		// Same lootable-corpse path as NPCs: stay in the world, death pose, open as container.
 		m_flags |= kObjFlagDead;
 		m_isContainer = true;
+		DeleteSpellItemsFromInventory();
 		SetOverrideFrame(GetDeathFrameForFacing());
 		m_Visible = true;
 		m_ShouldDraw = true;
@@ -10804,6 +10903,7 @@ void U7Object::ApplyDeath(bool quiet)
 	m_NPCData->status |= kNpcDatStatusDead;
 	m_flags |= kObjFlagDead;
 	m_isContainer = true;
+	DeleteSpellItemsFromInventory();
 
 	// Halt schedule / conversation coroutines for this NPC.
 	if (g_ScriptingSystem)
@@ -10835,6 +10935,28 @@ void U7Object::ApplyDeath(bool quiet)
 	const std::string label = m_name.empty() ? "NPC" : m_name;
 	if (!quiet)
 		NoteCombatLogClause(label + " is dead!", RED);
+}
+
+void U7Object::DeleteSpellItemsFromInventory()
+{
+	// Copy first: removing an item edits m_inventory.
+	const std::vector<int> items = m_inventory;
+	for (int id : items)
+	{
+		U7Object* item = GetObjectFromID(id);
+		if (!item)
+			continue;
+		const int shape = item->m_shapeData ? item->m_shapeData->m_shape : item->m_ObjectType;
+		if (shape >= 0 && shape < 1024 && g_objectDataTable[shape].m_isSpell)
+		{
+			RemoveObjectFromInventory(id);
+			item->SetIsDead(true);
+			item->m_Visible = false;
+			continue;
+		}
+		if (item->m_isContainer && !item->m_inventory.empty())
+			item->DeleteSpellItemsFromInventory();
+	}
 }
 
 void U7Object::ResurrectFromDeath()

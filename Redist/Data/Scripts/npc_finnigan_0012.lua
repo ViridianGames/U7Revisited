@@ -21,7 +21,6 @@ function npc_finnigan_0012(eventid, objectref)
                 utility_npc_random_bark_1070(12)
             end
         end
-        add_dialogue("The Mayor nods his head at you and goes on about his business.")
         return
     end
 
@@ -72,7 +71,7 @@ function npc_finnigan_0012(eventid, objectref)
         end
     elseif not get_flag(76) then
         --halt_scheduled(objectref)
-        --set_schedule_type(12, 11)
+        set_schedule_type(12, 11) -- 0x40C: loiter until the next schedule change
         add_dialogue("You see a middle-aged nobleman.")
         set_flag(76, true)
         var_0006 = get_flag(1)
@@ -278,6 +277,7 @@ function npc_finnigan_0012(eventid, objectref)
             remove_answer("password")
         elseif answer == "bye" then
             clear_answers()
+            add_dialogue("The Mayor nods his head at you and goes on about his business.")
             break
         end
     end

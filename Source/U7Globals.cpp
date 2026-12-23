@@ -62,6 +62,14 @@ std::string BuildU7SfxPath(int soundId)
 	return path;
 }
 
+void PlayFireworkBurstSound(Vector3 worldPos)
+{
+	if (!g_SoundSystem)
+		return;
+	const float pitch = 0.94f + 0.12f * (GetRandomValue(0, 1000) / 1000.0f);
+	g_SoundSystem->PlaySoundAtPosition("Audio/SFX/firework_splash.ogg", worldPos, -1.0f, pitch);
+}
+
 std::string BuildU7VoicePath(int voiceId)
 {
 	char path[128];
@@ -527,6 +535,22 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildin
 			{
 				object->m_Visible = false;
 			}
+		}
+	}
+
+	// Outside a dungeon, the people and creatures inside it aren't drawn: tall
+	// ones would poke up through the flat mountain-top roof.
+	if (!g_dungeonViewActive && object->m_Visible && g_pathfindingSystem
+		&& (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC
+			|| object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER))
+	{
+		const int ox = static_cast<int>(std::floor(object->m_Pos.x));
+		const int oz = static_cast<int>(std::floor(object->m_Pos.z));
+		if (g_pathfindingSystem->IsDungeonTile(ox, oz))
+		{
+			const int ceilLift = g_pathfindingSystem->GetDungeonCeilingAt(ox, oz);
+			if (ceilLift < 0 || object->m_Pos.y < static_cast<float>(ceilLift))
+				object->m_Visible = false;
 		}
 	}
 }
@@ -2441,6 +2465,18 @@ static bool ComputeCameraViewAabb(float& minX, float& maxX, float& minZ, float& 
 	}
 
 	return true;
+}
+
+float GetCameraViewReachTiles()
+{
+	float minX = 0.0f;
+	float maxX = 0.0f;
+	float minZ = 0.0f;
+	float maxZ = 0.0f;
+	ComputeCameraViewAabb(minX, maxX, minZ, maxZ);
+	const float cx = g_camera.target.x;
+	const float cz = g_camera.target.z;
+	return std::max({ std::fabs(minX - cx), std::fabs(maxX - cx), std::fabs(minZ - cz), std::fabs(maxZ - cz) });
 }
 
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ)

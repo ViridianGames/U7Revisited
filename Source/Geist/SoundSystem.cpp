@@ -21,6 +21,7 @@ SoundSystem::~SoundSystem()
 
 void SoundSystem::Shutdown()
 {
+   ClearOneShotAliases();
    ClearAllInstruments();
    ClearAllLoopingSfx();
    m_hooks = {};
@@ -423,6 +424,18 @@ void SoundSystem::Update()
 {
    const float dt = g_Engine->LastFrameInSeconds();
 
+   for (size_t i = 0; i < m_oneShotAliases.size();)
+   {
+      if (IsSoundPlaying(m_oneShotAliases[i]))
+      {
+         ++i;
+         continue;
+      }
+      UnloadSoundAlias(m_oneShotAliases[i]);
+      m_oneShotAliases[i] = m_oneShotAliases.back();
+      m_oneShotAliases.pop_back();
+   }
+
    if (!m_currentMusicName.empty())
    {
       Music* music = g_ResourceManager->GetMusic(m_currentMusicName);
@@ -629,6 +642,32 @@ void SoundSystem::PlayLoopingSoundEffect(int objectId, const std::string& soundP
    m_loopingSfxByObject[objectId] = entry;
 }
 
+void SoundSystem::PlaySoundAtPosition(const std::string& soundPath, Vector3 worldPos, float maxRange, float pitch)
+{
+   Sound* baseSound = g_ResourceManager->GetSound(soundPath);
+   if (!baseSound || baseSound->frameCount == 0)
+      return;
+
+   Sound alias = LoadSoundAlias(*baseSound);
+   if (alias.frameCount == 0)
+      return;
+
+   ApplySpatial(alias, worldPos, ResolveSpatialRange(maxRange));
+   SetSoundPitch(alias, pitch);
+   ::PlaySound(alias);
+   m_oneShotAliases.push_back(alias);
+}
+
+void SoundSystem::ClearOneShotAliases()
+{
+   for (Sound& alias : m_oneShotAliases)
+   {
+      ::StopSound(alias);
+      UnloadSoundAlias(alias);
+   }
+   m_oneShotAliases.clear();
+}
+
 void SoundSystem::StopLoopingSoundEffect(int objectId)
 {
    auto it = m_loopingSfxByObject.find(objectId);
@@ -692,6 +731,7 @@ void SoundSystem::SetGlobalMusicVolume(float newVolume)
 
 void SoundSystem::StopWorldSounds()
 {
+   ClearOneShotAliases();
    ClearAllInstruments();
    ClearAllLoopingSfx();
    if (m_isDuckingBgm)

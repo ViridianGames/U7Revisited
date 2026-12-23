@@ -73,10 +73,15 @@ function utility_intro_script()
     debug_print("About to start finnigan's conversation")
     utility_intro_finnigan()
     debug_print("Back from finnigan's conversation")
-    -- Intro over: Petre and Finnigan may resume normal schedules.
-    -- Iolo stays schedule-off while in the party.
+    -- Intro over: Petre and Finnigan go back on schedule, but first take the
+    -- temporary activities the original gives them, which last until the next
+    -- schedule change. Iolo stays schedule-off while in the party.
     start_npc_schedule(11)
     start_npc_schedule(12)
+    -- 0x401 (Iolo's intro speech): Petre tends the stables, a 3-tile roam.
+    set_schedule_type(11, 7)
+    -- 0x40C (Finnigan's first conversation): Finnigan loiters, looking for clues.
+    set_schedule_type(12, 11)
     resume_input()
     show_ui_elements()
 end

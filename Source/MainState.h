@@ -123,6 +123,9 @@ public:
 	void StartTileSelectionMode(float preferredY);
 
 	void Bark(U7Object* object, const std::string& text, float duration = 1.5f);
+	// Runs each nearby NPC's proximity usecode now and then, whatever it is doing.
+	void UpdateNpcProximityBarks();
+	std::unordered_map<int, double> m_npcProximityNextTime;
 	void ClearBarks();
 
 	// Single-click object info (name / weight / volume [/ combat]) shown left of the party UI.
@@ -467,6 +470,8 @@ public:
 	// Combat mode (peace/sword) — runs inside MainState; no PushState.
 	void EnterCombatMode();
 	void LeaveCombatMode();
+	// The player ending combat (C, the peace button): also holds off automatic re-entry.
+	void LeaveCombatModeByPlayer();
 	void UpdateCombatMode();
 	// Writes session.combat and session.projectiles. Does not touch the camera block.
 	void WriteSessionCombat(nlohmann::ordered_json& session) const;

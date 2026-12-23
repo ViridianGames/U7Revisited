@@ -26,7 +26,15 @@ function object_orb_0785(eventid, objectref)
         local pos = {tileX, lift or 0, tileZ}
 
         local avatar = get_avatar_ref()
-        local dir = find_direction(avatar, tileX + 0.5, tileZ + 0.5)
+        -- The direction is picked by how the click looks on screen, so each of
+        -- the eight gets an even fan whatever the camera angle (the original's
+        -- straight-down view had no such skew).
+        local dir
+        if find_screen_direction then
+            dir = find_screen_direction(avatar, tileX + 0.5, tileZ + 0.5)
+        else
+            dir = find_direction(avatar, tileX + 0.5, tileZ + 0.5)
+        end
         local axis, gateShape
         if dir == 0 or dir == 4 then
             axis = 1

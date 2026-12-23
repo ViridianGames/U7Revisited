@@ -17,6 +17,7 @@
 #include <memory>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 // The sound system knows nothing about the game's objects or camera. The game
 // fills these in so spatial audio can follow its world. Without both a listener
@@ -89,6 +90,9 @@ public:
    // Looped ambient SFX (e.g. pool water); replays while registered.
    void PlayLoopingSoundEffect(int objectId, const std::string& soundPath, float maxRange = -1.0f, bool stopWhenNotVisible = false);
    void StopLoopingSoundEffect(int objectId);
+   // One-shot at a world position that can overlap copies of itself (several
+   // fireworks bursting at once). pitch 1.0 is the recorded pitch.
+   void PlaySoundAtPosition(const std::string& soundPath, Vector3 worldPos, float maxRange = -1.0f, float pitch = 1.0f);
    // Everything the game world is playing: music, instruments, looping effects.
    void StopWorldSounds();
 
@@ -121,6 +125,10 @@ private:
 
    std::unordered_map<int, InstrumentEntry> m_playingInstruments;
    std::unordered_map<int, LoopingSfxEntry> m_loopingSfxByObject;
+   // Aliases from PlaySoundAtPosition, freed once they finish.
+   std::vector<Sound> m_oneShotAliases;
+
+   void ClearOneShotAliases();
 
    void ClearAllInstruments();
    void ClearAllLoopingSfx();

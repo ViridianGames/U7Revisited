@@ -190,6 +190,7 @@ enum GameStates
 	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
 	STATE_OBJECTEDITORSTATE,
+	STATE_INITIALSETUPSTATE,
 	STATE_LASTSTATE
 };
 
@@ -396,6 +397,11 @@ struct ObjectData
 	bool m_isLightSource;
 	bool m_isTranslucent;
 	char m_shapeType;
+
+	//  From ready.dat: bit 0 marks a monster's spell or innate attack (dragon
+	//  breath, a mage's bolts). These live in the inventory as items but are
+	//  deleted at death instead of going to the body (Exult Actor::die).
+	bool m_isSpell = false;
 
 	//  From text.flx
 	std::string m_name;
@@ -742,10 +748,16 @@ struct FireworkLight
 	float strength = 0.0f;   // 1 at the burst, fading to 0
 };
 int GetFireworkLights(FireworkLight* out, int maxLights);
+// The burst sound (Audio/SFX/firework_splash.ogg), for every firework that goes
+// off: the engine's shells and the Fireworks spell's sprite. Slightly varied pitch.
+void PlayFireworkBurstSound(Vector3 worldPos);
 
 /// Inclusive chunk range currently covered by the camera frustum (ground + tall-object pad).
 /// Used by object visibility; falls back to a distance-based radius if unprojection fails.
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ);
+// Farthest the view reaches from the look-at point along x or z, in tiles,
+// counting tall things (up to 16 lifts) at the screen edges.
+float GetCameraViewReachTiles();
 
 /// Ground XZ is inside the camera view, grown by a quarter of that view's width.
 /// Exult street maintenance uses the same enlarge on the screen tile rect.

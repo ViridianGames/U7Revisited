@@ -464,7 +464,7 @@ void GumpPaperdoll::Update()
 		if (g_mainState)
 		{
 			if (g_isCombatMode)
-				g_mainState->LeaveCombatMode();
+				g_mainState->LeaveCombatModeByPlayer();
 			else if (kCombatStateEnabled)
 				g_mainState->EnterCombatMode();
 		}

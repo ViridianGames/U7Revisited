@@ -996,6 +996,15 @@ function get_distance(obj1, obj2) end
 ---@return integer direction Direction (0-7, where 0=North, clockwise)
 function find_direction(from_obj, to_obj, tile_z) end
 
+---The direction (0-7, 0 = north, clockwise) of a tile from an object, judged by
+---how it looks on screen: each direction gets an even 45 degree fan of the
+---screen whatever the camera's turn and tilt. For picking a direction by click.
+---@param from_obj integer Source object ID
+---@param tile_x number Target X
+---@param tile_z number Target Z (south)
+---@return integer direction Direction (0-7, where 0=North, clockwise)
+function find_screen_direction(from_obj, tile_x, tile_z) end
+
 ---[Exult 0x0087] Gets the direction from an object
 ---@param object_id integer The object ID
 ---@return integer direction Current facing direction (0-7)
@@ -1087,7 +1096,7 @@ function get_container(object_id) end
 ---[Exult 0x0088] Gets an item flag value
 ---@param object_id integer The object to query
 ---@param flag_id integer Flag ID to check
----@return integer value The flag value (0 or 1)
+---@return boolean set True when the flag is set
 function get_item_flag(object_id, flag_id) end
 
 ---[Exult 0x0089] Sets an item flag
@@ -1231,6 +1240,12 @@ function sit_down(npc_id, chair_id) end
 ---@param npc_id integer NPC to modify
 ---@param schedule integer Schedule type (3=Talk, 11=Loiter, …)
 function set_schedule_type(npc_id, schedule) end
+
+---Run an NPC's own usecode with the proximity event (0), where most NPCs keep
+---their barks. Dialogue calls made during it are ignored. The engine already
+---runs it now and then for every NPC near the Avatar.
+---@param npc_id integer NPC id
+function npc_proximity_usecode(npc_id) end
 
 ---Start NPC interaction (same as double-click). event 1 opens conversation.
 ---@param npc_id integer NPC id

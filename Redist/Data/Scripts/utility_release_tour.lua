@@ -290,20 +290,27 @@ local stops = {
         end,
     },
 
-    -- 5. The whole world is open: one unbroken swoop from Paws, over Britain
-    --    and Cove, then across the sea to Moonglow, the day passing on the
-    --    way, turning to come in over the observatory from the north-west.
-    --    Every roof stays off from here to the telescope, so the swoop looks
-    --    into every building on the way.
+    -- 5. The whole world is open: one unbroken swoop from Paws up through
+    --    the middle of Britain and over the castle, east to Cove, over the
+    --    hills to Vesper in the desert, then the short crossing to Moonglow
+    --    town and on to the observatory, the day passing on the way. It keeps
+    --    to towns and land rather than open sea and mountain tops. Every roof
+    --    stays off from here to the telescope, so the swoop looks into every
+    --    building on the way.
     {
         start = { 894, 1715, 24, 0, 8 },
         play = function()
             open_all_roofs(true)
             fly_path_clock({
-                { 915, 1420, 36, 0 },      -- Britain
-                { 1640, 1290, 36, 90 },    -- Cove
-                { 2890, 1424, 26, 180 },   -- Moonglow: the observatory, orrery and all
-            }, 30, 8, 19)
+                { 870, 1440, 36, 0 },      -- Britain, through the middle
+                { 937, 1236, 36, 0 },      -- Lord British's castle
+                { 1605, 1297, 36, 90 },    -- Cove
+                { 1880, 1080, 36, 90 },    -- inland, round the bay
+                { 2155, 1139, 36, 90 },    -- Vesper
+                { 2620, 1340, 36, 180 },   -- the shortest crossing, to Moonglow's north shore
+                { 2711, 1505, 36, 180 },   -- Moonglow town
+                { 2890, 1424, 26, 180 },   -- the observatory, orrery and all
+            }, 40, 8, 19)   -- slow enough to take in what there is to explore
         end,
     },
 
@@ -396,21 +403,24 @@ local stops = {
         play = function()
             camera_fly_to(937, 1236, 24, 0, 16)
             wait(1)
+            -- Fireworks either side all the way to black: alternating, each a
+            -- tile or two from the last so they don't repeat, then both
+            -- sides together as the picture fades.
             local left, right = { 929, 1245 }, { 945, 1245 }
-            for i = 1, 8 do
-                local side = (i % 2 == 1) and left or right
-                set_off_firework(side[1], side[2], 0)
+            local function burst(side)
+                set_off_firework(side[1] + math.random(-2, 2), side[2] + math.random(-2, 1), 0)
+            end
+            for i = 1, 18 do   -- through the push-in and the hold on the gate
+                burst((i % 2 == 1) and left or right)
                 wait(0.8)
             end
-            for _ = 1, 3 do   -- both sides together to close
-                set_off_firework(left[1], left[2], 0)
-                set_off_firework(right[1], right[2], 0)
+            fade_out(2)
+            for _ = 1, 3 do
+                burst(left)
+                burst(right)
                 wait(0.6)
             end
-            wait(3.3)   -- the push-in finishes here
-            wait(5)     -- hold on the gate for the wrap-up
-            fade_out(2)
-            wait(1.9)
+            wait(0.3)   -- fully black before the tour ends
         end,
     },
 }

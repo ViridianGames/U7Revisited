@@ -619,6 +619,12 @@ public:
 	void HandleWeatherEgg();
 
 	void HandleTeleporterEgg();
+	// Moves the party to this egg's destination: a path egg whose quality
+	// matches, or the packed coordinates for quality 255.
+	void TeleportPartyToEggDestination();
+	// A moongate (776/777) is an egg in the original: stepping into it runs
+	// its egg record (usecode or teleport) with the gate as the object.
+	void GateEggUpdate();
 
 	void HandlePathEgg();
 
@@ -672,6 +678,8 @@ public:
 	/// Exult Actor::bleed — shape 912 blood pool at feet (grow if already present).
 	bool CanBleed() const;
 	void Bleed();
+	// Deletes ready.dat spell items from this inventory and any containers in it.
+	void DeleteSpellItemsFromInventory();
 	int GetSitFrameForFacing() const;
 	int GetSleepFrameForFacing() const;
 	int GetDeathFrameForFacing() const { return GetSleepFrameForFacing(); }
@@ -1036,6 +1044,8 @@ public:
 	int m_currentFrameY = 0;
 
 	EggData m_eggData;
+	// Moongate that carries an egg record (see GateEggUpdate).
+	bool m_isGateEgg = false;
 
 	std::vector<int> m_inventory; //  Each entry is the ID of an object in the object list
 
@@ -1228,5 +1238,15 @@ public:
 	void StopAttacksOnInvisible();
 
 };
+
+// The body shape a dead NPC or monster counts as (400 or 414 for people, 778 and
+// others for creatures), as the original's usecode looks for remains. -1 if alive.
+int GetRemainsShapeForDeadObject(const U7Object* obj);
+
+// Bodies don't shimmer: their blood and gore use the high palette colours that
+// make gems glint, so palette animation is switched off on every frame drawn
+// for a downed or dead creature (its lying frames 13 and 29, and the remains).
+// Call once the shapes are loaded.
+void DisableBodyPaletteAnimation();
 
 #endif

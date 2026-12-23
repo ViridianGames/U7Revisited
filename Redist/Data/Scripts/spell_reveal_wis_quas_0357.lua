@@ -46,7 +46,7 @@ local function reveal_area(caster)
     local seen = {}
     local found = false
     for _, id in ipairs(nearby) do
-        if id and id ~= -1 and not seen[id] and get_item_flag(id, 0) == 1 then
+        if id and id ~= -1 and not seen[id] and get_item_flag(id, 0) then
             seen[id] = true
             local pos = get_object_position(id)
             if pos and in_reveal_area(origin, pos) then
