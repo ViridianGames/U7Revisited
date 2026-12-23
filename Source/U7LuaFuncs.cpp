@@ -1,4 +1,5 @@
 #include "U7LuaFuncs.h"
+#include "U7Localization.h"
 
 #include <algorithm>
 #include <cctype>
@@ -593,8 +594,8 @@ static int LuaAskYesNo(lua_State *L)
         step.dialog = "";
     }
 
-    step.answers.push_back("Yes");
-    step.answers.push_back("No");
+    step.answers.push_back(U7Localization::Tr("Yes"));
+    step.answers.push_back(U7Localization::Tr("No"));
     step.npcId = 0;
     step.frame = 0;
     g_ConversationState->AddStep(step);

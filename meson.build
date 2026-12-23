@@ -177,6 +177,7 @@ sources = files(
            'Source/U7Object.cpp',
            'Source/U7Player.cpp',
            'Source/U7ScriptUtils.cpp',
+           'Source/U7Localization.cpp',
            'Source/U7SpriteEffects.cpp',
            'Source/U7UsecodeArgs.cpp',
            'Source/WeatherSystem.cpp',
