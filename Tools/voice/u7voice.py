@@ -7,6 +7,7 @@
   u7voice.py prewarm VOICE_DIR SCRIPTS_DIR [--recheck-short] [NPC_NUMBER ...]
                                                make the fixed add_dialogue lines of NPC scripts
                                                ahead of time (all NPCs in number order by default)
+  u7voice.py prewarm-barks VOICE_DIR SCRIPTS_DIR  make the fixed barks of all scripts ahead of time
 
 VOICE_DIR is Data/Lang/<lang>/Voice. It holds cast.txt, refs/<speaker>.wav + .txt (made by
 "cast") and the clips. Settings come from the environment or VOICE_DIR/voicestudio.cfg:
@@ -17,6 +18,12 @@ VOICE_DIR is Data/Lang/<lang>/Voice. It holds cast.txt, refs/<speaker>.wav + .tx
 Text inside quotes is spoken by the speaker, text outside by the narrator. A line without
 quotes is narration, unless it reads like speech (I/we, formal "Ihr"/"Euch") and does not
 address the player as "du" the way narration does. Barks ("SPEAKER|bark") are all speech.
+Barks are said by any NPC whose schedule calls for them, so they are made once per voice
+(default_m / default_f by the speaker's gender in cast.txt, own voice for children) in
+VOICE_DIR/bark and linked to the clip the engine asked for.
+
+Sound words ("Rülps!", "*hicks*") are not read out, and neither is English text left in a
+German game (an untranslated script line): those get a silent clip, so nothing is made again.
 """
 import hashlib
 import os
@@ -24,6 +31,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,14 +94,32 @@ def ref_text(speaker, entry):
     return REF_TEXT['default']
 
 
+def auth(key):
+    # handed to curl on stdin, so the key shows up neither in the process list nor in error messages
+    return 'header = "Authorization: Bearer %s"\n' % key
+
+
+class VoiceError(Exception):
+    pass
+
+
 def generate(url, key, fields, out_path):
-    args = ['curl', '-s', '-f', '-m', '600', '-H', 'Authorization: Bearer ' + key, '-o', out_path]
+    args = ['curl', '-s', '-f', '-m', '600', '-K', '-', '-o', out_path]
     for k, v in fields:
         if k == 'ref_audio':
             args += ['-F', 'ref_audio=@' + v]
         else:
             args += ['--form-string', '%s=%s' % (k, v)]
-    subprocess.run(args + [url + '/generate'], check=True)
+    r = subprocess.run(args + [url + '/generate'], input=auth(key), text=True)
+    if r.returncode:
+        raise VoiceError('VoiceStudio request failed (curl exit %d)' % r.returncode)
+
+
+def wait_for_server(url, key):
+    while subprocess.run(['curl', '-s', '-f', '-m', '10', '-K', '-', '-o', os.devnull, url + '/health'],
+                         input=auth(key), text=True).returncode:
+        print('VoiceStudio not answering, waiting...', flush=True)
+        time.sleep(60)
 
 
 def pitch_of(path):
@@ -129,9 +155,9 @@ def words(s):
 
 
 def transcribe(url, key, path, language):
-    out = subprocess.run(['curl', '-s', '-m', '300', '-H', 'Authorization: Bearer ' + key, '-F', 'file=@' + path,
+    out = subprocess.run(['curl', '-s', '-m', '300', '-K', '-', '-F', 'file=@' + path,
                           '-F', 'model=whisper-1', '-F', 'language=' + ('de' if language == 'German' else ''),
-                          url + '/v1/audio/transcriptions'], capture_output=True, text=True).stdout
+                          url + '/v1/audio/transcriptions'], input=auth(key), capture_output=True, text=True).stdout
     m = re.search(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', out)
     return m.group(1) if m else ''
 
@@ -182,6 +208,43 @@ SPEECH_HINT = re.compile(r'\b(ich|mich|mir|mein\w*|wir|uns|unser\w*|Ihr|Euch|Eue
 NARRATION_HINT = re.compile(r'\b(du|dich|dir|dein\w*)\b', re.I)
 
 
+SOUND_WORDS = re.compile(r'\b(rülps|hicks|hick|gähn|schnarch|hust|hüstel|seufz|schmatz|ächz|'
+                         r'stöhn|grunz|kicher|schnief|würg|mu+h|miau|wau(?:wau)?|mäh|quiek|buu+h(?:[!.]* *buu+h)?|burp|hic|yawn|snore|sigh|cough)\b[!.?]*', re.I)
+ENGLISH = set("the this these that those is are be not 'tis tis you your my me am what who too for of "
+              "and it will need needs let some light have with day open shut closed better much "
+              "can see again must there here".split())
+GERMAN = set("der die das ist nicht ich du ihr und ein eine zu es wer mir mich sie wir den dem des auf "
+             "mit so hat euch euer sein habe".split())
+
+
+def drop_sound_words(text):
+    text = re.sub(r'\*(?=\S)[^*]{1,25}(?<=\S)\*', ' ', text)  # *rülps* style stage directions
+    return SOUND_WORDS.sub(' ', text)
+
+
+def looks_english(text, language):
+    if not language.lower().startswith(('german', 'de')):
+        return False
+    ws = re.findall(r"[a-zäöüß']+", text.lower())
+    en = sum(w in ENGLISH for w in ws)
+    return en >= 2 and en > 2 * sum(w in GERMAN for w in ws)
+
+
+def write_silence(out_base):
+    part_file = out_base + '.part.ogg'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '0.05',
+                    '-c:a', 'libvorbis', part_file], check=True)
+    os.replace(part_file, out_base + '.ogg')
+    return out_base + '.ogg'
+
+
+def bark_voice(voice_dir, speaker):
+    entry = read_cast(voice_dir).get(speaker)
+    if entry and entry['age'] == 'child':
+        return speaker
+    return 'default_f' if entry and entry['gender'] == 'f' else 'default_m'
+
+
 def clean(text):
     text = text.replace('@', '"').replace('^', '').replace('*', ' ').replace('~', ' ')
     return re.sub(r'\s+', ' ', text).strip()
@@ -211,6 +274,8 @@ def segments(text, bark=False):
 
 
 def voice_for(voice_dir, speaker):
+    if os.path.basename(voice_dir) == 'bark':
+        voice_dir = os.path.dirname(voice_dir)
     refs = os.path.join(voice_dir, 'refs')
     for name in (speaker.replace(':', '_'), 'default_m'):
         wav = os.path.join(refs, name + '.wav')
@@ -251,9 +316,24 @@ def make_clip(voice_dir, speaker, text, out_base):
     url, key, language = settings(voice_dir)
     bark = speaker.endswith('|bark')
     speaker = speaker.split('|')[0]
+    text = drop_sound_words(text)
+    if not re.search(r'\w', text) or looks_english(text, language):
+        return write_silence(out_base)
+    if bark and os.path.basename(os.path.dirname(out_base)) != 'bark':
+        # one clip per voice, shared by every NPC with that voice
+        voice = bark_voice(voice_dir, speaker)
+        shared_dir = os.path.join(voice_dir, 'bark')
+        os.makedirs(shared_dir, exist_ok=True)
+        shared = os.path.join(shared_dir, clip_key(voice + '|bark', text))
+        if not os.path.exists(shared + '.ogg'):
+            make_clip(shared_dir, voice + '|bark', text, shared)
+        if os.path.exists(out_base + '.ogg'):
+            os.remove(out_base + '.ogg')
+        os.link(shared + '.ogg', out_base + '.ogg')
+        return out_base + '.ogg'
     parts = segments(text, bark)
     if not parts:
-        return None
+        return write_silence(out_base)
     pieces = []
     with tempfile.TemporaryDirectory() as tmp:
         for i, (speech, part) in enumerate(parts):
@@ -333,14 +413,63 @@ def cmd_prewarm(voice_dir, scripts_dir, only, recheck=False):
                 done += 1
                 continue
             print('remaking:', speaker, text[:60], flush=True)
-        try:
-            make_clip(voice_dir, speaker, text, base)
-            made += 1
-        except subprocess.CalledProcessError as e:
-            print('failed:', speaker, text[:60], e, flush=True)
+        for attempt in range(2):
+            try:
+                make_clip(voice_dir, speaker, text, base)
+                made += 1
+                break
+            except (VoiceError, subprocess.CalledProcessError) as e:
+                print('failed:', speaker, text[:60], '-', e, flush=True)
+                # a dead or restarting server should not turn every remaining line into a failure
+                wait_for_server(*settings(voice_dir)[:2])
         if made % 50 == 0:
             print('%d made, %d already there, %d lines in all' % (made, done, len(jobs)), flush=True)
     print('finished: %d made, %d already there, %d lines in all' % (made, done, len(jobs)), flush=True)
+
+
+BARK_CALL = re.compile(r'\bbark\w*\([^"\n]*?("(?:[^"\\\n]|\\.)*")')
+TABLE_LINE = re.compile(r'^\s*("(?:[^"\\\n]|\\.)*")\s*,?\s*(--.*)?$', re.M)
+
+
+def whole_bark(text):
+    """As IsWholeBark in MainState.cpp."""
+    t = text.lstrip(' \t"\'.')
+    if not t or t[0].islower():
+        return False
+    return len(re.findall(r'\w+', t)) > 1 or bool(re.search('[!?]', t))
+
+
+def cmd_prewarm_barks(voice_dir, scripts_dir):
+    texts = set()
+    for fn in sorted(os.listdir(scripts_dir)):
+        if not fn.endswith('.lua'):
+            continue
+        src = open(os.path.join(scripts_dir, fn), encoding='utf-8', errors='replace').read()
+        found = [m.group(1) for m in BARK_CALL.finditer(src)]
+        if fn.startswith('activity_'):
+            found += [m.group(1) for m in TABLE_LINE.finditer(src)]
+        for lit in found:
+            text = capitalize_marks(lua_unescape(lit[1:-1]))
+            if '_' in text or '%' in text or not whole_bark(text):
+                continue
+            texts.add(text)
+    shared_dir = os.path.join(voice_dir, 'bark')
+    os.makedirs(shared_dir, exist_ok=True)
+    made = done = 0
+    for text in sorted(texts):
+        for voice in ('default_m', 'default_f'):
+            base = os.path.join(shared_dir, clip_key(voice + '|bark', text))
+            if os.path.exists(base + '.ogg'):
+                done += 1
+                continue
+            try:
+                make_clip(shared_dir, voice + '|bark', text, base)
+                made += 1
+            except (VoiceError, subprocess.CalledProcessError) as e:
+                print('failed:', voice, text[:60], '-', e, flush=True)
+                wait_for_server(*settings(voice_dir)[:2])
+        print('%d made, %d already there, %d barks in all' % (made, done, len(texts)), flush=True)
+    print('finished: %d made, %d already there, %d barks in all' % (made, done, len(texts)), flush=True)
 
 
 def main():
@@ -355,6 +484,8 @@ def main():
     elif mode == 'prewarm':
         args = [a for a in sys.argv[4:] if a != '--recheck-short']
         cmd_prewarm(sys.argv[2], sys.argv[3], set(args), '--recheck-short' in sys.argv)
+    elif mode == 'prewarm-barks':
+        cmd_prewarm_barks(sys.argv[2], sys.argv[3])
     elif mode == 'say':
         voice_dir, speaker, text = sys.argv[2:5]
         print(make_clip(voice_dir, speaker, text, os.path.join(voice_dir, clip_key(speaker, text))))
