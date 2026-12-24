@@ -12259,7 +12259,7 @@ float U7Object::Pick()
 		return -1;
 	RefreshLieFlatPickBox();
 
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 
 	RayCollision collision = GetRayCollisionBox(ray, m_boundingBox);
 
@@ -12279,7 +12279,7 @@ float U7Object::PickXYZ(Vector3& pos)
 		return -1;
 	RefreshLieFlatPickBox();
 
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 
 	RayCollision collision = GetRayCollisionBox(ray, m_boundingBox);
 
