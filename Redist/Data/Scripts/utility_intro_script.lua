@@ -38,14 +38,26 @@ function utility_intro_script()
     set_camera_destination_angle(270)
     bark_npc(1, "\"I know not...\"")
     set_flag(92, true)
-    local moongate_id = spawn_object(157, 0, 1080, 0, 2214)
-    set_model_animation_frame(moongate_id, "idle", 4)
+    -- The red moongate (157) is a model with its rise, shimmer and sink baked
+    -- into its "idle" clip. Play it from the start and hold the shimmer
+    -- (0.25 s to 34/24 s loops seamlessly) while the Avatar steps out, then
+    -- release it to sink, and remove the gate.
+    local moongate_id = create_new_object(157)
+    update_last_created({1080, 0, 2214})
+    play_model_animation(moongate_id, "idle", 0.25, 34 / 24)
     play_looping_sound_effect(moongate_id, 77, -1, true)
     wait(1)
     set_npc_dest(0, 1071, 0, 2214)
     set_npc_visibility(0, true)
-    wait(1)
+    wait(1.5)
     stop_looping_sound_effect(moongate_id)
+    release_model_animation(moongate_id)
+    for _ = 1, 15 do -- the sink takes about a quarter second
+        if not is_model_animation_playing(moongate_id) then
+            break
+        end
+        wait(0.1)
+    end
     destroy_object(moongate_id)
     wait(1)
     utility_intro_iolo()
@@ -73,10 +85,15 @@ function utility_intro_script()
     debug_print("About to start finnigan's conversation")
     utility_intro_finnigan()
     debug_print("Back from finnigan's conversation")
-    -- Intro over: Petre and Finnigan may resume normal schedules.
-    -- Iolo stays schedule-off while in the party.
+    -- Intro over: Petre and Finnigan go back on schedule, but first take the
+    -- temporary activities the original gives them, which last until the next
+    -- schedule change. Iolo stays schedule-off while in the party.
     start_npc_schedule(11)
     start_npc_schedule(12)
+    -- 0x401 (Iolo's intro speech): Petre tends the stables, a 3-tile roam.
+    set_schedule_type(11, 7)
+    -- 0x40C (Finnigan's first conversation): Finnigan loiters, looking for clues.
+    set_schedule_type(12, 11)
     resume_input()
     show_ui_elements()
 end

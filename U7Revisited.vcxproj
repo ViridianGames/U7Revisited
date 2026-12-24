@@ -389,6 +389,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Source\AskState.cpp" />
+    <ClCompile Include="Source\InitialSetupState.cpp" />
     <ClCompile Include="Source\CombatMode.cpp" />
     <ClCompile Include="Source\CombatState.cpp" />
     <ClCompile Include="Source\ConversationState.cpp" />
@@ -424,6 +425,7 @@
     <ClCompile Include="Source\NpcAnimation.cpp" />
     <ClCompile Include="Source\NpcListWindow.cpp" />
     <ClCompile Include="Source\ObjectFinderState.cpp" />
+    <ClCompile Include="Source\ObjectEditorState.cpp" />
     <ClCompile Include="Source\OptionsState.cpp" />
     <ClCompile Include="Source\PartyFormation.cpp" />
     <ClCompile Include="Source\RoofMeshes.cpp" />
@@ -447,6 +449,7 @@
     <ClCompile Include="Source\U7Object.cpp" />
     <ClCompile Include="Source\U7Player.cpp" />
     <ClCompile Include="Source\U7ScriptUtils.cpp" />
+    <ClCompile Include="Source\U7Localization.cpp" />
     <ClCompile Include="Source\U7SpriteEffects.cpp" />
     <ClCompile Include="Source\U7UsecodeArgs.cpp" />
     <ClCompile Include="Source\WeatherSystem.cpp" />
@@ -486,6 +489,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Source\AskState.h" />
+    <ClInclude Include="Source\InitialSetupState.h" />
     <ClInclude Include="Source\CombatMode.h" />
     <ClInclude Include="Source\CombatState.h" />
     <ClInclude Include="Source\ConversationState.h" />
@@ -524,6 +528,7 @@
     <ClInclude Include="Source\NpcAnimation.h" />
     <ClInclude Include="Source\NpcListWindow.h" />
     <ClInclude Include="Source\ObjectFinderState.h" />
+    <ClInclude Include="Source\ObjectEditorState.h" />
     <ClInclude Include="Source\OptionsState.h" />
     <ClInclude Include="Source\PartyFormation.h" />
     <ClInclude Include="Source\RoofMeshes.h" />
@@ -547,6 +552,7 @@
     <ClInclude Include="Source\U7Object.h" />
     <ClInclude Include="Source\U7Player.h" />
     <ClInclude Include="Source\U7ScriptUtils.h" />
+    <ClInclude Include="Source\U7Localization.h" />
     <ClInclude Include="Source\U7SpriteEffects.h" />
     <ClInclude Include="Source\U7UsecodeArgs.h" />
     <ClInclude Include="Source\WeatherSystem.h" />

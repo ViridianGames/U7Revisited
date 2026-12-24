@@ -52,6 +52,9 @@ namespace
 {
 	constexpr const char* kMeshExtinguishAnim = "Extinguish-armatureAction";
 	constexpr float kMeshAnimFps = 24.0f;
+	// raylib samples glTF clips into one frame per 17 ms (GLTF_ANIMDELAY), so a
+	// clip's frame index is its time divided by this.
+	constexpr float kGltfFrameSec = 0.017f;
 }
 
 // Contiguous per-NPC batch index allocator.
@@ -173,6 +176,9 @@ void U7Object::Draw()
 	{
 		return;
 	}
+
+	// Keyhole: cut this object only if it stands in front of the focus unit.
+	SetAvatarCutawayExempt(!AvatarCutawayCutsObject(this));
 
 	// Dispatch to type-specific drawing.
 	switch (m_UnitType)
@@ -1289,6 +1295,8 @@ bool U7Object::EngageCombatTarget()
 		// Original style: fight in the open without forcing combat mode.
 		auto enterPausedCombatFromHostileAttack = [&]() {
 			if (g_isCombatMode || !g_mainState || m_Team != 1)
+				return;
+			if (IsAutomaticCombatSuppressed())
 				return;
 			const CombatStyle style = GetCombatStylePreference();
 			if (style != CombatStyle::RealTimePause && style != CombatStyle::TurnBased)
@@ -2616,6 +2624,54 @@ void U7Object::MendWounds(bool mendMana)
 			if (m_mana > maxMana)
 				m_mana = maxMana;
 		}
+	}
+}
+
+// Original hourly recovery (decomp itable.cpp UpdateNPCStatus):
+// - HP: +strength/16 (at least 1), capped at strength, for anyone knocked out,
+//   anyone not in the party, or a party member who is well fed (food >= 10).
+// - Mana (human NPCs only): recover half the missing mana, rounded up, at
+//   least 1. Poison, hunger and cold do not stop it.
+// - Party members with food left lose 1 food.
+// A knocked-out NPC who gets back to 1 HP wakes through the sleep timer.
+void UpdateNpcStatusHourly()
+{
+	for (auto& entry : g_NPCData)
+	{
+		NPCData* npc = entry.second.get();
+		if (!npc)
+			continue;
+		auto objIt = g_objectList.find(npc->m_objectID);
+		if (objIt == g_objectList.end() || !objIt->second)
+			continue;
+		U7Object* obj = objIt->second.get();
+		if (obj->IsDeathStatus() || obj->GetIsDead())
+			continue;
+
+		const bool inParty = g_Player && g_Player->NPCIDInParty(obj->m_NPCID);
+		const int strength = static_cast<int>(npc->str);
+		if (obj->m_hp <= 0.0f || !inParty || npc->food >= 10)
+		{
+			if (strength > 0 && obj->m_hp < static_cast<float>(strength))
+			{
+				const int increment = std::max(1, strength >> 4);
+				obj->m_hp = std::min(static_cast<float>(strength), obj->m_hp + static_cast<float>(increment));
+			}
+		}
+
+		if (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC)
+		{
+			const int maxMana = static_cast<int>(npc->magic);
+			int mana = static_cast<int>(obj->m_mana);
+			if (mana < maxMana)
+			{
+				const int restored = (mana + maxMana + 1) / 2;
+				obj->m_mana = static_cast<float>(restored == mana ? mana + 1 : restored);
+			}
+		}
+
+		if (inParty && npc->food > 0)
+			--npc->food;
 	}
 }
 
@@ -5091,7 +5147,8 @@ void U7Object::MonsterUpdate()
 			// Already chasing: keep approaching even if path flickers briefly.
 			const bool alreadyAggroed = (m_target != 0);
 
-			if (!g_isCombatMode && (inEnrollRange || (alreadyAggroed && inChaseRange)))
+			// Monsters leave the release tour alone until it starts a fight.
+			if (!g_isCombatMode && !g_releaseTourRunning && (inEnrollRange || (alreadyAggroed && inChaseRange)))
 			{
 				// New aggro needs wall LOS + a real ValidateMove path (no crow-fly stubs).
 				// Already-aggroed keep closing without re-flooding every frame.
@@ -5137,6 +5194,16 @@ void U7Object::MonsterUpdate()
 		}
 	}
 
+	// Swimmers swim about instead of running their egg schedule: fish eggs give
+	// graze, which walks a land animal between spots and took fish ashore.
+	if (m_isSwimming)
+	{
+		if (!(g_mainState && g_mainState->IsCombatOrdersPaused()))
+			SwimAbout();
+		UpdateMovement();
+		return;
+	}
+
 	// Egg schedule (Wander, Shy, Graze, …). Chase and an open fight return above.
 	// Real-time-with-pause orders and turn-based planning hold them with the fight.
 	if (m_usecodeObjectSchedule
@@ -5146,6 +5213,51 @@ void U7Object::MonsterUpdate()
 	}
 
 	UpdateMovement();
+}
+
+// A swimmer between moves picks a spot up to four tiles off that it can reach
+// in a straight line over water, then rests a moment. ValidateMove keeps every
+// step on water as well.
+void U7Object::SwimAbout()
+{
+	// Something in the way (another creature, a hull): give up on that spot.
+	if (m_isMoving && m_moveStuckFrames > 30)
+	{
+		SetDest(m_Pos);
+		m_isMoving = false;
+		m_moveStuckFrames = 0;
+	}
+	if (m_isMoving || !m_pathWaypoints.empty() || m_pathfindingPending)
+		return;
+	const double now = GetTime();
+	if (now < m_swimNextMoveAt)
+		return;
+	m_swimNextMoveAt = now + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(1.5f, 4.0f) : 2.5f);
+
+	const int sx = (int)floorf(m_Pos.x);
+	const int sz = (int)floorf(m_Pos.z);
+	for (int tries = 0; tries < 8; ++tries)
+	{
+		// RandomRange takes unsigned bounds: 0..8, then centred.
+		const int dx = g_NonVitalRNG ? (int)g_NonVitalRNG->RandomRange(0, 8) - 4 : (tries % 3) - 1;
+		const int dz = g_NonVitalRNG ? (int)g_NonVitalRNG->RandomRange(0, 8) - 4 : (tries / 3) - 1;
+		if (dx == 0 && dz == 0)
+			continue;
+		const Vector3 target{ (float)(sx + dx) + 0.5f, m_Pos.y, (float)(sz + dz) + 0.5f };
+		const int steps = std::max(std::abs(dx), std::abs(dz)) * 2;
+		bool overWater = true;
+		for (int i = 1; i <= steps && overWater; ++i)
+		{
+			const float t = (float)i / (float)steps;
+			overWater = IsWaterTile((int)floorf(m_Pos.x + (target.x - m_Pos.x) * t),
+				(int)floorf(m_Pos.z + (target.z - m_Pos.z) * t));
+		}
+		if (!overWater)
+			continue;
+		SetDest(target);
+		m_isMoving = true;
+		return;
+	}
 }
 
 void U7Object::AlliedMonsterUpdate()
@@ -5452,6 +5564,71 @@ static int SplitFieldDisplayFrame(bool playStartup, float animStart, int animFra
 	return loopStart + ((step - animFrames) % loopFrames);
 }
 
+namespace
+{
+	// Brion's orrery in Moonglow: Britannia (765) at the centre, with Trammel
+	// (766) and Felucca (958) each on a stalk beside it. Each moon is drawn going
+	// round Britannia on its own orbit; Felucca takes three times as long, as its
+	// cycle in the sky is about three times Trammel's. Only the drawing moves;
+	// the objects stay where they were placed.
+	constexpr int kOrreryBritanniaShape = 765;
+	constexpr int kOrreryTrammelShape = 766;
+	constexpr int kOrreryFeluccaShape = 958;
+	constexpr float kTrammelOrbitRadius = 1.6f;   // tiles
+	constexpr float kFeluccaOrbitRadius = 2.6f;
+	constexpr float kTrammelOrbitSeconds = 12.0f;
+	constexpr float kFeluccaOrbitSeconds = 36.0f;
+}
+
+bool OrreryMoonPosition(const U7Object* moon, Vector3& outPos)
+{
+	if (!moon || !moon->m_shapeData)
+		return false;
+	const bool trammel = moon->m_ObjectType == kOrreryTrammelShape;
+	if (!trammel && moon->m_ObjectType != kOrreryFeluccaShape)
+		return false;
+
+	// Find Britannia beside the moons once, then keep it.
+	static int britanniaId = -1;
+	U7Object* britannia = nullptr;
+	if (britanniaId >= 0)
+	{
+		auto it = g_objectList.find(britanniaId);
+		if (it != g_objectList.end() && it->second && it->second->m_ObjectType == kOrreryBritanniaShape
+			&& std::fabs(it->second->m_Pos.x - moon->m_Pos.x) <= 4.0f
+			&& std::fabs(it->second->m_Pos.z - moon->m_Pos.z) <= 4.0f)
+			britannia = it->second.get();
+	}
+	if (!britannia)
+	{
+		britanniaId = -1;
+		for (auto& [id, object] : g_objectList)
+		{
+			if (object && object->m_ObjectType == kOrreryBritanniaShape
+				&& std::fabs(object->m_Pos.x - moon->m_Pos.x) <= 4.0f
+				&& std::fabs(object->m_Pos.z - moon->m_Pos.z) <= 4.0f)
+			{
+				britanniaId = id;
+				britannia = object.get();
+				break;
+			}
+		}
+	}
+	if (!britannia || !britannia->m_shapeData)
+		return false;
+
+	// The moon's draw origin that puts it right on Britannia's centre.
+	const Vector3 center = Vector3Add(Vector3Subtract(
+		Vector3Add(britannia->m_Pos, britannia->m_shapeData->m_TweakPos),
+		moon->m_shapeData->m_TweakPos), moon->m_instanceOffset);
+	const float radius = trammel ? kTrammelOrbitRadius : kFeluccaOrbitRadius;
+	const float seconds = trammel ? kTrammelOrbitSeconds : kFeluccaOrbitSeconds;
+	const float a = -2.0f * PI * static_cast<float>(GetTime()) / seconds + (trammel ? 0.0f : 2.3f);
+	outPos = Vector3{ center.x + radius * std::cos(a), moon->m_Pos.y + moon->m_instanceOffset.y,
+		center.z + radius * std::sin(a) };
+	return true;
+}
+
 void U7Object::StaticDraw()
 {
 	// Statics are drawn through the normal shapeData path below in InteractiveDraw
@@ -5631,7 +5808,7 @@ void U7Object::InteractiveDraw()
 	} else {
 		// Skeletal custom meshes: play while Auto/Scripted, rest pose while Frozen.
 		// Extinguish one-shot / rest uses m_meshPoseAnim + m_meshPoseFrame.
-		bool playMeshAnim = (m_animMode != ObjectAnimMode::Frozen);
+		bool playMeshAnim = (m_animMode != ObjectAnimMode::Frozen) || GetTime() < m_meshAnimUntil;
 		int freezeFrame = 0;
 		const char* skeletalClip = nullptr;
 
@@ -5640,7 +5817,30 @@ void U7Object::InteractiveDraw()
 			skeletalClip = m_meshPoseAnim.c_str();
 			playMeshAnim = false;
 
-			if (m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
+			if (m_meshScriptOneShot && m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
+			{
+				// Script-started clip: run on time, at the clip's authored speed.
+				const int n = m_shapeData->m_customMesh->GetAnimationFrameCount(m_meshPoseAnim);
+				const float length = (n - 1) * kGltfFrameSec;
+				m_meshScriptTime += GetFrameTime();
+				if (m_meshHolding && m_meshScriptTime >= m_meshHoldTo)
+				{
+					const float span = m_meshHoldTo - m_meshHoldFrom;
+					m_meshScriptTime = (span > 0.0f)
+						? m_meshHoldFrom + std::fmod(m_meshScriptTime - m_meshHoldFrom, span)
+						: m_meshHoldFrom;
+				}
+				if (n <= 1 || m_meshScriptTime >= length)
+				{
+					m_meshPoseFrame = std::max(0, n - 1);
+					m_meshOneShotPlaying = false;
+				}
+				else
+				{
+					m_meshPoseFrame = std::min(n - 1, static_cast<int>(m_meshScriptTime / kGltfFrameSec));
+				}
+			}
+			else if (m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
 			{
 				const int n = m_shapeData->m_customMesh->GetAnimationFrameCount(m_meshPoseAnim);
 				if (n <= 1)
@@ -5672,8 +5872,12 @@ void U7Object::InteractiveDraw()
 		}
 
 		g_flatCellLighting = cellLitFlat;
-		m_shapeData->Draw(m_Pos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
-			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip);
+		// The orrery's moons are drawn on their orbits round Britannia.
+		Vector3 drawPos = Vector3Add(m_Pos, m_instanceOffset);
+		OrreryMoonPosition(this, drawPos);
+		m_shapeData->Draw(drawPos, m_Angle, renderColor, Vector3{ 1, 1, 1 },
+			playMeshAnim, freezeFrame, useCuboidFaces ? cuboidFaces : nullptr, skeletalClip,
+			m_instanceScale, m_instanceYaw);
 		g_flatCellLighting = false;
 	}
 }
@@ -5734,6 +5938,9 @@ void U7Object::Update()
 	if (m_lastInterestUpdateFrame == g_CurrentUpdate)
 		return;
 	m_lastInterestUpdateFrame = g_CurrentUpdate;
+
+	if (m_isGateEgg)
+		GateEggUpdate();
 
 	// Dispatch to the appropriate type-specific update function.
 	// m_UnitType should be the source of truth.
@@ -6059,6 +6266,7 @@ void U7Object::HatchMonsterEggNow()
 
 	// We've decided to hatch. Spawn the (possibly reduced) number of monsters.
 
+	std::vector<std::pair<int, int>> swimTilesUsed;
 	for (int i = 0; i < toSpawn; ++i)
 	{
 		unsigned int newId = GetNextID();
@@ -6066,6 +6274,41 @@ void U7Object::HatchMonsterEggNow()
 		// Spawn slightly offset around the egg so they don't stack perfectly
 		float offsetX = (i % 3 - 1) * 0.8f + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(-0.6f, 0.6f) : 0.0f);
 		float offsetZ = (i / 3 - 1) * 0.8f + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(-0.6f, 0.6f) : 0.0f);
+
+		// Fish and other swimmers hatch on water: the spread around the egg
+		// can land on the bank. Nearest free water to that spot, else none.
+		if (monData && monData->m_swims)
+		{
+			const int ox = (int)floorf(m_Pos.x + offsetX);
+			const int oz = (int)floorf(m_Pos.z + offsetZ);
+			auto freeWater = [&](int x, int z) {
+				if (!IsWaterTile(x, z))
+					return false;
+				for (const auto& t : swimTilesUsed)
+					if (t.first == x && t.second == z)
+						return false;
+				return true;
+			};
+			bool found = freeWater(ox, oz);
+			for (int r = 1; r <= 3 && !found; ++r)
+			{
+				for (int dz = -r; dz <= r && !found; ++dz)
+				{
+					for (int dx = -r; dx <= r && !found; ++dx)
+					{
+						if (std::max(std::abs(dx), std::abs(dz)) == r && freeWater(ox + dx, oz + dz))
+						{
+							offsetX = (float)(ox + dx) + 0.5f - m_Pos.x;
+							offsetZ = (float)(oz + dz) + 0.5f - m_Pos.z;
+							found = true;
+						}
+					}
+				}
+			}
+			if (!found)
+				continue;
+			swimTilesUsed.emplace_back((int)floorf(m_Pos.x + offsetX), (int)floorf(m_Pos.z + offsetZ));
+		}
 
 		U7Object* spawned = AddObject(shapeToSpawn, 0, newId,
 			m_Pos.x + offsetX, m_Pos.y + 0.1f, m_Pos.z + offsetZ);
@@ -6082,6 +6325,9 @@ void U7Object::HatchMonsterEggNow()
 				spawned->m_BaseAttack = (monData->m_damage > 0 ? monData->m_damage : 5.0f);
 				spawned->m_BaseDefense = monData->m_armor;
 				spawned->m_combat = (monData->m_combat > 0 ? monData->m_combat : 10.0f);
+				// Original: a creature's Magic and Mana both start at its Intelligence.
+				spawned->m_magic = static_cast<float>(monData->m_intelligence);
+				spawned->m_mana = spawned->m_magic;
 			}
 			else
 			{
@@ -6340,6 +6586,7 @@ void U7Object::MonsterInit()
 	m_name = CapitalizeMonsterName(g_objectDataTable[m_shapeData->m_shape].m_name);
 
 	m_isFlying = false;
+	m_isSwimming = false;
 	m_canSeeInvisible = false;
 	m_drawHeightOffset = 0.0f;
 	for (const MonsterData& md : g_monsterData)
@@ -6347,6 +6594,7 @@ void U7Object::MonsterInit()
 		if (md.m_shape == m_ObjectType)
 		{
 			m_isFlying = md.m_flies;
+			m_isSwimming = md.m_swims;
 			// Exult Monster_info::see_invisible is bit 7 of the flags byte.
 			m_canSeeInvisible = (md.m_flagsByte & 0x80) != 0;
 			// A 0 nibble stays 0. Weapon-shapes (insects, rat, snake) strike
@@ -6388,13 +6636,16 @@ void U7Object::MonsterInit()
 	ApplyMonsterEquipment(this);
 }
 
+// Height an upright flying creature is drawn above its tile, in tiles.
+static constexpr float kFlyerSheetHeight = 2.5f;
+
 void U7Object::BuildMonsterWalkTextures()
 {
 	// SHAPES.VGA clips always: actions a sheet leaves out still have frames.
 	m_walkTexturesUpright = false;
-	m_sheetActionTextures = NpcActionTextures{};
-	if (FillNpcActionTextures(m_actionTextures, m_ObjectType))
-		CopyWalkTexturesFromActions(m_actionTextures, m_walkTextures);
+	m_monsterSprites = std::make_unique<MonsterActionSprites>();
+	if (FillNpcActionTextures(m_monsterSprites->actions, m_ObjectType))
+		CopyWalkTexturesFromActions(m_monsterSprites->actions, m_walkTextures);
 	else if (!FillWalkTextures(m_walkTextures, m_ObjectType))
 		m_walkTextures.clear();
 
@@ -6406,8 +6657,13 @@ void U7Object::BuildMonsterWalkTextures()
 		if (LoadCharacterSheet("Images/WalkSheets/Types/" + *typeStem + ".png", walk, actions))
 		{
 			m_walkTextures = std::move(walk);
-			m_sheetActionTextures = actions;
+			m_monsterSprites->sheet = actions;
 			m_walkTexturesUpright = true;
+			// An upright flyer (bat, bird, mongbat, bee) flies about head height;
+			// its shadow stays on the ground. The 0.9 lift in the monster setup
+			// is for flyers still drawn from their slanted frames (insects).
+			if (m_isFlying)
+				m_drawHeightOffset = kFlyerSheetHeight;
 		}
 	}
 }
@@ -6692,6 +6948,14 @@ void U7Object::HandleTeleporterEgg()
 	}
 
 	m_eggData.m_hasTriggered = true;
+	TeleportPartyToEggDestination();
+}
+
+void U7Object::TeleportPartyToEggDestination()
+{
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar)
+		return;
 
 	// Resolve destination (Exult Teleport_egg::hatch_now).
 	// quality 255 → absolute coords in m_teleportDest.
@@ -6706,7 +6970,11 @@ void U7Object::HandleTeleporterEgg()
 	}
 	else
 	{
-		// Prefer path egg with this quality id.
+		// The path egg with this quality id nearest this one, within 256
+		// tiles (Exult find_nearby_eggs(vec, 275, 256, eggnum, 6)). Path ids
+		// are reused around the world, so the first one found can be a
+		// different place altogether.
+		float bestDistSq = 256.0f * 256.0f * 2.0f + 1.0f;
 		for (const auto& [id, objPtr] : g_objectList)
 		{
 			U7Object* obj = objPtr.get();
@@ -6726,9 +6994,19 @@ void U7Object::HandleTeleporterEgg()
 			{
 				continue;
 			}
-			dest = obj->m_Pos;
-			haveDest = true;
-			break;
+			const float dx = obj->m_Pos.x - m_Pos.x;
+			const float dz = obj->m_Pos.z - m_Pos.z;
+			if (std::fabs(dx) > 256.0f || std::fabs(dz) > 256.0f)
+			{
+				continue;
+			}
+			const float distSq = dx * dx + dz * dz;
+			if (distSq < bestDistSq)
+			{
+				bestDistSq = distSq;
+				dest = obj->m_Pos;
+				haveDest = true;
+			}
 		}
 		// Fallback to packed coords if no path egg found.
 		if (!haveDest && (dest.x != 0.0f || dest.z != 0.0f))
@@ -6944,6 +7222,44 @@ void U7Object::HandleUsecodeEgg()
 	// roll again until it resets.
 	if (justTriggered && !EggRollFails(m_eggData.m_probability))
 		RunEggUsecodeScript();
+}
+
+void U7Object::GateEggUpdate()
+{
+	if (!g_Player || m_isContained)
+		return;
+	U7Object* avatar = g_Player->GetAvatarObject();
+	if (!avatar || avatar->GetIsDead() || avatar->IsDeathStatus())
+		return;
+
+	// Inside the gate: its TFA footprint (SE origin, as doors and roofs) on
+	// about the same floor.
+	const int w = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_width)) : 1;
+	const int d = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_depth)) : 1;
+	const int maxX = static_cast<int>(std::floor(m_Pos.x));
+	const int maxZ = static_cast<int>(std::floor(m_Pos.z));
+	const int ax = static_cast<int>(std::floor(avatar->m_Pos.x));
+	const int az = static_cast<int>(std::floor(avatar->m_Pos.z));
+	const bool inside = ax > maxX - w && ax <= maxX && az > maxZ - d && az <= maxZ
+		&& std::fabs(avatar->m_Pos.y - m_Pos.y) < 2.0f;
+
+	if (!inside)
+	{
+		// Auto-reset gates work again once the Avatar has stepped out.
+		if (m_eggData.m_autoReset)
+			m_eggData.m_hasTriggered = false;
+		return;
+	}
+	if (m_eggData.m_hasTriggered)
+		return;
+	m_eggData.m_hasTriggered = true;
+	if (EggRollFails(m_eggData.m_probability))
+		return;
+
+	if (m_eggData.m_type == EggType::Usecode)
+		RunEggUsecodeScript();
+	else if (m_eggData.m_type == EggType::Teleporter)
+		TeleportPartyToEggDestination();
 }
 
 void U7Object::RunEggUsecodeScript()
@@ -7774,6 +8090,39 @@ namespace
 	}
 }
 
+int GetRemainsShapeForDeadObject(const U7Object* obj)
+{
+	if (!obj || !obj->IsDeathStatus())
+		return -1;
+	const int remains = RemainsShapeForCreature(obj->m_ObjectType);
+	if (remains >= 0)
+		return remains;
+	// People not in bodies.c (companions and other unique shapes) leave a body.
+	return (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC) ? 400 : -1;
+}
+
+void DisableBodyPaletteAnimation()
+{
+	auto off = [](int shape, int frame)
+	{
+		if (shape < 0 || shape >= static_cast<int>(g_shapeTable.size()) || frame < 0 || frame >= 32)
+			return;
+		g_shapeTable[shape][frame].m_hasPaletteAnim = false;
+	};
+	for (const BodyRemains& entry : kBodyRemains)
+	{
+		off(entry.shape, entry.frame);   // the remains a dead creature is drawn as
+		off(entry.type, 13);             // the creature's own lying-down frames,
+		off(entry.type, 29);             // for when it's downed
+	}
+	// Every frame of the body shapes, for bodies placed in the world too.
+	for (int shape : { 400, 414, 762, 778, 892 })
+	{
+		for (int frame = 0; frame < 32; ++frame)
+			off(shape, frame);
+	}
+}
+
 // A downed or dead creature lies flat. Its pick box is set when it falls, but
 // the art may not be loaded yet then, which left a single tile beside the body
 // as the only clickable spot. Rebuild it from the art that is drawn now.
@@ -7826,6 +8175,19 @@ void U7Object::DrawCorpseFlat()
 	ApplyFirstPersonViewFade(renderColor, m_Pos);
 	ApplyInvisibilityGhostTint(renderColor);
 	sd.DrawAsFlat(m_Pos, renderColor, Vector3{ 1, 1, 1 }, centerOnPos);
+}
+
+// Which way a chair or bench faces. Every one cycles north, east, south, west by
+// frame (Exult Sit_schedule). False if the object is not a seat.
+static bool GetSeatFacing(const U7Object* seat, Vector3& facing)
+{
+	if (!seat || (seat->m_ObjectType != 873 && seat->m_ObjectType != 292))
+		return false;
+	static const Vector3 kSeatFacing[4] = {
+		{ 0, 0, -1 }, { 1, 0, 0 }, { 0, 0, 1 }, { -1, 0, 0 }
+	};
+	facing = kSeatFacing[seat->m_Frame & 3];
+	return true;
 }
 
 void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkTextures, bool uprightSheet)
@@ -7900,8 +8262,12 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	const NpcActionTextures* actions = GetNpcActionTextures();
 	// Character-sheet art for the other actions. Only with a sheet's walk strip.
 	// NPCs keep theirs in NPCData; monsters on the object.
-	const NpcActionTextures& sheetSource = m_NPCData ? m_NPCData->m_sheetActionTextures : m_sheetActionTextures;
-	const NpcActionTextures* sheets = (uprightSheet && sheetSource.valid) ? &sheetSource : nullptr;
+	const NpcActionTextures* sheetSource = nullptr;
+	if (m_NPCData)
+		sheetSource = &m_NPCData->m_sheetActionTextures;
+	else if (m_monsterSprites)
+		sheetSource = &m_monsterSprites->sheet;
+	const NpcActionTextures* sheets = (uprightSheet && sheetSource && sheetSource->valid) ? sheetSource : nullptr;
 	auto sheetTexture = [&](NpcAnimAction action, int phase) -> Texture*
 	{
 		if (!sheets)
@@ -7999,7 +8365,8 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		const int framerate = 200;
 		const int frameCount = int(walkTextures[finalAngle].size());
 		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
-		if (!m_isMoving || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
+		// Flyers keep beating their wings while they hover.
+		if ((!m_isMoving && !m_isFlying) || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
 
 		finalTexture = walkTextures[finalAngle][legacyPhase];
 		if (uprightSheet)
@@ -8052,6 +8419,11 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	if (!(poseOverride && IsSleepingPose()))
 		finalPos.y += m_drawHeightOffset;
 
+	// Fish frames (splashes, ripple rings) are drawn for the original's view
+	// already; the lean turn for walking figures tips them sideways.
+	if (m_isSwimming && !drawingUprightSheet)
+		billboardAngle = 0.0f;
+
 	// Billboard tweak pos / size / rot from the frame on screen. Stored Rot is an
 	// offset on the facing angle already chosen; 0 leaves ±45 alone. Defaults
 	// (scale 1, pos 0, rot 0) do not move the sprite.
@@ -8093,6 +8465,32 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 
 	constexpr float kDropShadowScale = 1.5f;
 	Vector3 shadowFeet = m_Pos;
+
+	// Sit toward the front of the seat. The sitter is a flat card, so in the
+	// middle of the chair the seat cuts through the legs. Drawing only: the
+	// sitter's real position stays on the chair's tile.
+	if (poseOverride && IsSittingPose() && m_furnitureObjectId >= 0)
+	{
+		auto seatIt = g_objectList.find(m_furnitureObjectId);
+		Vector3 facing;
+		if (seatIt != g_objectList.end() && GetSeatFacing(seatIt->second.get(), facing))
+		{
+			constexpr float kSitForward = 0.4f; // tiles
+			finalPos = Vector3Add(finalPos, Vector3Scale(facing, kSitForward));
+			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(facing, kSitForward));
+
+			// Facing us, the legs hang in front of the seat. Moving toward an
+			// orthographic camera changes only what the card draws in front of.
+			constexpr float kSitTowardCamera = 0.8f; // tiles
+			if (g_camera.projection == CAMERA_ORTHOGRAPHIC
+				&& Vector3DotProduct(cameraVector, facing) > -0.1f)
+			{
+				finalPos = Vector3Add(finalPos,
+					Vector3Scale(Vector3Normalize(cameraAngle), kSitTowardCamera));
+			}
+		}
+	}
+
 	if (drawingUprightSheet)
 	{
 		// An upright walk-sheet card covers the back half of the shadow, so the
@@ -8113,9 +8511,13 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	{
 		shadowTint.a = static_cast<unsigned char>((static_cast<int>(shadowTint.a) * 70) / 255);
 	}
-	rlDisableDepthMask();
-	DrawModel(g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel(), shadowPos, kDropShadowScale, shadowTint);
-	rlEnableDepthMask();
+	// Swimmers are at the water's surface: no drop shadow.
+	if (!m_isSwimming)
+	{
+		rlDisableDepthMask();
+		DrawModel(g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel(), shadowPos, kDropShadowScale, shadowTint);
+		rlEnableDepthMask();
+	}
 
 	// Locked first-person: draw the ground shadow only — the walk billboard would
 	// fill the view (blonde Avatar hair band when looking up).
@@ -8150,13 +8552,20 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	ApplyFirstPersonViewFade(lighting, m_Pos);
 	ApplyInvisibilityGhostTint(lighting);
 
+	// Seen from behind, the weapon is held out in front of the figure: drawn
+	// first and a hair farther back, so the body covers what it should.
+	DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, true);
 	DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
 		Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
+	const bool heldDrawn = DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, false);
 	EndShaderMode();
 
-	// Casting glow outside alphaDiscard: 859 frames are tiny; linear filter + 0.5
-	// alpha cutoff was discarding almost every stretched sample.
-	DrawCastingFramesOverlay(finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting);
+	// The casting glow normally goes in the hand above. Figures without hand
+	// points for the pose fall back to the old free-standing glow, drawn
+	// outside alphaDiscard: 859 frames are tiny, and linear filter + 0.5 alpha
+	// cutoff was discarding almost every stretched sample.
+	if (!heldDrawn)
+		DrawCastingFramesOverlay(finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting);
 }
 
 void U7Object::CustomMeshDraw(Color color)
@@ -8185,8 +8594,12 @@ void U7Object::DrawMeshId()
 	Color idColor = MakeMeshOutlineIdColor(m_ID);
 	idColor.a = static_cast<unsigned char>(std::clamp(
 		static_cast<int>(std::lround(255.0f * fade)), 0, 255));
-	// Match InteractiveDraw → ShapeData::Draw (shape scale, not object m_Scaling).
-	m_shapeData->DrawMeshId(m_Pos, m_Angle, idColor);
+	// Match InteractiveDraw → ShapeData::Draw (shape scale times the Object
+	// Editor's instance scale, not object m_Scaling).
+	// The orrery's moons outline where they are drawn, on their orbits.
+	Vector3 drawPos = Vector3Add(m_Pos, m_instanceOffset);
+	OrreryMoonPosition(this, drawPos);
+	m_shapeData->DrawMeshId(drawPos, m_Angle, idColor, m_instanceScale, m_instanceYaw);
 }
 
 // Exult Schedule::wait. schedule_npcs does not move an NPC who is already waiting.
@@ -8871,6 +9284,10 @@ static bool TryStepOffSharedSquare(U7Object* unit)
 		return false;
 	if (unit->m_isContained || unit->m_Team == 2)
 		return false;
+	// Fish are ripples on the water; sharing a tile does no harm, and the
+	// step-off tiles here are chosen for walkers (land).
+	if (unit->m_isSwimming)
+		return false;
 	if (unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC
 		&& unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_MONSTER)
 		return false;
@@ -8886,7 +9303,19 @@ static bool TryStepOffSharedSquare(U7Object* unit)
 
 	const int tileX = (int)floorf(unit->m_Pos.x);
 	const int tileZ = (int)floorf(unit->m_Pos.z);
-	if (!g_pathfindingSystem->IsTileOccupiedByAnotherUnit(tileX, tileZ, unit->m_Pos.y, unit))
+	// Only step off for someone who means to stay here and got here first.
+	// Units passing through never push anyone, and a unit that was here first
+	// stays put while a newcomer finds another tile.
+	const U7Object* holder = g_pathfindingSystem->FindTileHolder(tileX, tileZ, unit->m_Pos.y, unit);
+	if (!holder)
+		return false;
+	if (unit->m_tileEnteredTime < holder->m_tileEnteredTime)
+		return false;
+	if (unit->m_tileEnteredTime == holder->m_tileEnteredTime && unit->m_ID < holder->m_ID)
+		return false;
+	// Still walking through this tile toward somewhere else: keep going.
+	if (unit->m_isMoving
+		&& ((int)floorf(unit->m_Dest.x) != tileX || (int)floorf(unit->m_Dest.z) != tileZ))
 		return false;
 
 	U7Object* focus = (unit->m_target > 0) ? GetObjectFromID(unit->m_target) : nullptr;
@@ -8969,6 +9398,16 @@ void U7Object::UpdateMovement()
 	// Pirates (and anyone else) already sharing a square walk off before the
 	// waypoint snap or an in-range hold can pin them there. Crow-fly cancel
 	// below must not drop this one-tile step.
+	{
+		const int tx = (int)floorf(m_Pos.x);
+		const int tz = (int)floorf(m_Pos.z);
+		if (tx != m_tileEnteredX || tz != m_tileEnteredZ)
+		{
+			m_tileEnteredX = tx;
+			m_tileEnteredZ = tz;
+			m_tileEnteredTime = GetTime();
+		}
+	}
 	const bool steppingOffShared = TryStepOffSharedSquare(this);
 
 	// Walk-to-use: close enough to operate → cancel pathfinding and fire.
@@ -9028,7 +9467,7 @@ void U7Object::UpdateMovement()
 			const int wpX = (int)floorf(wp.x);
 			const int wpZ = (int)floorf(wp.z);
 			const bool occupied = g_pathfindingSystem
-				&& g_pathfindingSystem->IsTileOccupiedByAnotherUnit(wpX, wpZ, m_Pos.y, this);
+				&& g_pathfindingSystem->IsTileOccupiedByAnotherUnit(wpX, wpZ, m_Pos.y, this, isLastWaypoint);
 			if (!occupied)
 			{
 				SetPos(wp);
@@ -9052,7 +9491,9 @@ void U7Object::UpdateMovement()
 	// walks still require waypoints.
 	const bool combatHostileChase = m_target != 0 && IsHostileCombatUnit(this);
 	const bool alliedSummonMove = IsAlliedSummonUnit(this);
-	if (!steppingOffShared && !isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove &&
+	// Swimmers move straight to a spot over water (SwimAbout); no A*.
+	const bool swimmerMove = m_isSwimming;
+	if (!steppingOffShared && !isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove && !swimmerMove &&
 	    (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
 	    m_pathWaypoints.empty())
 	{
@@ -9693,7 +10134,7 @@ void U7Object::UpdateHeldDoor()
 	{
 		for (int x = minX; x <= maxX; ++x)
 		{
-			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this))
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(x, z, door->m_Pos.y, this, true))
 				return;
 		}
 	}
@@ -9764,7 +10205,9 @@ bool U7Object::UpdateNpcPathMovement()
 				return true;
 			}
 
-			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this))
+			const Vector3& lastWp = m_pathWaypoints.back();
+			const bool endsHere = nextTx == (int)floorf(lastWp.x) && nextTz == (int)floorf(lastWp.z);
+			if (g_pathfindingSystem->IsTileOccupiedByAnotherUnit(nextTx, nextTz, standY, this, endsHere))
 			{
 				m_npcBlockedTime += dt;
 				if (m_npcBlockedTime < kNpcBlockedRepathSec)
@@ -9786,6 +10229,15 @@ bool U7Object::UpdateNpcPathMovement()
 					return true;
 				}
 				// Still blocked: walk through rather than deadlock in a doorway.
+				// Never through someone in a chair or bed: try another way, or stop.
+				if (g_pathfindingSystem->IsTileHeldBySeatedUnit(nextTx, nextTz, standY, this))
+				{
+					m_npcBlockedTime = 0.0f;
+					m_npcRepathedForBlock = false;
+					if (!RequestNpcRepath())
+						StopNpcWalk(true);
+					return true;
+				}
 			}
 
 			OpenDoorOnTile(nextTx, nextTz);
@@ -9967,6 +10419,12 @@ void U7Object::SetPos(Vector3 pos, bool updatePathfinding)
 	}
 
 	m_boundingBox = { boundingBoxAnchorPoint, Vector3Add(boundingBoxAnchorPoint, dims) };
+	// Object Editor offset moves what you see, so clicks follow it.
+	if (m_hasInstanceEdit && !characterCentered && !lyingFlatCharacter)
+	{
+		m_boundingBox.min = Vector3Add(m_boundingBox.min, m_instanceOffset);
+		m_boundingBox.max = Vector3Add(m_boundingBox.max, m_instanceOffset);
+	}
 
 	if (characterCentered)
 	{
@@ -10089,8 +10547,8 @@ const NpcActionTextures* U7Object::GetNpcActionTextures() const
 {
 	if (m_NPCData && m_NPCData->m_actionTextures.valid)
 		return &m_NPCData->m_actionTextures;
-	if (m_actionTextures.valid)
-		return &m_actionTextures;
+	if (m_monsterSprites && m_monsterSprites->actions.valid)
+		return &m_monsterSprites->actions;
 	return nullptr;
 }
 
@@ -10567,6 +11025,7 @@ void U7Object::ApplyDeath(bool quiet)
 		// Same lootable-corpse path as NPCs: stay in the world, death pose, open as container.
 		m_flags |= kObjFlagDead;
 		m_isContainer = true;
+		DeleteSpellItemsFromInventory();
 		SetOverrideFrame(GetDeathFrameForFacing());
 		m_Visible = true;
 		m_ShouldDraw = true;
@@ -10587,6 +11046,7 @@ void U7Object::ApplyDeath(bool quiet)
 	m_NPCData->status |= kNpcDatStatusDead;
 	m_flags |= kObjFlagDead;
 	m_isContainer = true;
+	DeleteSpellItemsFromInventory();
 
 	// Halt schedule / conversation coroutines for this NPC.
 	if (g_ScriptingSystem)
@@ -10618,6 +11078,28 @@ void U7Object::ApplyDeath(bool quiet)
 	const std::string label = m_name.empty() ? "NPC" : m_name;
 	if (!quiet)
 		NoteCombatLogClause(label + " is dead!", RED);
+}
+
+void U7Object::DeleteSpellItemsFromInventory()
+{
+	// Copy first: removing an item edits m_inventory.
+	const std::vector<int> items = m_inventory;
+	for (int id : items)
+	{
+		U7Object* item = GetObjectFromID(id);
+		if (!item)
+			continue;
+		const int shape = item->m_shapeData ? item->m_shapeData->m_shape : item->m_ObjectType;
+		if (shape >= 0 && shape < 1024 && g_objectDataTable[shape].m_isSpell)
+		{
+			RemoveObjectFromInventory(id);
+			item->SetIsDead(true);
+			item->m_Visible = false;
+			continue;
+		}
+		if (item->m_isContainer && !item->m_inventory.empty())
+			item->DeleteSpellItemsFromInventory();
+	}
 }
 
 void U7Object::ResurrectFromDeath()
@@ -10721,6 +11203,13 @@ void U7Object::SitOnObject(U7Object* chair)
 	// Keep NPC feet Y; chairs are ground furniture.
 	sitPos.y = m_Pos.y;
 	SetPos(sitPos);
+	// Face the way the chair does, not the way we walked up to it.
+	Vector3 facing;
+	if (GetSeatFacing(chair, facing))
+	{
+		m_Direction = facing;
+		m_Angle = float(((chair->m_Frame & 3) * 90 + 180) % 360);
+	}
 	SetOverrideFrame(GetSitFrameForFacing());
 }
 
@@ -11191,10 +11680,56 @@ void U7Object::ClearMeshOneShot()
 	m_meshOneShotFrameTimer = 0.0f;
 	m_meshPoseAnim.clear();
 	m_meshPoseFrame = 0;
+	m_meshScriptOneShot = false;
+	m_meshHolding = false;
+	m_meshHoldFrom = -1.0f;
+	m_meshHoldTo = -1.0f;
+	m_meshScriptTime = 0.0f;
+}
+
+bool U7Object::BeginMeshOneShot(const std::string& anim, float holdFrom, float holdTo)
+{
+	RaylibModel* mesh = (m_shapeData && m_shapeData->m_customMesh)
+		? m_shapeData->m_customMesh
+		: nullptr;
+	const int n = mesh ? mesh->GetAnimationFrameCount(anim) : 0;
+	if (n <= 0)
+		return false;
+
+	ClearMeshOneShot();
+	// Frames are driven in InteractiveDraw from the clip's start, not from the
+	// global clock that looping clips use.
+	m_animMode = ObjectAnimMode::Frozen;
+	m_meshPoseAnim = anim;
+	m_meshPoseFrame = 0;
+	m_meshScriptOneShot = true;
+	m_meshOneShotPlaying = (n > 1);
+	if (!m_meshOneShotPlaying)
+		m_meshPoseFrame = n - 1;
+
+	if (holdFrom >= 0.0f && holdTo > holdFrom && holdTo <= (n - 1) * kGltfFrameSec)
+	{
+		m_meshHolding = true;
+		m_meshHoldFrom = holdFrom;
+		m_meshHoldTo = holdTo;
+	}
+	return true;
 }
 
 void U7Object::ApplyDefaultAnimMode()
 {
+	// A script-started clip (play_model_animation) keeps playing until the
+	// object goes away, even when a frame script on it finishes first.
+	if (m_meshScriptOneShot)
+	{
+		RaylibModel* own = (m_shapeData && m_shapeData->m_customMesh)
+			? m_shapeData->m_customMesh
+			: nullptr;
+		if (own && own->GetAnimationFrameCount(m_meshPoseAnim) > 0)
+			return;
+		ClearMeshOneShot();
+	}
+
 	// TFA isAnimated: VGA ambient FX (bubbles, etc.) cycle frames in InteractiveDraw.
 	// TFA isLightSource: lit sconces/torches/lamps (435/701/526/…) keep fire mesh
 	// idle playing. Their TFA anim bit is clear (Exult also skips Frame_animator),
@@ -11281,6 +11816,222 @@ void U7Object::DisplayCastingFrames()
 void U7Object::HideCastingFrames()
 {
 	m_castingMode = CastingMode::NotCasting;
+}
+
+// Held weapons (DrawHeldWeapon). The original pictures are one pixel wide in
+// places, and their diagonal steps touch only at the corners: turned 45
+// degrees, a blade broke into dots. So each picture is baked once per angle,
+// kHeldWeaponBake times larger, by drawing every pixel as a square a little
+// bigger than itself (kHeldWeaponPixelSize), turned: squares that touched only
+// at a corner now overlap, and the line stays whole. Pixels keep their colour,
+// with no blending.
+static constexpr int kHeldWeaponBake = 4;
+static constexpr float kHeldWeaponPixelSize = 1.5f;   // in the picture's own pixels
+
+struct HeldWeaponPicture
+{
+	Texture texture{};
+	int sourceWidth = 0;   // the original picture, in its own pixels
+	int sourceHeight = 0;
+};
+
+// Turns anticlockwise on screen (image y down) about the centre and enlarges
+// by kHeldWeaponBake, growing the picture to fit.
+static Image BakeHeldWeaponImage(const Image& src, float degrees)
+{
+	const float t = degrees * DEG2RAD;
+	const float c = std::cos(t), s = std::sin(t);
+	const int w = src.width, h = src.height;
+	const float scale = static_cast<float>(kHeldWeaponBake);
+	const float pad = kHeldWeaponPixelSize;   // room for the enlarged squares at the edges
+	const int ow = static_cast<int>(std::ceil((std::fabs(w * c) + std::fabs(h * s) + 2.0f * pad) * scale));
+	const int oh = static_cast<int>(std::ceil((std::fabs(w * s) + std::fabs(h * c) + 2.0f * pad) * scale));
+	Image out = GenImageColor(ow, oh, BLANK);
+	const Color* in = static_cast<const Color*>(src.data);
+	Color* o = static_cast<Color*>(out.data);
+	const float scx = w * 0.5f, scy = h * 0.5f, dcx = ow * 0.5f, dcy = oh * 0.5f;
+	const float half = kHeldWeaponPixelSize * 0.5f;
+	for (int y = 0; y < oh; ++y)
+	{
+		for (int x = 0; x < ow; ++x)
+		{
+			// Back into the picture's pixels: inverse of x' = x c + y s, y' = -x s + y c.
+			const float dx = (x + 0.5f - dcx) / scale, dy = (y + 0.5f - dcy) / scale;
+			const float sx = dx * c - dy * s + scx;
+			const float sy = dx * s + dy * c + scy;
+			const int px = static_cast<int>(std::floor(sx)), py = static_cast<int>(std::floor(sy));
+			// The nearest opaque pixel whose enlarged square covers this point.
+			float best = half;
+			int found = -1;
+			for (int yy = py - 1; yy <= py + 1; ++yy)
+			{
+				for (int xx = px - 1; xx <= px + 1; ++xx)
+				{
+					if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+						continue;
+					const Color p = in[yy * w + xx];
+					if (p.a < 128)
+						continue;
+					const float d = std::max(std::fabs(sx - (xx + 0.5f)), std::fabs(sy - (yy + 0.5f)));
+					if (d <= best)
+					{
+						best = d;
+						found = yy * w + xx;
+					}
+				}
+			}
+			if (found >= 0)
+			{
+				Color p = in[found];
+				p.a = 255;
+				o[y * ow + x] = p;
+			}
+		}
+	}
+	return out;
+}
+
+static const HeldWeaponPicture* GetHeldWeaponPicture(int shape, int frame, bool mirrored, float degrees)
+{
+	static std::unordered_map<long long, HeldWeaponPicture> s_pictures;
+	int angle = static_cast<int>(std::lround(degrees)) % 360;
+	if (angle < 0)
+		angle += 360;
+	const long long key = ((static_cast<long long>(shape) * 64 + frame) * 2 + (mirrored ? 1 : 0)) * 360 + angle;
+	auto it = s_pictures.find(key);
+	if (it != s_pictures.end())
+		return it->second.texture.id != 0 ? &it->second : nullptr;
+
+	HeldWeaponPicture& picture = s_pictures[key];
+	const ShapeData& data = g_shapeTable[shape][frame];
+	if (!data.m_texture)
+		return nullptr;
+	Image source = (data.m_texture->m_Image.data != nullptr)
+		? ImageCopy(data.m_texture->m_Image)
+		: LoadImageFromTexture(data.m_texture->m_Texture);
+	if (source.data == nullptr || source.width <= 0 || source.height <= 0)
+		return nullptr;
+	ImageFormat(&source, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+	picture.sourceWidth = source.width;
+	picture.sourceHeight = source.height;
+	if (mirrored)
+		ImageFlipHorizontal(&source);
+	Image turned = BakeHeldWeaponImage(source, static_cast<float>(angle));
+	picture.texture = LoadTextureFromImage(turned);
+	SetTextureFilter(picture.texture, TEXTURE_FILTER_BILINEAR);
+	UnloadImage(source);
+	UnloadImage(turned);
+	return picture.texture.id != 0 ? &picture : nullptr;
+}
+
+bool U7Object::DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 cardDims, float cardRotation, Color lighting, bool behindPass)
+{
+	// Exult draws the weapon from the hand point of the figure's frame and the
+	// grip point of the weapon's in-hand frame (WIHH.DAT), both relative to
+	// their frames' hotspots. While a spell is cast, the casting glow (shape
+	// 859) takes the weapon's place and goes through the same placement.
+	if (!body || IsDeathStatus())
+		return false;
+	const SpriteFrameInfo* figure = FindSpriteFrameInfo(body);
+	if (!figure || figure->frame < 0 || figure->frame >= 32)
+		return false;
+	const bool casting = m_castingMode == CastingMode::ShowCastingFrames;
+	// Frames 0-15 show the figure's back (behindPass: see DrawWalkBillboard).
+	// The spell glow is the point of the moment, so it always goes in front.
+	if (((figure->frame < 16) && !casting) != behindPass)
+		return false;
+	int weaponShape = -1;
+	if (casting)
+		weaponShape = (m_castingShape > 0 && m_castingShape < 1024) ? m_castingShape : 859;
+	else if (U7Object* weapon = GetEquippedWeapon(this))
+		weaponShape = weapon->m_ObjectType;
+	if (weaponShape < 0 || weaponShape >= 1024)
+		return false;
+
+	// Exult's frame table: in hand, or pointing north / east / south mid-swing,
+	// or the casting frames' up and out.
+	int weaponFrame = 1;
+	switch (figure->frame)
+	{
+	case 4: case 7: case 22: case 25: weaponFrame = 4; break;
+	case 5: case 8: case 21: case 24: weaponFrame = 3; break;
+	case 6: case 9: case 20: case 23: weaponFrame = 2; break;
+	case 14: case 30: weaponFrame = 5; break;
+	case 15:          weaponFrame = 6; break;
+	case 31:          weaponFrame = 7; break;
+	default: break;
+	}
+
+	int handX = 0, handY = 0, gripX = 0, gripY = 0;
+	if (!GetWeaponInHandOffset(m_ObjectType, figure->frame, handX, handY)
+		|| !GetWeaponInHandOffset(weaponShape, weaponFrame, gripX, gripY))
+		return false;   // lying down, or not a weapon drawn in the hand
+	ShapeData& weaponData = g_shapeTable[weaponShape][weaponFrame];
+	if (!weaponData.m_texture || weaponData.m_texture->m_Texture.id == 0)
+		return false;
+
+	// The weapon picture, mirrored and turned to match the figure, baked
+	// at kHeldWeaponBake times its size (see BakeHeldWeaponImage).
+	const float turnTotal = figure->turnDegrees + cardRotation;
+	const HeldWeaponPicture* picture = GetHeldWeaponPicture(weaponShape, weaponFrame, figure->mirrored, turnTotal);
+	if (!picture)
+		return false;
+
+	// In original frame pixels: the weapon's hotspot from the figure's, and the
+	// weapon picture's centre from its own hotspot.
+	float offX = static_cast<float>(gripX - handX);
+	float offY = static_cast<float>(gripY - handY);
+	float centreX = picture->sourceWidth * 0.5f - (weaponData.m_xleft + 0.5f);
+	const float centreY = picture->sourceHeight * 0.5f - (weaponData.m_yabove + 0.5f);
+	if (figure->mirrored)
+	{
+		offX = -offX;
+		centreX = -centreX;
+	}
+
+	// Into the body texture: turned and scaled as the art was (image y down,
+	// turn anticlockwise on screen), from the figure's hotspot there.
+	const float turn = figure->turnDegrees * DEG2RAD;
+	const float ct = std::cos(turn), st = std::sin(turn);
+	auto toTexture = [&](float x, float y) {
+		return Vector2{ (x * ct + y * st) * figure->scale, (-x * st + y * ct) * figure->scale };
+	};
+	const Vector2 off = toTexture(offX, offY);
+	const Vector2 centre = toTexture(centreX, centreY);
+	const float px = figure->hotX + off.x + centre.x;
+	const float py = figure->hotY + off.y + centre.y;
+
+	// Texture pixels to the card, then the card's own turn (raylib turns
+	// billboards anticlockwise on screen for positive angles). raylib 5.0's
+	// DrawBillboardPro draws size.x times the picture's width/height, so the
+	// card is cardDims.x * width/height wide.
+	const float perPxX = cardDims.x / static_cast<float>(body->height);
+	const float perPxY = cardDims.y / static_cast<float>(body->height);
+	const float lx = (px - body->width * 0.5f) * perPxX;
+	const float ly = (body->height * 0.5f - py) * perPxY;
+	const float cr = cardRotation * DEG2RAD;
+	const float rx = lx * std::cos(cr) - ly * std::sin(cr);
+	const float ry = lx * std::sin(cr) + ly * std::cos(cr);
+
+	const Matrix view = GetCameraMatrix(g_camera);
+	const Vector3 right = Vector3Normalize(Vector3{ view.m0, view.m4, view.m8 });
+	Vector3 pos = Vector3Add(cardCenter, Vector3Add(Vector3Scale(right, rx), Vector3{ 0.0f, ry, 0.0f }));
+	// A hair in front of the figure (behind it, seen from behind) so the two
+	// cards don't fight.
+	Vector3 toCamera = Vector3Subtract(g_camera.position, g_camera.target);
+	if (Vector3LengthSqr(toCamera) > 1e-6f)
+		pos = Vector3Add(pos, Vector3Scale(Vector3Normalize(toCamera), behindPass ? -0.05f : 0.05f));
+
+	// Already turned: drawn square to the screen. size.x is divided by the
+	// picture's width/height to undo raylib's stretch.
+	const Texture& tex = picture->texture;
+	const float pixels = figure->scale / static_cast<float>(kHeldWeaponBake);
+	const float wantW = tex.width * pixels * perPxX;
+	const float wantH = tex.height * pixels * perPxY;
+	const Vector2 size{ wantW * static_cast<float>(tex.height) / static_cast<float>(tex.width), wantH };
+	DrawBillboardPro(g_camera, tex, Rectangle{ 0, 0, float(tex.width), float(tex.height) },
+		pos, Vector3{ 0, 1, 0 }, size, Vector2{ 0, 0 }, 0.0f, casting ? WHITE : lighting);
+	return true;
 }
 
 void U7Object::DrawCastingFramesOverlay(Vector3 finalPos, Vector2 bodyDims, float billboardAngle, Color lighting)
@@ -12155,12 +12906,18 @@ void U7Object::UpdateUsecodeScript()
 				int fr = 0;
 				if (ip < cnt && ScriptElemIsInt(code[ip]))
 					fr = ScriptElemInt(code[ip++]);
+				// A model clip started by script (play_model_animation) is the
+				// animation now; every frame of such a shape draws that model.
+				if (m_meshScriptOneShot)
+					break;
 				SetAbsoluteFrame(fr);
 				break;
 			}
 			case UC_NEXT_FRAME:
 			case UC_NEXT_FRAME_MAX:
 			{
+				if (m_meshScriptOneShot)
+					break;
 				const int nframes = GetShapeAnimFrameCount();
 				int fr = m_Frame + 1;
 				if (opcode == UC_NEXT_FRAME)
@@ -12174,6 +12931,13 @@ void U7Object::UpdateUsecodeScript()
 			case UC_PREV_FRAME:
 			case UC_PREV_FRAME_MIN:
 			{
+				// Stepping back is the original's closing animation (the red
+				// moongate sinking): let a held model clip play on to its end.
+				if (m_meshScriptOneShot)
+				{
+					ReleaseMeshHold();
+					break;
+				}
 				const int nframes = GetShapeAnimFrameCount();
 				int fr = m_Frame - 1;
 				if (opcode == UC_PREV_FRAME_MIN)

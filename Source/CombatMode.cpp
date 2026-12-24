@@ -13,6 +13,7 @@
 #include "rlgl.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <queue>
@@ -124,6 +125,21 @@ void SetCombatAutoStartOnAggro(bool enabled)
 		return;
 	g_Engine->m_EngineConfig.SetNumber(kCombatAutoStartConfigKey, enabled ? 1.0f : 0.0f);
 	g_Engine->m_EngineConfig.Save();
+}
+
+namespace
+{
+	double s_automaticCombatSuppressedUntil = -1.0;
+}
+
+void SuppressAutomaticCombat(double seconds)
+{
+	s_automaticCombatSuppressedUntil = GetTime() + seconds;
+}
+
+bool IsAutomaticCombatSuppressed()
+{
+	return GetTime() < s_automaticCombatSuppressedUntil;
 }
 
 std::unique_ptr<CombatMode> CreateCombatMode(CombatStyle style)
@@ -516,6 +532,11 @@ bool TurnBasedCombatMode::IsPartyUnit(const U7Object* obj) const
 	return g_Player->NPCIDInParty(obj->m_NPCID);
 }
 
+bool TurnBasedCombatMode::IsPlayerTurn(const U7Object* obj) const
+{
+	return IsPartyUnit(obj) && !g_releaseTourRunning;
+}
+
 bool TurnBasedCombatMode::IsTileOccupiedByOther(int tileX, int tileZ, int selfId) const
 {
 	if (!m_main)
@@ -604,7 +625,8 @@ void TurnBasedCombatMode::RefreshReachableAfterApChange()
 
 void TurnBasedCombatMode::CenterCameraOnActiveUnit()
 {
-	if (m_activeUnitId < 0)
+	// The release tour moves its own camera.
+	if (m_activeUnitId < 0 || g_releaseTourRunning)
 		return;
 	auto it = g_objectList.find(m_activeUnitId);
 	if (it == g_objectList.end() || !it->second)
@@ -978,6 +1000,12 @@ void TurnBasedCombatMode::StartUnitTurn(MainState& main)
 			BeginInterTurnPause();
 			return;
 		}
+		{
+			std::string name = UnitLabel(unit);
+			if (!name.empty())
+				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+			AddCombatConsoleString(name + "'s turn.", WHITE);
+		}
 
 			// An Tym. Each hostile stamped at cast skips their own turns. Party and
 		// summons still act. The wall clock does not spend this freeze.
@@ -1067,6 +1095,11 @@ void TurnBasedCombatMode::StartUnitTurn(MainState& main)
 			main.m_combatSelectedPartyMemberObjectId = id;
 			RefreshUnitAttackRange(unit);
 			RebuildReachableTiles();
+			if (!IsPlayerTurn(unit))
+			{
+				m_enemyAiPending = true;
+				m_tourPlanRemaining = kTourPlanSeconds;
+			}
 		}
 		else
 		{
@@ -1216,7 +1249,11 @@ void OriginalCombatMode::OnEnter(MainState& main)
 	if (!threat)
 		threat = FindNearestHostileInAggroRange();
 
-	if (avatar && threat)
+	// The release tour is filming: leave its camera where it is.
+	if (g_releaseTourRunning)
+	{
+	}
+	else if (avatar && threat)
 	{
 		// Bias slightly toward the Avatar so the party stays readable.
 		constexpr float kTowardThreat = 0.35f;
@@ -1727,7 +1764,7 @@ bool TurnBasedCombatMode::TryIssueMoveTo(MainState& main, int tileX, int tileZ)
 		return true;
 	}
 
-	// Charge the same cost the green/yellow overlay used (Dijkstra with 1/1.5 steps).
+	// Charge the same cost the green/orange overlay used (Dijkstra with 1/1.5 steps).
 	if (!BeginMoveToTile(unit, tileX, tileZ, reach->cost))
 	{
 		AddCombatConsoleString("No path to that tile.", YELLOW);
@@ -1803,7 +1840,7 @@ U7Object* TurnBasedCombatMode::FindAiCombatTarget(const U7Object* from) const
 		return nullptr;
 
 	// Swarm chases enemies. A hostile keeps an insect it was pulled onto.
-	if (IsAlliedSummonUnit(from))
+	if (IsAlliedSummonUnit(from) || IsPartyUnit(from))
 		return FindNearestHostileTarget(from);
 
 	auto livingSummon = [&](int id) -> U7Object* {
@@ -2210,7 +2247,7 @@ void TurnBasedCombatMode::RunEnemyTurnAi(MainState& main)
 		EndActiveTurn();
 		return;
 	}
-	if (IsPartyUnit(unit) || m_phase != Phase::Planning)
+	if (IsPlayerTurn(unit) || m_phase != Phase::Planning)
 		return;
 
 	if (unit->IsFleeing())
@@ -2224,6 +2261,16 @@ void TurnBasedCombatMode::RunEnemyTurnAi(MainState& main)
 	{
 		AddCombatConsoleString(UnitLabel(unit) + " finds no target.", ORANGE);
 		EndActiveTurn();
+		return;
+	}
+
+	// Release tour: the Avatar casts the spells its script lined up.
+	if (g_releaseTourRunning && unit == g_Player->GetAvatarObject() && !g_releaseTourSpells.empty())
+	{
+		const int spellId = g_releaseTourSpells.front();
+		g_releaseTourSpells.erase(g_releaseTourSpells.begin());
+		main.IssueCombatSpellOrder(unit, spellId, target);
+		m_interTurnPauseRemaining = kTourSpellPauseSeconds;
 		return;
 	}
 
@@ -2286,10 +2333,11 @@ void TurnBasedCombatMode::OnMoveResolved(MainState& main)
 	m_phase = Phase::Planning;
 	m_resolvingAttack = false;
 
-	if (unit && !IsPartyUnit(unit))
+	if (unit && !IsPlayerTurn(unit))
 	{
 		// Stay locked on the enemy through their post-move attack (if any).
-		g_cameraLockObjectId = static_cast<int>(unit->m_ID);
+		if (!g_releaseTourRunning)
+			g_cameraLockObjectId = static_cast<int>(unit->m_ID);
 		const bool tryAttack = m_enemyAttackAfterMove || m_endTurnAfterMove;
 		m_enemyAttackAfterMove = false;
 		m_endTurnAfterMove = false;
@@ -2564,6 +2612,11 @@ void TurnBasedCombatMode::Update(MainState& main)
 
 	if (m_phase == Phase::Planning && m_enemyAiPending)
 	{
+		if (m_tourPlanRemaining > 0.0f)
+		{
+			m_tourPlanRemaining -= g_Engine->LastFrameInSeconds();
+			return;
+		}
 		RunEnemyTurnAi(main);
 		// Enemy AI may have entered Resolving; fall through to drive movement/attack.
 	}
@@ -2740,7 +2793,6 @@ bool TurnBasedCombatMode::HandleOrdersClick(MainState& main)
 
 void TurnBasedCombatMode::DrawWorld(MainState& main)
 {
-	(void)main;
 	if (m_phase != Phase::Planning)
 		return;
 
@@ -2748,42 +2800,104 @@ void TurnBasedCombatMode::DrawWorld(MainState& main)
 	if (!unit || !IsPartyUnit(unit))
 		return;
 
-	const Color green = Color{ 40, 220, 90, 150 };
-	const Color yellow = Color{ 240, 210, 40, 150 };
 	// Green: arrive with at least half budget left (can still attack). Yellow: moved too far.
 	const float attackMoveThreshold = GetHalfApThreshold();
-	const float yFill = m_reachDrawY;
+	const float yReach = m_reachDrawY + 0.01f;
 	const float yOutline = m_reachDrawY + 0.02f;
+	// Drawn as ground quads: glLineWidth is clamped to 1 on many GL drivers.
+	constexpr float kOutlineHalfWidth = 0.04f; // world units (~1/12 tile)
+
+	auto emitThickEdge = [&](float ax, float az, float bx, float bz, float y) {
+		const float edx = bx - ax;
+		const float edz = bz - az;
+		const float len = std::sqrt(edx * edx + edz * edz);
+		if (len < 1e-6f)
+			return;
+		const float px = (-edz / len) * kOutlineHalfWidth;
+		const float pz = (edx / len) * kOutlineHalfWidth;
+
+		rlVertex3f(ax + px, y, az + pz);
+		rlVertex3f(ax - px, y, az - pz);
+		rlVertex3f(bx - px, y, bz - pz);
+
+		rlVertex3f(ax + px, y, az + pz);
+		rlVertex3f(bx - px, y, bz - pz);
+		rlVertex3f(bx + px, y, bz + pz);
+	};
 
 	rlDisableDepthMask();
 
+	// Movement range as a light tint, so the ground shows through: green
+	// where the unit can still attack after moving, orange where it can't.
+	// Orange rather than yellow: a light yellow over grass reads as green.
 	if (!m_reachTiles.empty())
 	{
 		rlBegin(RL_TRIANGLES);
 		for (const ReachTile& t : m_reachTiles)
 		{
-			const Color c = (t.apLeft + kApEpsilon >= attackMoveThreshold) ? green : yellow;
-			rlColor4ub(c.r, c.g, c.b, c.a);
+			if (t.apLeft + kApEpsilon >= attackMoveThreshold)
+				rlColor4ub(40, 220, 90, 100);
+			else
+				rlColor4ub(255, 140, 20, 100);
 
 			const float x0 = static_cast<float>(t.x);
 			const float z0 = static_cast<float>(t.z);
 			const float x1 = x0 + 1.0f;
 			const float z1 = z0 + 1.0f;
 
-			rlVertex3f(x0, yFill, z0);
-			rlVertex3f(x1, yFill, z0);
-			rlVertex3f(x1, yFill, z1);
+			rlVertex3f(x0, m_reachDrawY, z0);
+			rlVertex3f(x1, m_reachDrawY, z0);
+			rlVertex3f(x1, m_reachDrawY, z1);
 
-			rlVertex3f(x0, yFill, z0);
-			rlVertex3f(x1, yFill, z1);
-			rlVertex3f(x0, yFill, z1);
+			rlVertex3f(x0, m_reachDrawY, z0);
+			rlVertex3f(x1, m_reachDrawY, z1);
+			rlVertex3f(x0, m_reachDrawY, z1);
 		}
 		rlEnd();
+
+		// The tile under the mouse, if a click there would move the unit:
+		// filled and outlined like the Orb of the Moons' target tile, green if
+		// it can still attack from there, orange if not. Same tile the click
+		// uses (TryIssueMoveTo), so it shows exactly where the unit goes.
+		U7Object* under = g_objectUnderMousePointer;
+		const bool overUi = g_mouseOverUI || (g_gumpManager && (g_gumpManager->m_isMouseOverGump || g_gumpManager->m_draggingObject));
+		const bool overUnit = under && (IsPartyUnit(under) || main.IsCombatEnemyObject(under));
+		if (!overUi && !overUnit && !main.IsCombatSpellTargeting())
+		{
+			const int hx = static_cast<int>(std::floor(g_terrainUnderMousePointer.x));
+			const int hz = static_cast<int>(std::floor(g_terrainUnderMousePointer.z));
+			const ReachTile* hover = FindReachTile(hx, hz);
+			if (hover)
+			{
+				const bool canAttack = hover->apLeft + kApEpsilon >= attackMoveThreshold;
+				const Color fill = canAttack ? Color{ 40, 220, 90, 150 } : Color{ 255, 140, 20, 150 };
+				const Color line = canAttack ? Color{ 120, 255, 150, 235 } : Color{ 255, 185, 100, 235 };
+				const float x0 = static_cast<float>(hx);
+				const float z0 = static_cast<float>(hz);
+				const float x1 = x0 + 1.0f;
+				const float z1 = z0 + 1.0f;
+				const float yHover = m_reachDrawY + 0.005f;
+
+				rlBegin(RL_TRIANGLES);
+				rlColor4ub(fill.r, fill.g, fill.b, fill.a);
+				rlVertex3f(x0, yHover, z0);
+				rlVertex3f(x1, yHover, z0);
+				rlVertex3f(x1, yHover, z1);
+				rlVertex3f(x0, yHover, z0);
+				rlVertex3f(x1, yHover, z1);
+				rlVertex3f(x0, yHover, z1);
+				rlColor4ub(line.r, line.g, line.b, line.a);
+				emitThickEdge(x0, z0, x1, z0, yReach + 0.005f);
+				emitThickEdge(x1, z0, x1, z1, yReach + 0.005f);
+				emitThickEdge(x1, z1, x0, z1, yReach + 0.005f);
+				emitThickEdge(x0, z1, x0, z0, yReach + 0.005f);
+				rlEnd();
+			}
+		}
 	}
 
 	// White outline around tiles within raw weapon range (no engage slack).
 	// Melee draws at 2.0; attack checks still use +0.85 slack separately.
-	// Drawn as ground quads: glLineWidth is clamped to 1 on many GL drivers.
 	RefreshUnitAttackRange(unit);
 	float range = unit->m_attackRange;
 	if (range < 0.5f)
@@ -2794,7 +2908,6 @@ void TurnBasedCombatMode::DrawWorld(MainState& main)
 		const int rangeTiles = static_cast<int>(std::ceil(range)) + 1;
 		const float ux = unit->m_Pos.x;
 		const float uz = unit->m_Pos.z;
-		constexpr float kOutlineHalfWidth = 0.04f; // world units (~1/12 tile)
 
 		auto tileInRange = [&](int x, int z) -> bool {
 			if (x < 0 || x >= 3072 || z < 0 || z >= 3072)
@@ -2802,24 +2915,6 @@ void TurnBasedCombatMode::DrawWorld(MainState& main)
 			const float dx = (static_cast<float>(x) + 0.5f) - ux;
 			const float dz = (static_cast<float>(z) + 0.5f) - uz;
 			return dx * dx + dz * dz <= rangeSqr;
-		};
-
-		auto emitThickEdge = [&](float ax, float az, float bx, float bz) {
-			const float edx = bx - ax;
-			const float edz = bz - az;
-			const float len = std::sqrt(edx * edx + edz * edz);
-			if (len < 1e-6f)
-				return;
-			const float px = (-edz / len) * kOutlineHalfWidth;
-			const float pz = (edx / len) * kOutlineHalfWidth;
-
-			rlVertex3f(ax + px, yOutline, az + pz);
-			rlVertex3f(ax - px, yOutline, az - pz);
-			rlVertex3f(bx - px, yOutline, bz - pz);
-
-			rlVertex3f(ax + px, yOutline, az + pz);
-			rlVertex3f(bx - px, yOutline, bz - pz);
-			rlVertex3f(bx + px, yOutline, bz + pz);
 		};
 
 		rlBegin(RL_TRIANGLES);
@@ -2839,13 +2934,13 @@ void TurnBasedCombatMode::DrawWorld(MainState& main)
 				const float z1 = z0 + 1.0f;
 
 				if (!tileInRange(x, z - 1))
-					emitThickEdge(x0, z0, x1, z0);
+					emitThickEdge(x0, z0, x1, z0, yOutline);
 				if (!tileInRange(x, z + 1))
-					emitThickEdge(x0, z1, x1, z1);
+					emitThickEdge(x0, z1, x1, z1, yOutline);
 				if (!tileInRange(x - 1, z))
-					emitThickEdge(x0, z0, x0, z1);
+					emitThickEdge(x0, z0, x0, z1, yOutline);
 				if (!tileInRange(x + 1, z))
-					emitThickEdge(x1, z0, x1, z1);
+					emitThickEdge(x1, z0, x1, z1, yOutline);
 			}
 		}
 		rlEnd();

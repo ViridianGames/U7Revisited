@@ -5,6 +5,7 @@
 #include "Geist/BaseUnits.h"
 #include <string>
 #include <list>
+#include <memory>
 #include <vector>
 #include <variant>
 #include "lua.h"
@@ -234,6 +235,7 @@ struct MonsterData
 	unsigned char m_monsterCategory;   // 0x0D - often used by monster eggs / spawners
 	unsigned char m_flagsByte = 0;     // MONSTERS.DAT byte 9 (Exult Monster_info::flags)
 	bool m_flies = false;              // flags bit 0 (Exult Monster_info::fly)
+	bool m_swims = false;              // flags bit 1 (Exult Monster_info::swim): water only
 	bool m_cantBleed = false;          // MONSTERS.DAT byte 12 bit 6 (Exult Monster_info::cant_bleed)
 	bool m_cantYell = false;           // MONSTERS.DAT byte 12 bit 5 (Exult Monster_info::cant_yell)
 	unsigned char m_equipOffset = 0;   // Byte 14: 1-based EQUIP.DAT record (0 = none)
@@ -475,6 +477,10 @@ public:
 	void SetAbsoluteFrame(int frame);
 
 	void SetAnimMode(ObjectAnimMode mode) { m_animMode = mode; }
+	// Play this object's model animation (its "idle" clip) for a while, then go
+	// back to rest. It ends on its own, so a script that is cut short can't
+	// leave a loom weaving forever.
+	void AnimateMeshFor(float seconds) { m_meshAnimUntil = GetTime() + seconds; }
 	ObjectAnimMode GetAnimMode() const { return m_animMode; }
 	// Auto for TFA isAnimated ambient FX, or TFA light sources (fire mesh idle).
 	// Non-light meshes with Extinguish-armatureAction rest on that clip's last frame.
@@ -482,6 +488,26 @@ public:
 	// Play Extinguish-armatureAction once from frame 0, then hold the last frame
 	// (torch 595 / spent sconce 535 after lit→unlit morph).
 	void BeginMeshExtinguishOneShot();
+	// Script-started play of one model clip from its start (Lua
+	// play_model_animation), at the clip's own speed. With holdFrom/holdTo (seconds
+	// into the clip), that span loops until ReleaseMeshHold, then the clip plays on
+	// to its end and holds the last frame. The red moongate (157) rises, shimmers on hold, then sinks. While
+	// this runs, frame scripts leave the shape frame alone (every frame of such a
+	// shape draws the same model), and a frame script stepping frames back
+	// releases the hold, since that is the original's closing animation. A
+	// release goes straight on from the end of the held span.
+	// Returns false when the model has no such clip.
+	bool BeginMeshOneShot(const std::string& anim, float holdFrom = -1.0f, float holdTo = -1.0f);
+	// Go straight to the end of the held span (the moongate's sink starts there).
+	void ReleaseMeshHold()
+	{
+		if (m_meshHolding && m_meshScriptTime < m_meshHoldTo)
+			m_meshScriptTime = m_meshHoldTo;
+		m_meshHolding = false;
+	}
+	bool HasScriptMeshOneShot() const { return m_meshScriptOneShot; }
+	// True until a script-started clip has reached its last frame.
+	bool IsMeshOneShotPlaying() const { return m_meshScriptOneShot && m_meshOneShotPlaying; }
 	void ClearMeshOneShot();
 	// Valid shape-frame count for wrap/clamp (skips empty high frames when possible).
 	int GetShapeAnimFrameCount() const;
@@ -571,6 +597,9 @@ public:
 	void HideCastingFrames();
 	CastingMode GetCastingMode() const { return m_castingMode; }
 	void DrawCastingFramesOverlay(Vector3 finalPos, Vector2 bodyDims, float billboardAngle, Color lighting);
+	// The wielded weapon in the hand, drawn over the figure (Exult paint_weapon).
+	// True when it drew (the weapon, or the casting glow in its place).
+	bool DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 cardDims, float cardRotation, Color lighting, bool behindPass);
 	bool IsNpcAttackAnimPlaying() const { return m_npcAnimPlaying; }
 	bool ConsumeNpcAnimHitEvent(); // true once when strike/release phase is reached
 
@@ -611,6 +640,12 @@ public:
 	void HandleWeatherEgg();
 
 	void HandleTeleporterEgg();
+	// Moves the party to this egg's destination: a path egg whose quality
+	// matches, or the packed coordinates for quality 255.
+	void TeleportPartyToEggDestination();
+	// A moongate (776/777) is an egg in the original: stepping into it runs
+	// its egg record (usecode or teleport) with the gate as the object.
+	void GateEggUpdate();
 
 	void HandlePathEgg();
 
@@ -664,6 +699,8 @@ public:
 	/// Exult Actor::bleed — shape 912 blood pool at feet (grow if already present).
 	bool CanBleed() const;
 	void Bleed();
+	// Deletes ready.dat spell items from this inventory and any containers in it.
+	void DeleteSpellItemsFromInventory();
 	int GetSitFrameForFacing() const;
 	int GetSleepFrameForFacing() const;
 	int GetDeathFrameForFacing() const { return GetSleepFrameForFacing(); }
@@ -737,6 +774,19 @@ public:
 	Vector3 m_Scaling;
 	Vector3 m_anchorPos;
 
+	// Object Editor (sandbox F2): per-instance look tweaks from
+	// Data/object_edits.csv. Only drawing uses them; tile, lift, walkability and
+	// scripts still go by m_Pos. Identity values mean "untouched".
+	Vector3 m_instanceOffset = { 0.0f, 0.0f, 0.0f }; // added to the draw position (tiles)
+	Vector3 m_instanceScale = { 1.0f, 1.0f, 1.0f };  // times the shape's own scale
+	float m_instanceYaw = 0.0f;                       // degrees about +Y
+	// Set once an edit has been applied: the tile and lift the original data
+	// put this object on, which is how the edit finds it again.
+	bool m_hasInstanceEdit = false;
+	int m_editOriginX = 0;
+	int m_editOriginZ = 0;
+	int m_editOriginLift = 0;
+
 	// Pathfinding
 	std::vector<Vector3> m_pathWaypoints; // Queue of waypoints to follow
 	int m_currentWaypointIndex = 0; // Which waypoint we're moving toward
@@ -755,6 +805,11 @@ public:
 	bool m_pathIsActivity = false;  // Lua activity walk (vs. schedule walk)
 	int m_pathRequestSerial = 0;    // newest queued request; older results are dropped
 	float m_npcBlockedTime = 0.0f;  // seconds waiting on a character in the next tile
+	// When this unit entered its current tile. On a shared tile the later
+	// arrival steps off; someone only walking through never pushes anyone.
+	double m_tileEnteredTime = 0.0;
+	int m_tileEnteredX = -1;
+	int m_tileEnteredZ = -1;
 	bool m_npcRepathedForBlock = false;
 	int m_npcRepathCount = 0;       // replans this walk (world changed under the path)
 	int m_heldDoorId = -1;          // door this NPC opened and will close behind itself
@@ -860,6 +915,13 @@ public:
 	int m_meshPoseFrame = 0;
 	bool m_meshOneShotPlaying = false;
 	float m_meshOneShotFrameTimer = 0.0f;
+	// See BeginMeshOneShot.
+	bool m_meshScriptOneShot = false;
+	bool m_meshHolding = false;
+	float m_meshHoldFrom = -1.0f;
+	float m_meshHoldTo = -1.0f;
+	float m_meshScriptTime = 0.0f; // seconds into the clip
+	double m_meshAnimUntil = 0.0;  // See AnimateMeshFor
 	int m_Quality;
 	// Virtue stone (shape 330). Mark writes the Avatar's position onto this object.
 	// Frame stays the stone's color. Eight stones are eight places.
@@ -909,6 +971,10 @@ public:
 	// 0 = neutral, 1 = hostile, 2 = party-aligned summon (Swarm insects, etc.)
 	int m_Team;
 	bool m_isFlying = false;
+	// MONSTERS.DAT swim flag (fish, sea serpents): moves only over water.
+	bool m_isSwimming = false;
+	double m_swimNextMoveAt = 0.0;
+	void SwimAbout();
 	// Exult Monster_info::see_invisible (flags byte bit 7). Set in MonsterInit.
 	bool m_canSeeInvisible = false;
 	// Extra billboard/pick lift in world tiles (flying creatures ~waist height).
@@ -967,9 +1033,16 @@ public:
 	// Built in MonsterInit; empty ⇒ MonsterDraw falls back to InteractiveDraw.
 	std::vector<std::vector<Texture*>> m_walkTextures;
 	bool m_walkTexturesUpright = false;
-	NpcActionTextures m_actionTextures;
-	// Monster character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
-	NpcActionTextures m_sheetActionTextures;
+	// Action clips for a creature with its own art (NPCs keep theirs in NPCData).
+	// Null for everything else: these tables are 4.6 KB, and the world holds
+	// hundreds of thousands of walls, plates and trees that never use them.
+	struct MonsterActionSprites
+	{
+		NpcActionTextures actions;
+		// Character sheet's other strips (NPCData::m_sheetActionTextures for NPCs).
+		NpcActionTextures sheet;
+	};
+	std::unique_ptr<MonsterActionSprites> m_monsterSprites;
 	// Monster art: its type's character sheet (Types/types.txt) when there is
 	// one, else the shape's own frames.
 	void BuildMonsterWalkTextures();
@@ -1002,6 +1075,8 @@ public:
 	int m_currentFrameY = 0;
 
 	EggData m_eggData;
+	// Moongate that carries an egg record (see GateEggUpdate).
+	bool m_isGateEgg = false;
 
 	std::vector<int> m_inventory; //  Each entry is the ID of an object in the object list
 
@@ -1194,5 +1269,15 @@ public:
 	void StopAttacksOnInvisible();
 
 };
+
+// The body shape a dead NPC or monster counts as (400 or 414 for people, 778 and
+// others for creatures), as the original's usecode looks for remains. -1 if alive.
+int GetRemainsShapeForDeadObject(const U7Object* obj);
+
+// Bodies don't shimmer: their blood and gore use the high palette colours that
+// make gems glint, so palette animation is switched off on every frame drawn
+// for a downed or dead creature (its lying frames 13 and 29, and the remains).
+// Call once the shapes are loaded.
+void DisableBodyPaletteAnimation();
 
 #endif

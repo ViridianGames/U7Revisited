@@ -123,6 +123,28 @@ struct EquipRecord
 class U7Object;
 
 void LoadWeaponData();
+
+// Weapons in hand (Exult Actor::figure_weapon_pos). WIHH.DAT holds, per shape
+// and frame (0-31), the hand point of a figure or the grip point of a weapon,
+// in frame pixels from the hotspot. False when the frame has none.
+void LoadWeaponInHandData();
+bool GetWeaponInHandOffset(int shape, int frame, int& x, int& y);
+
+// What a character texture shows, so a weapon can be put in its hand: the
+// original frame, whether the art is mirrored, and where that frame's hotspot
+// sits in the texture after any turn and scaling (character sheets are the
+// original frames turned upright and scaled; see Tools/make_test_walksheets.py).
+struct SpriteFrameInfo
+{
+	int frame = -1;           // 0-31 in the figure's shape
+	bool mirrored = false;    // flipped left-right
+	float hotX = 0.0f;        // hotspot in texture pixels
+	float hotY = 0.0f;
+	float turnDegrees = 0.0f; // art turned this far, anticlockwise on screen
+	float scale = 1.0f;       // texture pixels per original pixel
+};
+void RegisterSpriteFrameInfo(const Texture* texture, const SpriteFrameInfo& info);
+const SpriteFrameInfo* FindSpriteFrameInfo(const Texture* texture);
 void LoadAmmoData();
 void LoadArmorData();
 void LoadEquipData();
@@ -167,6 +189,8 @@ enum GameStates
 	STATE_PATREONVILLAGESTATE,
 	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
+	STATE_OBJECTEDITORSTATE,
+	STATE_INITIALSETUPSTATE,
 	STATE_LASTSTATE
 };
 
@@ -204,6 +228,8 @@ extern std::string g_objectTypeStrings[];
 extern float g_lastTime;
 extern unsigned int g_hour;
 extern unsigned int g_minute;
+// Original hourly HP/mana/food recovery for NPCs (called from AdvanceGameHour).
+void UpdateNpcStatusHourly();
 extern unsigned int g_scheduleTime;
 extern float g_secsPerMinute;
 
@@ -372,6 +398,11 @@ struct ObjectData
 	bool m_isTranslucent;
 	char m_shapeType;
 
+	//  From ready.dat: bit 0 marks a monster's spell or innate attack (dragon
+	//  breath, a mage's bolts). These live in the inventory as items but are
+	//  deleted at death instead of going to the body (Exult Actor::die).
+	bool m_isSpell = false;
+
 	//  From text.flx
 	std::string m_name;
 
@@ -534,6 +565,8 @@ extern std::vector<MonsterData> g_monsterData;   // Base stats for all 65 monste
 
 // True if shape has a MONSTERS.DAT record (walkers spawned by usecode: mage, golem, dragon).
 bool IsMonsterShape(int shape);
+// True when the terrain at the tile is water (the terrain shape's TFA water bit).
+bool IsWaterTile(int x, int z);
 
 // Per-shape "can pick up / drag into inventory" (not the same as UnitType).
 // Doors and other fixtures are often 0 here but still UNIT_TYPE_OBJECT if usable.
@@ -603,6 +636,20 @@ void CameraSetDestination(Vector3 destination);
 
 // Unlock the camera and center it on a world position (debug jumps).
 void JumpCameraTo(Vector3 position);
+
+// Scripted camera move: pan, zoom and rotate together, easing in and out.
+// Runs on real time, so it takes the same number of seconds at any frame rate.
+// 0 seconds jumps straight there.
+void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds);
+// The same, but keeps following an object until the next flight or StopCameraFlight.
+void StartCameraFollow(int objectId, float distance, float rotation, float seconds);
+void StopCameraFlight();
+// One smooth flight through several views (target, zoom, rotation in radians):
+// it eases out of the current view and into the last one only, at an even
+// speed over the ground in between.
+struct CameraPathKey { Vector3 target; float distance; float rotation; };
+void StartCameraPath(const std::vector<CameraPathKey>& keys, float seconds);
+bool IsCameraFlying();
 
 // Move the Avatar and party onto a world tile (lowest walkable surface).
 void TeleportPartyTo(int tileX, int tileZ);
@@ -694,9 +741,25 @@ bool IsFireProjectileLightShape(int shape);
 /// TFA light-source flag, or a fire projectile currently in flight.
 bool ObjectEmitsDynamicLight(const U7Object* obj);
 
+// A bursting firework's light on the ground below it (MainState.cpp).
+struct FireworkLight
+{
+	float x = 0.0f;
+	float z = 0.0f;
+	Color color{ 255, 255, 255, 255 };
+	float strength = 0.0f;   // 1 at the burst, fading to 0
+};
+int GetFireworkLights(FireworkLight* out, int maxLights);
+// The burst sound (Audio/SFX/firework_splash.ogg), for every firework that goes
+// off: the engine's shells and the Fireworks spell's sprite. Slightly varied pitch.
+void PlayFireworkBurstSound(Vector3 worldPos);
+
 /// Inclusive chunk range currently covered by the camera frustum (ground + tall-object pad).
 /// Used by object visibility; falls back to a distance-based radius if unprojection fails.
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ);
+// Farthest the view reaches from the look-at point along x or z, in tiles,
+// counting tall things (up to 16 lifts) at the screen edges.
+float GetCameraViewReachTiles();
 
 /// Ground XZ is inside the camera view, grown by a quarter of that view's width.
 /// Exult street maintenance uses the same enlarge on the screen tile rect.
@@ -746,6 +809,28 @@ bool IsChunkInInterest(int chunkX, int chunkZ);
 // Avatar is in pops its upper storeys, every other building stays whole.
 void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildingGroup = -1,
 	float buildingCutoff = 16.0f);
+
+// Where the roof (or next floor) starts over a tile, for someone standing at
+// this position: hide everything above the returned height. 16 = nothing overhead.
+float FindRoofCutoffAt(Vector3 position, const U7Object* ignore = nullptr);
+
+// Buildings shown with their roof off wherever the Avatar is (scripts, release
+// tour). Everything above cutoff over that building (GetViewGroupAt) is hidden.
+struct OpenBuilding
+{
+	int group = -1;
+	float cutoff = 16.0f;
+};
+extern std::vector<OpenBuilding> g_openBuildings;
+// Every building shows its ground floor, as if each roof were open (the
+// release tour's swoop over the world).
+extern bool g_allRoofsOpen;
+
+// Take the roof off the building over this tile. floorY is the floor to look
+// at (0 = ground floor). False if no building stands there.
+bool OpenBuildingRoof(int tileX, int tileZ, float floorY = 0.0f);
+// Put it back. False if that building wasn't open.
+bool CloseBuildingRoof(int tileX, int tileZ);
 
 /// Stats from the last RebuildInterestChunkSet / interest update pass (telemetry).
 extern int g_interestCenterCount;
@@ -801,6 +886,9 @@ extern Vector3 g_terrainUnderMousePointer;
 extern std::unique_ptr<GumpManager> g_gumpManager;
 
 extern U7Object* g_objectUnderMousePointer;
+// Clicking the top-right minimap moves the camera (or teleports the party in
+// Sandbox). Screens that don't draw the minimap turn this off.
+extern bool g_minimapClicksEnabled;
 extern bool g_mouseOverUI;  // True when mouse is over any UI element (blocks world interaction)
 
 extern U7Object* g_doubleClickedObject;
@@ -969,6 +1057,22 @@ constexpr float kU7GlassOpaqueCutoff = 0.98f;
 constexpr float kU7GlassSaturation = 1.3f; // 1 = authored color
 constexpr float kU7GlassCoverage = 1.0f; // scales authored pane alpha; lower = more translucent
 constexpr float kU7GlassBrightness = 1.1f; // multiplies pane RGB before blend
+
+// Avatar cutaway: dithered see-through hole in scenery between the camera and
+// the Avatar (F9 toggles). Every world shader carries the cutaway uniforms.
+extern Shader g_worldDefaultShader; // raylib default + cutaway (cuboids, meshes)
+extern bool g_cutawayEnabled;
+// Call inside world mode (needs the live view/projection) before world draws.
+void SetAvatarCutawayUniforms();
+// Turns the hole off in every shader (after the world and ID passes).
+void DisableAvatarCutaway();
+// While true, the hole skips what is drawn (NPCs, monsters, the Avatar).
+void SetAvatarCutawayExempt(bool exempt);
+// True when the hole is active and this object is scenery standing in front
+// of the focus unit (its center nearer the camera by a margin).
+bool AvatarCutawayCutsObject(const U7Object* object);
+// Swaps raylib's default shader on a model's materials for g_worldDefaultShader.
+void UseWorldDefaultShader(Model& model);
 
 // Screen-space mesh outline (constant pixel thickness).
 extern Shader g_meshIdShader;       // Flat ID write for outlined custom meshes
@@ -1152,6 +1256,42 @@ void NotifyPathfindingGridUpdate(int worldX, int worldZ, int radius = 4);
 // mistake, move ones it places wrongly (see the table in U7Globals.cpp). Run
 // after the world is loaded and after a save is loaded.
 void ApplyOriginalDataFixes();
+
+// Object Editor (sandbox F2) table: per-instance tweaks to static objects,
+// kept in Data/object_edits.csv and applied by ApplyOriginalDataFixes (new game
+// and after a save loads). Each entry finds one object by shape, frame and the
+// tile and lift the original data put it on.
+struct ObjectEdit
+{
+	int shape = 0;
+	int frame = 0;
+	int originX = 0;     // where the original data puts it
+	int originZ = 0;
+	int originLift = 0;
+	int tileX = 0;       // where it stands now (moves walkability too)
+	int tileZ = 0;
+	int lift = 0;
+	Vector3 offset = { 0.0f, 0.0f, 0.0f }; // draw-only nudge, tiles
+	Vector3 scale = { 1.0f, 1.0f, 1.0f };  // times the shape's own scale
+	float yaw = 0.0f;                       // degrees
+};
+
+extern std::vector<ObjectEdit> g_objectEdits;
+
+// Read / write Data/object_edits.csv. Load replaces g_objectEdits.
+bool LoadObjectEdits();
+bool SaveObjectEdits();
+// Apply every entry of g_objectEdits to the world (reloads the file first).
+void ApplyObjectEdits();
+// Put one entry on its object (moves it to the entry's tile if needed).
+void ApplyObjectEditToObject(U7Object* obj, const ObjectEdit& edit);
+// The entry for this object, or nullptr. Uses its origin once edited.
+ObjectEdit* FindObjectEditFor(const U7Object* obj);
+// Undo: back to the original tile with no tweaks, and drop its entry.
+void RevertObjectEdit(U7Object* obj);
+// Only static scenery can be edited: no movable items, containers, eggs,
+// doors, NPCs or monsters. reason says why not.
+bool IsObjectEditable(const U7Object* obj, std::string& reason);
 
 // Paint the Black Gate load plasma, swap buffers, and return.
 // Does not run a game update. status is drawn only when a font is already loaded.

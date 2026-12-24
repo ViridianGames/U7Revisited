@@ -40,6 +40,7 @@ public:
    void LoadVersion();
    void MakeMap();
    void LoadModels();
+   void PrepareModelPaletteTextures();
    void LoadInitialGameState();
    void LoadNPCSchedules();
    void LoadRoofImages(const std::string& filename);

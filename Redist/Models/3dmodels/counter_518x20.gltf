@@ -20,7 +20,7 @@
 	],
 	"materials":[
 		{
-			"alphaMode":"BLEND",
+			"alphaMode":"MASK","alphaCutoff":0.5,
 			"doubleSided":true,
 			"name":"Glass",
 			"pbrMetallicRoughness":{

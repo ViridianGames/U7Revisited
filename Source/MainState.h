@@ -68,6 +68,9 @@ public:
    
    void SetupGame();
    void RebuildWorldFromLoadedData();  // Rebuild spatial indexing after loading a save
+   // Ends the game in progress, puts the world back as a new game starts it
+   // and goes to the title screen ("Back to Main Menu" in Options).
+   void ReturnToMainMenu();
 
    void OpenGump(int id);
    void OpenSpellbookGump(int npcId);
@@ -120,6 +123,9 @@ public:
 	void StartTileSelectionMode(float preferredY);
 
 	void Bark(U7Object* object, const std::string& text, float duration = 1.5f);
+	// Runs each nearby NPC's proximity usecode now and then, whatever it is doing.
+	void UpdateNpcProximityBarks();
+	std::unordered_map<int, double> m_npcProximityNextTime;
 	void ClearBarks();
 
 	// Single-click object info (name / weight / volume [/ combat]) shown left of the party UI.
@@ -361,6 +367,8 @@ public:
 	float m_fadeDuration = 0; // 0.0 to 1.0
 	float m_fadeTime = 0;
 	unsigned char m_currentFadeAlpha = 255;
+	// Release tour: a finished fade-out stays black until the next fade-in.
+	bool m_fadeHoldBlack = false;
 
 	bool m_ranIntroScript = false;
 	bool m_introScriptRunning = false;
@@ -462,6 +470,8 @@ public:
 	// Combat mode (peace/sword) — runs inside MainState; no PushState.
 	void EnterCombatMode();
 	void LeaveCombatMode();
+	// The player ending combat (C, the peace button): also holds off automatic re-entry.
+	void LeaveCombatModeByPlayer();
 	void UpdateCombatMode();
 	// Writes session.combat and session.projectiles. Does not touch the camera block.
 	void WriteSessionCombat(nlohmann::ordered_json& session) const;
@@ -610,5 +620,26 @@ private:
 
 	bool m_helpConsoleLineShown = false;
 };
+
+// Set a firework on the ground at the middle of the view (3 second fuse).
+void SetOffFirework();
+// A shell on the ground at world tile x, z. Color -1 takes the next in turn.
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex);
+
+// Release tour (see MainState.cpp). While it runs, the party follows and fights
+// by itself, and combat leaves the camera alone.
+inline bool g_releaseTourRunning = false;
+inline bool g_releaseTourFight = false;   // fights start only when the tour asks for one
+inline std::vector<int> g_releaseTourSpells;   // the Avatar casts these, one a turn
+inline bool g_releaseTourOriginalCombat = false;   // this fight uses original (real-time) combat
+int TourSpawnMonster(int shape, int x, int z);    // object id, -1 if there is no such monster
+// Turn-based by default. Original combat starts at once, the Avatar opening
+// with the first spell; the other spells are for turn-based only.
+void TourStartFight(const std::vector<int>& spellIds, bool original = false);
+void TourStopFight();
+int TourEnemiesLeft();
+// First person from the Avatar's eyes, angles in degrees (pitch up is positive).
+void TourFirstPerson(bool on, float yawDegrees, float pitchDegrees);
+void TourFirstPersonLook(float yawDegrees, float pitchDegrees, float seconds, float height = -1.0f);
 
 #endif

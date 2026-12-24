@@ -115,7 +115,9 @@ function npc_iskander_0107(eventid, objectref)
             remove_answer("revenge")
         elseif answer == "killed their father" then
             add_dialogue("\"Their father's name was Kalideth. He suffered from the mage madness. His attack on me was unprovoked. For some reason he blamed the failure of magic upon my people. His own magics were still quite potent and I barely survived the encounter. I killed Kalideth in self-defense, but I did not want to kill him. I wish there to still be some magic left in this world and I mourned his passing as much as anyone.\"")
-            set_flag(4, true)
+            -- The original sets its own local 4 here, not game flag 4 (which
+            -- marks the moongates restored and stops the Orb of the Moons).
+            var_0004 = true
             remove_answer("killed their father")
         elseif answer == "bye" then
             break

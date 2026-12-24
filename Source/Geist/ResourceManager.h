@@ -13,6 +13,7 @@
 #include "Object.h"
 #include "RaylibModel.h"
 #include "raylib.h"
+#include <functional>
 #include <memory>
 #include <map>
 
@@ -39,6 +40,9 @@ public:
 	std::map<std::string, std::unique_ptr<Config> > m_configList;
 
 	void AddTexture(const std::string& textureName, bool mipmaps = true);
+
+	// Optional: maps a texture name to the file actually loaded (e.g. a translated copy).
+	std::function<std::string(const std::string&)> m_TexturePathResolver;
 	void AddTexture(Image& image, const std::string& textureName, bool mipmaps = true);
 	void AddModel(const std::string& meshName);
 	void AddModel(RaylibModel&& model, const std::string& meshName);

@@ -86,6 +86,7 @@ void LoadSaveState::OnExit()
 {
 	Log("LoadSaveState::OnExit()");
 	m_allowSaving = true;
+	m_openedFromTitle = false;
 }
 
 void LoadSaveState::Init(const std::string& data)
@@ -245,13 +246,9 @@ void LoadSaveState::Update()
 				m_saveNames[m_selectedSlot] = sanitizedName;
 			}
 
-			// Check if we're overwriting an existing save with a different name
-			bool isOverwriting = false;
-			if (GameSerializer::DoesSaveExist(m_selectedSlot))
-			{
-				std::string existingSaveName = GameSerializer::GetSaveName(m_selectedSlot);
-				isOverwriting = (existingSaveName != sanitizedName);
-			}
+			// Saving into a slot that already holds a game always asks first,
+			// whether or not the name changed.
+			const bool isOverwriting = GameSerializer::DoesSaveExist(m_selectedSlot);
 
 			// If overwriting, show confirmation dialog
 			if (isOverwriting)
@@ -319,6 +316,13 @@ void LoadSaveState::Update()
 
 			// Pop state first (MainState::OnEnter will clear console)
 			g_StateMachine->PopState();
+			// From the title screen the loaded game starts now.
+			if (m_openedFromTitle && mainState)
+			{
+				mainState->m_gameMode = MainStateModes::MAIN_STATE_MODE_TRINSIC_DEMO;
+				mainState->m_loadOnEntry = true;
+				g_StateMachine->MakeStateTransition(STATE_MAINSTATE);
+			}
 
 			// Show success message AFTER PopState (MainState::OnEnter clears console)
 			std::string saveName = m_saveNames[m_selectedSlot];

@@ -17,6 +17,7 @@
 #include "U7Globals.h"
 #include "WeatherSystem.h"
 #include "ShapeData.h"
+#include "PathfindingSystem.h"
 
 using namespace std;
 
@@ -35,6 +36,13 @@ namespace
 	bool IsBedCoverMesh(int shape, int frame)
 	{
 		return (shape == 696 || shape == 1011) && frame >= 3 && frame <= 16;
+	}
+
+	// Glass counters: the glass is fully clear texels, so they must be cut out
+	// or they would hide what is on display inside.
+	bool IsGlassCounterMesh(int shape, int frame)
+	{
+		return shape == 518 && ((frame >= 0 && frame <= 9) || (frame >= 20 && frame <= 24));
 	}
 
 	// Yaw about the mast axis in the cloth glTF (StaticBone / base mesh XZ
@@ -289,6 +297,8 @@ void ShapeData::Init(int shape, int frame, bool shouldreset)
 	}
 
 	m_customMesh = g_ResourceManager->GetModel(m_customMeshName);
+	if (m_customMesh)
+		UseWorldDefaultShader(m_customMesh->GetModel());
 	BuildCuboidMesh();
 }
 
@@ -361,18 +371,22 @@ bool ShapeData::EnsureModelPaletteIndexTexture()
 
 	bool anyGlisten = false;
 	auto* src = static_cast<Color*>(rgbImage.data);
+	auto* dst = static_cast<Color*>(indexImage.data); // GenImageColor makes RGBA8, all clear
 	const int count = rgbImage.width * rgbImage.height;
+	// The palette search is slow and these textures repeat a few thousand
+	// colors at most, so look each color up once.
+	std::unordered_map<unsigned int, int> indexOfColor;
 	for (int i = 0; i < count; ++i)
 	{
 		const Color c = src[i];
 		if (c.a < 128)
-		{
-			ImageDrawPixel(&indexImage, i % rgbImage.width, i / rgbImage.width, Color{ 0, 0, 0, 0 });
 			continue;
-		}
-		const int idx = FindNearestU7PaletteIndex(c.r, c.g, c.b);
-		ImageDrawPixel(&indexImage, i % rgbImage.width, i / rgbImage.width,
-			Color{ static_cast<unsigned char>(idx), 0, 0, 255 });
+		const unsigned int key = (unsigned(c.r) << 16) | (unsigned(c.g) << 8) | unsigned(c.b);
+		auto found = indexOfColor.find(key);
+		if (found == indexOfColor.end())
+			found = indexOfColor.emplace(key, FindNearestU7PaletteIndex(c.r, c.g, c.b)).first;
+		const int idx = found->second;
+		dst[i] = Color{ static_cast<unsigned char>(idx), 0, 0, 255 };
 		if (IsU7PaletteGlistenIndex(idx, shapeIsTranslucent))
 			anyGlisten = true;
 	}
@@ -426,6 +440,14 @@ Vector3 ShapeData::GetFlatModelPosition(const Vector3& objectPos) const
 	if (y <= 0.0f)
 	{
 		y = 0.01f;
+	}
+	else if (PathfindingSystem::IsMountainTopShape(m_shape))
+	{
+		// Mountain tops (dungeon ceilings) sit on mountain and cave-wall
+		// models whose tops are exactly at this lift; the 0.12 below opened
+		// a dark seam between the two along every edge. The flats pass's
+		// polygon offset already wins over the coplanar model tops.
+		y += 0.0f;
 	}
 	else
 	{
@@ -973,7 +995,7 @@ void ShapeData::SafeAndSane()
 
 	if (m_topTextureRect.y + m_topTextureRect.height > textureToUse->height)
 	{
-		m_topTextureRect.y = textureToUse->height - m_topTextureRect.y;
+		m_topTextureRect.y = textureToUse->height - m_topTextureRect.height;
 	}
 
 	if (m_frontTextureRect.x + m_frontTextureRect.width > textureToUse->width)
@@ -1042,6 +1064,8 @@ void ShapeData::SetupDrawTypes()
 
 	//  FLAT DRAWING
 	m_flatModel = g_ResourceManager->GetModel("Models/3dmodels/flat.obj");
+	if (m_flatModel)
+		UseWorldDefaultShader(m_flatModel->GetModel());
 	//m_flatModel = g_ResourceManager->GetModel("Models/3dmodels/uprightflat.obj");
 
 	//  CUBOID DRAWING
@@ -1050,6 +1074,8 @@ void ShapeData::SetupDrawTypes()
 
 	//  CUSTOM MESH
 	m_customMesh = g_ResourceManager->GetModel(m_customMeshName);
+	if (m_customMesh)
+		UseWorldDefaultShader(m_customMesh->GetModel());
 
 	UpdateTextures();
 };
@@ -1156,7 +1182,7 @@ void ShapeData::UpdateTextures()
 
 		ImageDraw(&m_cuboidTexture->m_Image, source->m_Image,
 		{ m_rightTextureRect.x + counter, m_rightTextureRect.y + offset, 1, finalheight }, //  Source rect
-		{ m_topTextureRect.width + counter + 1, m_rightTextureRect.y, 1, finalheight }, //  Dest rect
+		{ m_topTextureRect.width + counter + 1, 0, 1, finalheight }, //  Dest rect (atlas row 0; UVs start there)
 			WHITE
 		);
 
@@ -1508,7 +1534,8 @@ void ShapeData::DrawAsFlat(const Vector3& pos, Color color, Vector3 scaling, boo
 	m_Dims = savedDims;
 }
 
-void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vector3 scaling)
+void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vector3 scaling,
+	float instanceYaw)
 {
 	if (!m_isValid || !m_customMesh)
 		return;
@@ -1525,7 +1552,7 @@ void ShapeData::DrawMeshId(const Vector3& pos, float angle, Color idColor, Vecto
 		m_Scaling.z * scaling.z
 	};
 	// Match the color-pass custom-mesh draw (shape m_rotation + flag cloth yaw).
-	float yaw = m_rotation;
+	float yaw = m_rotation + instanceYaw;
 	if (IsFlagClothShape(m_shape))
 	{
 		yaw += angle;
@@ -1645,7 +1672,7 @@ void ShapeData::DrawInventoryIcon(int x, int y, Color tint)
 
 void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scaling,
 	bool playSkeletalAnim, int freezeFrame, const Color* cuboidFaceLights,
-	const char* skeletalAnimName)
+	const char* skeletalAnimName, Vector3 instanceScale, float instanceYaw)
 {
 	if (m_isValid == false)
 	{
@@ -1670,6 +1697,25 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		thisPos = Vector3Add(thisPos, m_TweakPos);
 		thisPos = Vector3Add(thisPos, Vector3{ -m_Dims.x + 1, 0, -m_Dims.z + 1 });
 
+		// Per-instance size and turn. The cube spans [0,1] from thisPos, so
+		// a turn about thisPos would swing it around a corner: keep the
+		// footprint center where the original turn put it instead.
+		const Vector3 cuboidSize = {
+			m_Dims.x * m_Scaling.x * instanceScale.x,
+			m_Dims.y * m_Scaling.y * instanceScale.y,
+			m_Dims.z * m_Scaling.z * instanceScale.z
+		};
+		float cuboidYaw = angle;
+		if (instanceYaw != 0.0f)
+		{
+			const Vector3 half = { cuboidSize.x * 0.5f, 0.0f, cuboidSize.z * 0.5f };
+			const Vector3 center = Vector3Add(thisPos,
+				Vector3RotateByAxisAngle(half, Vector3{ 0, 1, 0 }, angle * DEG2RAD));
+			cuboidYaw = angle + instanceYaw;
+			thisPos = Vector3Subtract(center,
+				Vector3RotateByAxisAngle(half, Vector3{ 0, 1, 0 }, cuboidYaw * DEG2RAD));
+		}
+
 		SetMaterialTexture(&g_CuboidModel.get()->materials[0], MATERIAL_MAP_DIFFUSE, m_cuboidTexture->m_Texture);
 		UpdateTextureCoordinates();
 
@@ -1690,8 +1736,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				faceLight, SHADER_UNIFORM_VEC4, 6);
 		}
 
-		DrawModelEx(*g_CuboidModel.get(), thisPos, Vector3{ 0, 1, 0 }, angle,
-			{ m_Dims.x * m_Scaling.x, m_Dims.y * m_Scaling.y, m_Dims.z * m_Scaling.z }, WHITE);
+		DrawModelEx(*g_CuboidModel.get(), thisPos, Vector3{ 0, 1, 0 }, cuboidYaw, cuboidSize, WHITE);
 
 		break;
 	}
@@ -1701,7 +1746,8 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 	{
 		Vector3 flatScaling{};
 		float flatRotation = 0.f;
-		GetFlatDrawTransform(pos, angle, scaling, finalPos, flatScaling, flatRotation);
+		const Vector3 flatScale = { scaling.x * instanceScale.x, scaling.y * instanceScale.y, scaling.z * instanceScale.z };
+		GetFlatDrawTransform(pos, angle + instanceYaw, flatScale, finalPos, flatScaling, flatRotation);
 
 		// Ground flats lit per tile: the shader looks up the terrain light cell
 		// under each pixel, so a rug or delta gets the same falloff as the ground.
@@ -1825,8 +1871,8 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 
 		// W/H scale tweaks (D unused for upright billboards).
 		const Vector2 billboardSize = {
-			m_Dims.x * m_Scaling.x * scaling.x,
-			m_Dims.y * m_Scaling.y * scaling.y
+			m_Dims.x * m_Scaling.x * scaling.x * instanceScale.x,
+			m_Dims.y * m_Scaling.y * scaling.y * instanceScale.y
 		};
 
 		if (m_hasPaletteAnim && g_paletteSystemReady)
@@ -1853,12 +1899,17 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 		// Most custom meshes ignore object angle (shape m_rotation only). Flag
 		// cloth 222/232/248: yaw about FlagBone00 hinge (post-Decenter local);
 		// mast 713 excluded.
-		float yaw = m_rotation;
+		float yaw = m_rotation + instanceYaw;
 		Vector3 drawPos = finalPos;
+		const Vector3 meshScale = {
+			m_Scaling.x * instanceScale.x,
+			m_Scaling.y * instanceScale.y,
+			m_Scaling.z * instanceScale.z
+		};
 		if (IsFlagClothShape(m_shape))
 		{
 			yaw += angle;
-			drawPos = FlagHingeDrawPos(pos, finalPos, yaw, m_customMesh, m_Scaling);
+			drawPos = FlagHingeDrawPos(pos, finalPos, yaw, m_customMesh, meshScale);
 		}
 
 		if (m_customMesh->CanApplySkeletalAnimation())
@@ -1974,9 +2025,9 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 			}
 		};
 
-		// Model-space transform matching DrawModelEx(drawPos, +Y, yaw, m_Scaling).
+		// Model-space transform matching DrawModelEx(drawPos, +Y, yaw, meshScale).
 		auto makeModelTransform = [&]() {
-			Matrix matScale = MatrixScale(m_Scaling.x, m_Scaling.y, m_Scaling.z);
+			Matrix matScale = MatrixScale(meshScale.x, meshScale.y, meshScale.z);
 			Matrix matRotation = MatrixRotate(Vector3{ 0, 1, 0 }, yaw * DEG2RAD);
 			Matrix matTranslation = MatrixTranslate(drawPos.x, drawPos.y, drawPos.z);
 			Matrix local = MatrixMultiply(MatrixMultiply(matScale, matRotation), matTranslation);
@@ -1989,7 +2040,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				// Cutout meshes: discard empty texels so they write no depth and
 				// blend nothing. Palette-bound materials keep the palette shader.
 				const bool cutout = matBackup.empty() && g_alphaDiscard.id > 0 &&
-					IsBedCoverMesh(m_shape, m_frame);
+					(IsBedCoverMesh(m_shape, m_frame) || IsGlassCounterMesh(m_shape, m_frame));
 				std::vector<Shader> cutoutBackup;
 				if (cutout)
 				{
@@ -2006,7 +2057,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 					}
 				}
 
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, meshScale, color);
 
 				if (cutout)
 				{
@@ -2096,7 +2147,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 					float solidCutoff = kU7GlassOpaqueCutoff;
 					SetShaderValue(g_alphaDiscard, g_alphaDiscardCutoffLoc, &solidCutoff, SHADER_UNIFORM_FLOAT);
 				}
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, meshScale, color);
 				if (g_alphaDiscardCutoffLoc >= 0)
 				{
 					float defaultCutoff = 0.5f;
@@ -2109,7 +2160,7 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 				rlDisableDepthMask();
 				BeginBlendMode(BLEND_ALPHA);
 				// Same cell lighting as the opaque pass (was WHITE — ignored night).
-				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, m_Scaling, color);
+				DrawModelEx(model, drawPos, { 0, 1, 0 }, yaw, meshScale, color);
 				EndBlendMode();
 				rlEnableDepthMask();
 			}
@@ -2152,14 +2203,14 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 
 			const float outlineThickness = 0.075f;
 			Vector3 outlineScale = Vector3{
-				m_Scaling.x + (outlineThickness / size.x) * 2.0f,
-				m_Scaling.y + (outlineThickness / size.y) * 2.0f,
-				m_Scaling.z + (outlineThickness / size.z) * 2.0f };
+				meshScale.x + (outlineThickness / size.x) * 2.0f,
+				meshScale.y + (outlineThickness / size.y) * 2.0f,
+				meshScale.z + (outlineThickness / size.z) * 2.0f };
 
 			Vector3 scaledCenter = Vector3{
-				localCenter.x * m_Scaling.x,
-				localCenter.y * m_Scaling.y,
-				localCenter.z * m_Scaling.z };
+				localCenter.x * meshScale.x,
+				localCenter.y * meshScale.y,
+				localCenter.z * meshScale.z };
 			Vector3 outlineScaledCenter = Vector3{
 				localCenter.x * outlineScale.x,
 				localCenter.y * outlineScale.y,

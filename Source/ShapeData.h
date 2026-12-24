@@ -103,9 +103,14 @@ public:
 	// skeletalAnimName: null or empty → "idle". Used for Extinguish-armatureAction one-shots.
 	// cuboidFaceLights: optional 6 tints (TOP,FRONT,RIGHT,BOTTOM,BACK,LEFT). When null,
 	// all cuboid faces use `color`.
+	// instanceScale / instanceYaw: per-object tweaks from the Object Editor
+	// (U7Object::m_instanceScale / m_instanceYaw). Identity draws as before.
+	// Yaw turns cuboids about their footprint center, meshes about their
+	// origin and flats about their corner; billboards always face the camera.
 	void Draw(const Vector3& pos, float angle, Color color = Color{ 255, 255, 255, 255 },
 		Vector3 scaling = Vector3{ 1, 1, 1 }, bool playSkeletalAnim = true, int freezeFrame = 0,
-		const Color* cuboidFaceLights = nullptr, const char* skeletalAnimName = nullptr);
+		const Color* cuboidFaceLights = nullptr, const char* skeletalAnimName = nullptr,
+		Vector3 instanceScale = Vector3{ 1, 1, 1 }, float instanceYaw = 0.0f);
 
 	// Draw this shape's texture as a ground flat regardless of m_drawType
 	// (dead NPC/monster corpses lie on the ground).
@@ -134,7 +139,8 @@ public:
 		Vector3 scaling = Vector3{ 1, 1, 1 }, bool centerOnPos = false);
 
 	// Flat object-ID draw for the screen-space outline mask pass (custom meshes only).
-	void DrawMeshId(const Vector3& pos, float angle, Color idColor, Vector3 scaling = Vector3{ 1, 1, 1 });
+	void DrawMeshId(const Vector3& pos, float angle, Color idColor, Vector3 scaling = Vector3{ 1, 1, 1 },
+		float instanceYaw = 0.0f);
 
 	// Mark flat sprite coverage in the ID mask (rgb=0, a=128 sentinel) after mesh
 	// ID writes. Outline ignores mesh↔flat edges; flats keep their baked U7 borders.

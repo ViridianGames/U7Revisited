@@ -114,6 +114,12 @@ struct PerfTelemetry
 
 extern PerfTelemetry g_perf;
 
+// Record one line per second to this file, replacing it. Debug builds always
+// log to runlog.txt and telemetry.txt; Release builds log nothing unless a
+// recording is running.
+void StartPerfRecording(const std::string& path, const std::string& header);
+void StopPerfRecording();
+
 // Call once per rendered frame from MainState::Draw (works in combat too).
 void PerfTelemetryOnFrame();
 

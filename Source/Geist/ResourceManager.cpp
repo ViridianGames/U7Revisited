@@ -91,7 +91,8 @@ bool ResourceManager::DoesTextureExist(const std::string& textureName)
 void ResourceManager::AddTexture(const std::string& textureName, bool mipmaps)
 {
 	Log("Loading texture " + textureName);
-	m_TextureList[textureName] = std::make_unique<Texture>(LoadTexture(textureName.c_str()));
+	const std::string texturePath = m_TexturePathResolver ? m_TexturePathResolver(textureName) : textureName;
+	m_TextureList[textureName] = std::make_unique<Texture>(LoadTexture(texturePath.c_str()));
 
 	// Log texture info to verify it loaded correctly
 	Texture* tex = m_TextureList[textureName].get();
@@ -310,7 +311,8 @@ void ResourceManager::ReloadTexture(const std::string& textureName)
 
 		// Load the new texture from disk and store it IN-PLACE in the same Texture object
 		// This preserves the pointer that existing Sprite objects are holding
-		*it->second = LoadTexture(textureName.c_str());
+		const std::string texturePath = m_TexturePathResolver ? m_TexturePathResolver(textureName) : textureName;
+		*it->second = LoadTexture(texturePath.c_str());
 
 		// Verify it loaded correctly
 		Texture* tex = it->second.get();

@@ -100,42 +100,23 @@ local function destroy_tracked(id)
     end
 end
 
-local function spot_near(obj_id, shape_hint)
+-- A tile next to a prop for what it makes: east (+x) unless told otherwise.
+local function spot_near(obj_id, ox, oz)
     local pos = get_object_position(obj_id)
     if not pos then
         return nil
     end
-    -- Prefer a free adjacent tile; fall back to a slight offset.
-    local offsets = {
-        {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1},
-    }
-    for i = 1, #offsets do
-        local ox, oz = offsets[i][1], offsets[i][2]
-        local sx, sy, sz = pos.x + ox, pos.y, pos.z + oz
-        return sx, sy, sz
-    end
-    return pos.x + 1, pos.y, pos.z
+    return pos.x + (ox or 1), pos.y, pos.z + (oz or 0)
 end
 
--- Cycle animated frames on spinwheel / loom (Exult Object_animate).
-local function animate_prop(obj_id, cycles, tick)
+-- Run the spinning wheel or loom for a while (Exult Object_animate). Their
+-- frames all share one animated model, so play that instead of cycling frames.
+local function animate_prop(obj_id, seconds)
     if not object_exists(obj_id) then
         return
     end
-    cycles = cycles or 4
-    tick = tick or 0.28
-    local base = get_object_frame(obj_id) or 0
-    -- Many U7 anim props use a short frame strip; nudge through a few frames.
-    for c = 1, cycles do
-        for f = 0, 3 do
-            set_object_frame(obj_id, base + f)
-            wait(tick)
-            if not object_exists(obj_id) then
-                return
-            end
-        end
-    end
-    set_object_frame(obj_id, base)
+    animate_object(obj_id, seconds)
+    wait(seconds)
 end
 
 local function ensure_sit_at_wheel(npc_id)
@@ -252,7 +233,7 @@ function activity_sew(npc_id)
                 state = "get_wool"
             else
                 -- Stay seated; animate the wheel.
-                animate_prop(wheel, 4, 0.25)
+                animate_prop(wheel, 4.0)
                 state = "get_thread"
             end
 
@@ -260,15 +241,24 @@ function activity_sew(npc_id)
         -- Create spindle of thread next to the wheel and pick it up
         ----------------------------------------------------------------
         elseif state == "get_thread" then
-            stand_up(npc_id)
             local wheel = find_closest(npc_id, SPINWHEEL, 12)
             if not wheel then
+                stand_up(npc_id)
                 state = "get_wool"
             else
-                local sx, sy, sz = spot_near(wheel)
+                -- The thread comes off the wheel while she is still seated,
+                -- and sits there a moment before she gets up for it, so it
+                -- can be seen.
+                -- The thread goes just south of the wheel, as in the
+                -- original, where the camera sees it.
+                local sx, sy, sz = spot_near(wheel, 0, 1)
                 if sx then
                     spindle = place_object_at(SPINDLE, math.random(0, 9), sx, sy, sz, QUAL_OURS)
                 end
+                if valid_id(spindle) and object_exists(spindle) then
+                    wait(1.0)
+                end
+                stand_up(npc_id)
                 if valid_id(spindle) and object_exists(spindle) then
                     walk_to_object(npc_id, spindle, 1.2)
                     face_npc(npc_id, spindle)
@@ -311,7 +301,7 @@ function activity_sew(npc_id)
                 end
                 face_npc(npc_id, loom)
                 npc_frame(npc_id, 0)
-                animate_prop(loom, 4, 0.27)
+                animate_prop(loom, 4.8)   -- one full pass of its animation
                 state = "get_cloth"
             end
 

@@ -121,6 +121,9 @@ public:
 	// Shooting-star mean gap scale (1 = default ~90s real-time); sandbox test only.
 	void SetShootingStarRateScale(float scale) { m_shootingStarRateScale = (scale < 0.05f) ? 0.05f : scale; }
 	float GetShootingStarRateScale() const { return m_shootingStarRateScale; }
+	// One shooting star now (the release tour): from world direction `dir`,
+	// moving along `heading` (any vector; kept to the sky) at degrees/second.
+	void LaunchShootingStar(Vector3 dir, Vector3 heading, float degreesPerSecond, float seconds);
 
 	void ApplyLightingModifiers(Color& dayNightColor, bool isDay) const;
 	bool WantsOvercastPalette() const;
@@ -154,6 +157,8 @@ public:
 
 	void SetWeather(int type, int durationMinutes = 0, bool fromEgg = false,
 		Vector3 eggOrigin = { 0, 0, 0 }, int eggObjectId = -1, int intensity = -1);
+	// Skip the slow build-up of rain or snow: full strength at once.
+	void SkipWeatherBuildUp();
 	// Rain thunder. Cleared immediately when it is not raining.
 	void PulseLightningFlash();
 	// Usecode lightning(): one flash, including clear weather and dungeons.
@@ -397,6 +402,7 @@ private:
 		Vector3 vel{ 0.0f, 0.0f, 0.0f }; // unit-sphere tangent angular motion
 		float life = 0.0f;
 		float duration = 0.8f;
+		bool bright = false;   // launched by LaunchShootingStar: drawn larger
 	};
 	static constexpr int kShootingStarSlots = 2;
 	ShootingStar m_shootingStars[kShootingStarSlots]{};

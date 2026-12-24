@@ -194,8 +194,10 @@ public:
 		, width(0)
 		, height(0)
 	{ }
-	ModTexture(char* image) { AssignImage(image); }
-	ModTexture(Image img) { AssignImage(img); }
+	// Start empty: AssignImage frees whatever texture and image it finds, so
+	// left uninitialized it could free a stranger's texture or image.
+	ModTexture(char* image) : ModTexture() { AssignImage(image); }
+	ModTexture(Image img) : ModTexture() { AssignImage(img); }
 	~ModTexture()
 	{
 		// GPU texture only; CPU images are often aliased (m_Image == m_OriginalImage)

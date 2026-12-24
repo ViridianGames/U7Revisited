@@ -130,6 +130,22 @@ namespace
 		return -1;
 	}
 
+	// What the texture shows, for a weapon in the hand (SpriteFrameInfo).
+	void RegisterFrame(Texture* tex, int shapenum, int frame, bool mirrored)
+	{
+		if (!tex || !HasShapeTexture(shapenum, frame))
+			return;
+		const ShapeData& sd = g_shapeTable[shapenum][frame];
+		SpriteFrameInfo info;
+		info.frame = frame;
+		info.mirrored = mirrored;
+		info.hotX = sd.m_xleft + 0.5f;
+		info.hotY = sd.m_yabove + 0.5f;
+		if (mirrored)
+			info.hotX = static_cast<float>(tex->width) - info.hotX;
+		RegisterSpriteFrameInfo(tex, info);
+	}
+
 	void AssignDirFromPoses(NpcActionTextures& out, NpcAnimAction action, int dir,
 	                        int shapenum, int facingBase, const vector<int>& poses)
 	{
@@ -140,7 +156,10 @@ namespace
 		{
 			Texture* tex = ResolveShapeTexture(shapenum, facingBase, pose);
 			if (tex)
+			{
 				clip.push_back(tex);
+				RegisterFrame(tex, shapenum, SourceFrameForPose(shapenum, facingBase, pose), false);
+			}
 		}
 	}
 
@@ -160,10 +179,15 @@ namespace
 			const string key = to_string(shapenum) + "_act_" + label + "_" +
 				to_string(static_cast<int>(action)) + "_" + to_string(i);
 			Texture* tex = GetFlippedTexture(shapenum, srcFrame, key);
+			const bool flipped = tex != nullptr;
 			if (!tex)
 				tex = ResolveShapeTexture(shapenum, sourceFacingBase, pose);
 			if (tex)
+			{
 				clip.push_back(tex);
+				if (flipped)
+					RegisterFrame(tex, shapenum, srcFrame, true);
+			}
 		}
 	}
 

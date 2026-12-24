@@ -19,6 +19,7 @@
 #include "raylib.h"
 #include "U7Globals.h"
 #include "U7LuaFuncs.h"
+#include "U7Localization.h"
 #include "MainState.h"
 #include "TitleState.h"
 #include "OptionsState.h"
@@ -32,6 +33,8 @@
 #include "PatreonVillageState.h"
 #include "PatreonParadeState.h"
 #include "ObjectFinderState.h"
+#include "ObjectEditorState.h"
+#include "InitialSetupState.h"
 #include "ShapeData.h"
 #include "GumpManager.h"
 #include "U7SpriteEffects.h"
@@ -209,7 +212,13 @@ int main(int argv, char** argc)
          else
             Log("u7Glass shader loaded (id=" + std::to_string(g_u7GlassShader.id) + ")");
       }
-      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", NULL);
+      g_worldDefaultShader = LoadShader(NULL, "Data/Shaders/worldDefault.fs");
+      if (g_worldDefaultShader.id == 0)
+         Log("ERROR: Failed to load worldDefault.fs; cuboids and meshes get no Avatar cutaway");
+      g_cuboidShader = LoadShader("Data/Shaders/cuboid.vs", "Data/Shaders/worldDefault.fs");
+      // Keyhole transparency (Avatar cutaway): saved from the Options screen, default on.
+      g_cutawayEnabled = !g_Engine->m_EngineConfig.HasNumber("keyhole_transparency")
+         || g_Engine->m_EngineConfig.GetNumber("keyhole_transparency") != 0.0f;
       g_cuboidTexCoordsLoc = GetShaderLocation(g_cuboidShader, "cuboidTexCoords");
       g_cuboidFaceLightLoc = GetShaderLocation(g_cuboidShader, "cuboidFaceLight");
       g_paletteShader = LoadShader(NULL, "Data/Shaders/paletteLookup.fs");
@@ -325,28 +334,37 @@ int main(int argv, char** argc)
 
       g_DrawScale = g_Engine->m_ScreenHeight / g_Engine->m_RenderHeight;
 
+      U7Localization::Init();
+      g_ResourceManager->m_TexturePathResolver = U7Localization::LocalizedPath;
+      const std::vector<int>& fontCodepoints = U7Localization::FontCodepoints();
+      auto loadUiFont = [&fontCodepoints](const char* path, int size)
+      {
+         const std::string localized = U7Localization::LocalizedPath(path);
+         return LoadFontEx(localized.c_str(), size, const_cast<int*>(fontCodepoints.data()), int(fontCodepoints.size()));
+      };
+
       float baseFontSize = 9;
       const char* fontPath = "Data/Fonts/softsquare.ttf";
       const char* babyfontPath = "Data/Fonts/birdseed.ttf";
 
       g_fontSize = baseFontSize * int(g_DrawScale);
-      Font font = LoadFontEx(fontPath, g_fontSize, NULL, 0);
+      Font font = loadUiFont(fontPath, g_fontSize);
       g_Font = make_shared<Font>(font);
 
-      Font smallFont = LoadFontEx(fontPath, baseFontSize, NULL, 0);
+      Font smallFont = loadUiFont(fontPath, baseFontSize);
       g_SmallFont = make_shared<Font>(smallFont);
 
       const char* conversationFontPath = "Data/Fonts/lantern.ttf"; float conversationFontSize = 18;
       //const char* conversationFontPath = "Data/Fonts/magicbook.ttf"; float conversationFontSize = 24;
       //const char* conversationFontPath = "Data/Fonts/curse.ttf"; float conversationFontSize = 28;
       //const char* conversationFontPath = "Data/Fonts/softsquare.ttf"; float conversationFontSize = 18;
-      Font conversationFont = LoadFontEx(conversationFontPath, conversationFontSize, NULL, 0);
+      Font conversationFont = loadUiFont(conversationFontPath, conversationFontSize);
       g_ConversationFont = make_shared<Font>(conversationFont);
-      Font conversationSmallFont = LoadFontEx(babyfontPath, 22, NULL, 0);
+      Font conversationSmallFont = loadUiFont(babyfontPath, 22);
       g_ConversationSmallFont = make_shared<Font>(conversationSmallFont);
 
       const char* guiFontPath = "Data/Fonts/babyblocks.ttf"; float guiFontSize = 8;
-      Font guiFont = LoadFontEx(guiFontPath, guiFontSize, NULL, 0);
+      Font guiFont = loadUiFont(guiFontPath, guiFontSize);
       g_guiFont = make_shared<Font>(guiFont);
 
 
@@ -369,7 +387,13 @@ int main(int argv, char** argc)
       g_VitalRNG = make_unique<RNG>();
       g_VitalRNG->SeedRNG(7777);
       g_NonVitalRNG = make_unique<RNG>();
-      g_NonVitalRNG->SeedRNG(int(GetTime() * 1000));
+      // Wall-clock seed, never 0: GetTime() is milliseconds since the window
+      // opened, which can still be 0 here, and a 0 seed leaves the generator
+      // returning 0 forever (every egg roll passing, every pick the same).
+      {
+         unsigned int seed = (unsigned int)time(NULL) ^ (unsigned int)(GetTime() * 1000.0);
+         g_NonVitalRNG->SeedRNG(seed != 0 ? seed : 1u);
+      }
 
       Log("Creating terrain.");
       g_Terrain = make_unique<Terrain>();
@@ -425,7 +449,8 @@ int main(int argv, char** argc)
       g_GitHubButton = make_unique<Sprite>(g_ResourceManager->GetTexture("Images/GUI/guielements.png", false), 148, 0, 16, 16);
 
       Image image = LoadImage("Images/GUI/gumps.png");
-      g_statsBackground = make_shared<Texture2D>(LoadTextureFromImage(ImageFromImage(image, {233, 436, 133, 136})));
+      // Stats panel frame with no text in it, so the labels can be drawn (and localized) in code.
+      g_statsBackground = make_shared<Texture2D>(LoadTextureFromImage(ImageFromImage(image, {219, 758, 105, 136})));
       UnloadImage(image);
 
       // Stats-panel status icons (GUMPS.VGA shape 28 / Exult "gumps/statatts").
@@ -449,8 +474,8 @@ int main(int argv, char** argc)
       //  Initialize scripts
 
       string directoryPath("Data/Scripts");
-      g_ScriptingSystem->LoadScript(directoryPath + "/global_flags_and_constants.lua");
-      g_ScriptingSystem->LoadScript(directoryPath + "/u7_engine_api.lua");
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/global_flags_and_constants.lua"));
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/u7_engine_api.lua"));
 
       for (const auto& entry : directory_iterator(directoryPath))
       {
@@ -472,7 +497,7 @@ int main(int argv, char** argc)
                   continue;
                }
 
-               g_ScriptingSystem->LoadScript(filepath);
+               g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(filepath));
             }
          }
       }
@@ -482,7 +507,7 @@ int main(int argv, char** argc)
       RegisterAllLuaFunctions();
 
       // Decompiled-script name/arity compatibility (must load after C++ registrations).
-      g_ScriptingSystem->LoadScript(directoryPath + "/compat_aliases.lua");
+      g_ScriptingSystem->LoadScript(U7Localization::LocalizedPath(directoryPath + "/compat_aliases.lua"));
 
       //  Make walk frames
 		//g_ResourceManager->GetTexture("Images/VillagerWalkFixed.png", false);
@@ -575,7 +600,20 @@ int main(int argv, char** argc)
       objectFinderState->Init("engine.cfg");
       g_StateMachine->RegisterState(STATE_OBJECTFINDERSTATE, objectFinderState, "OBJECT_FINDER_STATE");
 
-      g_StateMachine->MakeStateTransition(STATE_LOADINGSTATE);
+      ObjectEditorState* objectEditorState = new ObjectEditorState;
+      objectEditorState->Init("engine.cfg");
+      g_StateMachine->RegisterState(STATE_OBJECTEDITORSTATE, objectEditorState, "OBJECT_EDITOR_STATE");
+
+      InitialSetupState* initialSetupState = new InitialSetupState;
+      initialSetupState->Init("engine.cfg");
+      g_StateMachine->RegisterState(STATE_INITIALSETUPSTATE, initialSetupState, "INITIAL_SETUP_STATE");
+
+      // No original game files yet: find and copy them first.
+      const std::string dataPath = g_Engine->m_EngineConfig.GetString("data_path");
+      if (U7DataPresent(dataPath.empty() ? std::string("Data/U7") : dataPath))
+         g_StateMachine->MakeStateTransition(STATE_LOADINGSTATE);
+      else
+         g_StateMachine->MakeStateTransition(STATE_INITIALSETUPSTATE);
 
       Log("Starting main loop.");
       while (!g_Engine->m_Done)

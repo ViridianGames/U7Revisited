@@ -449,6 +449,13 @@ Color Terrain::GetLightingForObject(const U7Object* obj, Vector3 viewPos) const
 			if (U7Object* avatar = g_Player->GetAvatarObject())
 				consider(avatar->m_Pos.x, avatar->m_Pos.z);
 		}
+		if (!litFromFacingSide)
+		{
+			FireworkLight fireworks[16];
+			const int n = GetFireworkLights(fireworks, 16);
+			for (int i = 0; i < n && !litFromFacingSide; ++i)
+				consider(fireworks[i].x, fireworks[i].z);
+		}
 		if (!litFromFacingSide && g_Player)
 		{
 			for (int npcId : g_Player->GetPartyMemberIds())
@@ -647,6 +654,12 @@ void Terrain::FillCuboidFaceLighting(const U7Object* obj, Color outFaces[6]) con
 	{
 		if (U7Object* avatar = g_Player->GetAvatarObject())
 			addLight(avatar->m_Pos.x, avatar->m_Pos.z);
+	}
+	{
+		FireworkLight fireworks[16];
+		const int n = GetFireworkLights(fireworks, 16);
+		for (int i = 0; i < n; ++i)
+			addLight(fireworks[i].x, fireworks[i].z);
 	}
 	if (g_Player)
 	{
@@ -945,6 +958,19 @@ uint64_t Terrain::ComputeLightHash() const
 		}
 	}
 
+	// Fireworks fade every frame while they burst.
+	{
+		FireworkLight fireworks[16];
+		const int n = GetFireworkLights(fireworks, 16);
+		for (int i = 0; i < n; ++i)
+		{
+			const uint64_t level = static_cast<uint64_t>(fireworks[i].strength * 24.0f);
+			const uint64_t tx = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int>(fireworks[i].x)));
+			const uint64_t tz = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int>(fireworks[i].z)));
+			h ^= ((level + 1) * 0xF12E5EEDull) ^ (tx << 22) ^ (tz << 3) ^ (static_cast<uint64_t>(i) << 40);
+		}
+	}
+
 	// Fire missiles: dirty on spawn/move/despawn even before frustum sort catches up.
 	for (const FlyingProjectile& proj : g_flyingProjectiles)
 	{
@@ -961,9 +987,16 @@ uint64_t Terrain::ComputeLightHash() const
 
 void Terrain::Update()
 {
-	const int desiredPatch = g_firstPersonEnabled
-		? kTerrainPatchFirstPerson
-		: kTerrainPatchThirdPerson;
+	// Third person: at least 100 tiles, more as the camera pulls out, or the
+	// ground and the mountain-top roofs stop short of the screen corners.
+	// Steps of 20 so zooming doesn't rebuild the patch on every notch.
+	int desiredPatch = kTerrainPatchFirstPerson;
+	if (!g_firstPersonEnabled)
+	{
+		const int needed = static_cast<int>(std::ceil(GetCameraViewReachTiles() * 2.0f)) + 8;
+		const int stepped = ((needed + 19) / 20) * 20;
+		desiredPatch = std::clamp(std::max(kTerrainPatchThirdPerson, stepped), 2, kTerrainPatchMax);
+	}
 	EnsurePatchResources(desiredPatch);
 
 	int centerX = 0, centerZ = 0;
@@ -1100,7 +1133,8 @@ void Terrain::CalculateLighting()
 		}
 	}
 
-	auto stampLight = [&](int lightX, int lightZ, int range, float coreRange, Color peak)
+	auto stampLight = [&](int lightX, int lightZ, int range, float coreRange, Color peak,
+		float strength = 1.0f, bool useLos = true)
 	{
 		const int rangeSq = range * range;
 		const float falloffSpan = static_cast<float>(range) - coreRange;
@@ -1130,8 +1164,8 @@ void Terrain::CalculateLighting()
 				if (cellx < 0 || cellx >= patch || celly < 0 || celly >= patch)
 					continue;
 
-				const float los = LightLosFactor(lightX, lightZ, wx, wz,
-					blocks, occMinX, occMinZ, occW, occH);
+				const float los = useLos ? LightLosFactor(lightX, lightZ, wx, wz,
+					blocks, occMinX, occMinZ, occW, occH) : 1.0f;
 				if (los <= 0.0f)
 					continue;
 
@@ -1149,7 +1183,7 @@ void Terrain::CalculateLighting()
 					// Smoothstep across the outer ring only.
 					t = u * u * (3.0f - 2.0f * u);
 				}
-				t *= los;
+				t *= los * strength;
 
 				Color& cell = m_cellLighting[cellx][celly];
 				auto blendChan = [&](unsigned char peakC, unsigned char ambC, unsigned char curC) -> unsigned char
@@ -1217,6 +1251,19 @@ void Terrain::CalculateLighting()
 				continue;
 			stampLight(static_cast<int>(member->m_Pos.x), static_cast<int>(member->m_Pos.z),
 				softLightRange, brightCoreRange, peakLight);
+		}
+	}
+
+	// Firework bursts: coloured, from up in the air, so walls don't shadow them.
+	{
+		constexpr int fireworkLightRange = 14;
+		constexpr float fireworkBrightCore = 4.0f;
+		FireworkLight fireworks[16];
+		const int n = GetFireworkLights(fireworks, 16);
+		for (int i = 0; i < n; ++i)
+		{
+			stampLight(static_cast<int>(fireworks[i].x), static_cast<int>(fireworks[i].z),
+				fireworkLightRange, fireworkBrightCore, fireworks[i].color, fireworks[i].strength, false);
 		}
 	}
 }

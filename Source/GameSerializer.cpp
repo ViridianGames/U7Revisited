@@ -279,6 +279,37 @@ bool GameSerializer::HasPristineWorld()
 	return s_hasPristine;
 }
 
+namespace
+{
+	std::string s_newGameSnapshot;
+}
+
+void GameSerializer::CaptureNewGameSnapshot()
+{
+	std::ostringstream stream;
+	if (SaveToStream(stream, "New game"))
+	{
+		s_newGameSnapshot = stream.str();
+		Log("GameSerializer::CaptureNewGameSnapshot - " + std::to_string(s_newGameSnapshot.size() / 1024) + " KB");
+	}
+	else
+	{
+		s_newGameSnapshot.clear();
+		Log("GameSerializer::CaptureNewGameSnapshot - FAILED: " + s_lastError);
+	}
+}
+
+bool GameSerializer::RestoreNewGameSnapshot()
+{
+	if (s_newGameSnapshot.empty())
+	{
+		SetError("No new-game snapshot");
+		return false;
+	}
+	std::istringstream stream(s_newGameSnapshot);
+	return LoadFromStream(stream);
+}
+
 std::optional<std::string> GameSerializer::TakePendingSessionJson()
 {
 	std::optional<std::string> pending = std::move(s_pendingSessionJson);
@@ -899,11 +930,25 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 		// hasTriggered/shouldReset; monster shape and criteria came from FIXED.DAT at
 		// world load. Matching by object id restores that config for incomplete saves.
 		std::unordered_map<int, EggData> liveEggConfigById;
+		// Moongates carry an egg record the save does not store (it comes
+		// from IREG at world load, like the eggs above).
+		std::unordered_map<int, EggData> liveGateEggById;
 		for (const auto& [id, obj] : g_objectList)
 		{
 			if (obj && obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG)
 				liveEggConfigById[id] = obj->m_eggData;
+			if (obj && obj->m_isGateEgg)
+				liveGateEggById[id] = obj->m_eggData;
 		}
+		auto restoreGateEgg = [&liveGateEggById](U7Object* raw)
+		{
+			auto it = liveGateEggById.find(raw->m_ID);
+			if (it == liveGateEggById.end())
+				return;
+			raw->m_isGateEgg = true;
+			raw->m_eggData = it->second;
+			raw->m_eggData.m_hasTriggered = false;
+		};
 
 		for (const auto& objData : saveData["objects"])
 		{
@@ -939,6 +984,7 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 				}
 			}
 
+			restoreGateEgg(raw);
 			stagedById[raw->m_ID] = raw;
 			staged.emplace_back(raw);
 		}
@@ -974,6 +1020,7 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 						SetError("Save file has duplicate object id " + std::to_string(dupId));
 						return false;
 					}
+					restoreGateEgg(raw);
 					stagedScenery.emplace_back(raw);
 				}
 			}

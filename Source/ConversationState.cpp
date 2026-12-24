@@ -10,6 +10,7 @@
 #include "U7Globals.h"
 #include "U7Object.h"
 #include "ConversationState.h"
+#include "U7Localization.h"
 #include <string>
 #include <iomanip>
 #include <cmath>
@@ -837,9 +838,11 @@ void ConversationState::Update()
 					}
 					else if (m_steps[0].type == ConversationStepType::STEP_MULTIPLE_CHOICE)
 					{
-						if (m_answers[i] == "Yes" || m_answers[i] == "No")
+						const std::string yesText = U7Localization::Tr("Yes");
+						const std::string noText = U7Localization::Tr("No");
+						if (m_answers[i] == yesText || m_answers[i] == noText)
 						{
-							bool yes = (m_answers[i] == "Yes");
+							bool yes = (m_answers[i] == yesText);
 							SelectYesNo(yes);
 							return;
 						}

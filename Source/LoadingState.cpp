@@ -108,6 +108,7 @@ void LoadMonsterData()
 
 		md.m_flagsByte = *ptr++;  // Byte 9: Exult Monster_info::flags (fly=bit0, …)
 		md.m_flies = (md.m_flagsByte & 1) != 0;
+		md.m_swims = (md.m_flagsByte & 2) != 0;
 		md.m_unknown0A = *ptr++;  // Byte 10: vulnerable
 		md.m_unknown0B = *ptr++;  // Byte 11: immune
 
@@ -461,12 +462,19 @@ void LoadingState::UpdateLoading()
 		RoofMeshes::Build();
 	}
 
+	{
+		LoadStageTimer stage("Preparing animated models...");
+		PrepareModelPaletteTextures();
+	}
+
 	EndBusyFrame();
 	// Drop the original data's known stray objects before the pristine copy.
 	ApplyOriginalDataFixes();
 	// The world as a fresh start has it: a load resets to this first, so
 	// loading in the same session matches loading after a restart.
 	GameSerializer::CapturePristineWorld();
+	// And all of it, before any game changes it: "Back to Main Menu" puts it back.
+	GameSerializer::CaptureNewGameSnapshot();
 	g_StateMachine->MakeStateTransition(STATE_TITLESTATE);
 }
 
@@ -1341,8 +1349,10 @@ void LoadingState::ParseIREGFile(stringstream& ireg, int superchunkx, int superc
 			// Shape 275 is the egg. Missile (itype 6) and button (itype 10) traps are
 			// also hatchable, usually shape 200, and use the same 12-byte record.
 			// Shape 200 itype 1 drops a fire, poison, or sleep field. Shape 200
-			// itype 5 function 1727 is a script-447 damage plate. Moongates
-			// (776, 777) and the Black Gate (305) stay ordinary objects.
+			// itype 5 function 1727 is a script-447 damage plate. The Black
+			// Gate (305) stays an ordinary object. Moongates (776, 777) stay
+			// ordinary visible objects too, but keep their egg record: in the
+			// original the gate itself hatches when the Avatar steps into it.
 			const int itypeLow = (static_cast<int>(entryBuffer[4]) | (static_cast<int>(entryBuffer[5]) << 8)) & 0x0f;
 			const int data2Low = static_cast<int>(entryBuffer[10]) | (static_cast<int>(entryBuffer[11]) << 8);
 			const bool hatchable = shape >= 0 && shape < 1024
@@ -1352,16 +1362,24 @@ void LoadingState::ParseIREGFile(stringstream& ireg, int superchunkx, int superc
 			const bool damagePlate = hatchable && !ordinaryHatchable && shape != 275
 				&& itypeLow == 5 && data2Low == 1727;
 			const bool combatEgg = itypeLow == 6 || itypeLow == 10 || fieldPlate || damagePlate;
-			if (shape == 275 || (hatchable && combatEgg))
+			const bool gateEgg = hatchable && (shape == 776 || shape == 777) && type != 0;
+			if (shape == 275 || (hatchable && combatEgg) || gateEgg)
 			{
-				thisObject->m_UnitType = U7Object::UnitTypes::UNIT_TYPE_EGG;
-				// Shape 275 stays visible while eggs are being debugged.
-				// Shape 200 keeps the art AddObject already set.
-				if (shape == 275)
-					thisObject->m_Visible = true;
-				if (shape == 200 && thisObject->m_name.empty())
-					thisObject->m_name = g_objectDataTable[shape].m_name;
-				thisObject->m_Pos = {float(actualx), lift1, float(actualy)};
+				if (gateEgg)
+				{
+					thisObject->m_isGateEgg = true;
+				}
+				else
+				{
+					thisObject->m_UnitType = U7Object::UnitTypes::UNIT_TYPE_EGG;
+					// Shape 275 stays visible while eggs are being debugged.
+					// Shape 200 keeps the art AddObject already set.
+					if (shape == 275)
+						thisObject->m_Visible = true;
+					if (shape == 200 && thisObject->m_name.empty())
+						thisObject->m_name = g_objectDataTable[shape].m_name;
+					thisObject->m_Pos = {float(actualx), lift1, float(actualy)};
+				}
 
 				EggData& egg = thisObject->m_eggData;
 
@@ -1920,6 +1938,8 @@ void LoadingState::CreateShapeTable()
 		file.close();
 	}
 
+	DisableBodyPaletteAnimation();
+
 	// Legacy ANIMFLAT was for UV sprite strips. Multi-frame anim is native SetFrame now.
 	// Keep ANIMFLAT only when the shape uses the palette LUT path on a single texture.
 	for (int i = 150; i < 1024; ++i)
@@ -2367,6 +2387,26 @@ void LoadingState::ExtractGumps()
 	Log("Gumps extracted to Debug/Gumps/ folder");
 }
 
+// Work out which models have animated colors now, not the first time each one
+// is drawn: a shop sign coming into view froze the game for a moment.
+void LoadingState::PrepareModelPaletteTextures()
+{
+	if (!g_paletteSystemReady)
+		return;
+
+	for (auto& frames : g_shapeTable)
+	{
+		PumpBusyFrame();
+		for (ShapeData& shape : frames)
+		{
+			const ShapeDrawType drawType = shape.GetDrawType();
+			if (drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH ||
+				drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+				shape.EnsureModelPaletteIndexTexture();
+		}
+	}
+}
+
 void LoadingState::LoadModels()
 {
 	string directoryPath("Models/3dmodels");
@@ -2559,6 +2599,27 @@ void LoadingState::CreateObjectTable()
 
 	wgtvolfile.close();
 	tfafile.close();
+
+	// READY.DAT: a count byte, then 9-byte records of shape (2 bytes), ready
+	// byte and 6 unused. Bit 0 of the ready byte is Exult's spell_flag.
+	{
+		std::stringstream ready;
+		ready << dataPath.c_str() << "/STATIC/READY.DAT";
+		ifstream readyfile(ready.str(), ios::binary);
+		unsigned char count = 0;
+		if (readyfile.read((char*)&count, 1))
+		{
+			for (int i = 0; i < count; ++i)
+			{
+				unsigned char rec[9];
+				if (!readyfile.read((char*)rec, sizeof(rec)))
+					break;
+				const int shape = rec[0] | (rec[1] << 8);
+				if (shape >= 0 && shape < 1024 && (rec[2] & 1))
+					g_objectDataTable[shape].m_isSpell = true;
+			}
+		}
+	}
 }
 
 
@@ -2611,6 +2672,7 @@ void LoadingState::LoadInitialGameState()
 	// Load equipment slot configuration
 	LoadEquipmentSlotsConfig();
 	LoadWeaponData();
+	LoadWeaponInHandData();
 	LoadAmmoData();
 	LoadArmorData();
 	LoadEquipData();
@@ -3076,7 +3138,7 @@ void LoadingState::LoadInitialGameState()
 
 void LoadingState::LoadNPCSchedules()
 {
-	ifstream file("Data/U7/STATIC/SCHEDULE.DAT", ios::binary);
+	ifstream file(g_Engine->m_EngineConfig.GetString("data_path") + "/STATIC/SCHEDULE.DAT", ios::binary);
 	if (file.is_open())
 	{
 		unsigned int npcCount = ReadU32(file); // Should be 256.

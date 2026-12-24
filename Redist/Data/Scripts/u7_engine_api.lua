@@ -799,9 +799,107 @@ function hide_ui_elements() end
 ---@param angle number The camera angle in degrees
 function set_camera_angle(angle) end
 
+---Plays an object's model animation for a while, then returns it to rest
+---@param object_id integer The object to animate
+---@param seconds number How long to play it
+function animate_object(object_id, seconds) end
+
 ---Instantly jumps the camera to an angle (no interpolation)
 ---@param angle number The camera angle in degrees
 function jump_camera_angle(angle) end
+
+---Pans, zooms and rotates the camera together, easing in and out. Returns at once.
+---@param x number World X
+---@param z number World Z
+---@param zoom number Camera distance, 8 (close) to 80 (far)
+---@param angle number The camera angle in degrees
+---@param seconds number|nil How long the move takes; 0 or omit jumps there
+function camera_fly_to(x, z, zoom, angle, seconds) end
+
+---Moves the camera to an NPC, then stays with them until the next camera move
+---@param npc_id integer The NPC to follow
+---@param zoom number Camera distance, 8 (close) to 80 (far)
+---@param angle number The camera angle in degrees
+---@param seconds number|nil How long the move takes; 0 or omit jumps there
+function camera_follow_npc(npc_id, zoom, angle, seconds) end
+
+---Sets the clock without changing the date
+---@param hour integer 0-23
+---@param minute integer|nil 0-59
+function set_time_of_day(hour, minute) end
+
+---Sets a firework at the middle of the view; it launches 3 seconds later
+---Also set_off_firework(x, z [, fuse_seconds [, color]]): a shell on the ground at a
+---world tile. Colors: 0 red, 1 gold, 2 green, 3 blue, 4 purple, 5 white; none = next in turn.
+function set_off_firework(...) end
+
+---Release tour: put a hostile monster on the ground. It is removed when the tour ends.
+---@param shape integer
+---@param x integer
+---@param z integer
+---@return integer object_id -1 if there is no such monster
+function tour_spawn_monster(shape, x, z) end
+
+---Release tour: start a turn-based fight that plays itself. The Avatar casts the
+---given spells (numbers in spells.json), one a turn.
+---@param ... integer spell numbers
+function tour_fight(...) end
+
+---Release tour: light every unlit lamppost, candle, sconce and torch within
+---radius tiles of (x, z), as using each one would.
+---@param x number
+---@param z number
+---@param radius number tiles
+---@return integer count how many were lit
+function tour_light_all(x, z, radius) end
+
+---Release tour: start an original (real-time) fight, already under way. The
+---Avatar opens with the spell on the nearest enemy.
+---@param spell_id? integer a spell number from spells.json
+function tour_fight_original(spell_id) end
+
+---Release tour: end the fight
+function tour_stop_fight() end
+
+---Release tour: first person from the Avatar's eyes. Yaw 0 looks east, 90 south;
+---pitch in degrees, up positive (81 at most). Off when the tour ends.
+---@param on boolean
+---@param yaw number|nil
+---@param pitch number|nil
+function tour_first_person(on, yaw, pitch) end
+
+---Release tour: turn the first-person view smoothly to this look
+---@param yaw number degrees
+---@param pitch number degrees
+---@param seconds number
+---@param height? number eye height to rise or fall to (default 3.5, up to 20)
+function tour_first_person_look(yaw, pitch, seconds, height) end
+
+---Release tour: how many enemies are still standing
+---@return integer
+function tour_enemies_left() end
+
+---Release tour: cast a spell outside a fight, using mana and reagents.
+---tour_cast(npc, spell), tour_cast(npc, spell, target_object_id) or tour_cast(npc, spell, x, z)
+---@param npc_id integer
+---@param spell_id integer Number in spells.json
+function tour_cast(npc_id, spell_id, ...) end
+
+---Takes the roof and upper floors off the building over a tile, wherever the Avatar is
+---@param x number World X
+---@param z number World Z
+---@param floor_y number|nil Height of the floor to look at; 0 or omit for the ground floor
+---@return boolean opened False if no building stands there
+function open_roof(x, z, floor_y) end
+
+---Puts a building's roof back
+---@param x number World X
+---@param z number World Z
+---@return boolean closed False if that building wasn't open
+function close_roof(x, z) end
+
+---Puts every open roof back
+function close_all_roofs() end
 
 ---Sets the camera destination angle (for smooth panning)
 ---@param angle number The target camera angle in degrees
@@ -822,6 +920,26 @@ function npc_frame(npc_id, frame) end
 ---@param anim string The animation name
 ---@param frame integer The animation frame
 function set_model_animation_frame(object_id, anim, frame) end
+
+---Plays one clip of an object's model once from its start, at its authored
+---speed, then holds its last frame. Frame scripts on the object leave its shape
+---frame alone while this runs, and a frame script stepping frames back releases
+---the hold (the original's moongate closing). Shapes drawn as sprites return false.
+---@param object_id integer The object ID
+---@param anim? string Clip name (default "idle")
+---@param hold_from? number Seconds into the clip where a held loop starts
+---@param hold_to? number Seconds into the clip where the loop goes back to hold_from
+---@return boolean started False if the object's model has no such clip
+function play_model_animation(object_id, anim, hold_from, hold_to) end
+
+---Ends the hold of play_model_animation; the clip goes on from hold_to to its end.
+---@param object_id integer The object ID
+function release_model_animation(object_id) end
+
+---True until a play_model_animation clip has reached its last frame (held counts).
+---@param object_id integer The object ID
+---@return boolean playing
+function is_model_animation_playing(object_id) end
 
 -- ============================================================================
 -- UTILITY
@@ -897,6 +1015,15 @@ function get_distance(obj1, obj2) end
 ---@param tile_z integer|nil Target tile Z (south). Omit to aim at to_obj.
 ---@return integer direction Direction (0-7, where 0=North, clockwise)
 function find_direction(from_obj, to_obj, tile_z) end
+
+---The direction (0-7, 0 = north, clockwise) of a tile from an object, judged by
+---how it looks on screen: each direction gets an even 45 degree fan of the
+---screen whatever the camera's turn and tilt. For picking a direction by click.
+---@param from_obj integer Source object ID
+---@param tile_x number Target X
+---@param tile_z number Target Z (south)
+---@return integer direction Direction (0-7, where 0=North, clockwise)
+function find_screen_direction(from_obj, tile_x, tile_z) end
 
 ---[Exult 0x0087] Gets the direction from an object
 ---@param object_id integer The object ID
@@ -989,7 +1116,7 @@ function get_container(object_id) end
 ---[Exult 0x0088] Gets an item flag value
 ---@param object_id integer The object to query
 ---@param flag_id integer Flag ID to check
----@return integer value The flag value (0 or 1)
+---@return boolean set True when the flag is set
 function get_item_flag(object_id, flag_id) end
 
 ---[Exult 0x0089] Sets an item flag
@@ -1134,6 +1261,12 @@ function sit_down(npc_id, chair_id) end
 ---@param schedule integer Schedule type (3=Talk, 11=Loiter, …)
 function set_schedule_type(npc_id, schedule) end
 
+---Run an NPC's own usecode with the proximity event (0), where most NPCs keep
+---their barks. Dialogue calls made during it are ignored. The engine already
+---runs it now and then for every NPC near the Avatar.
+---@param npc_id integer NPC id
+function npc_proximity_usecode(npc_id) end
+
 ---Start NPC interaction (same as double-click). event 1 opens conversation.
 ---@param npc_id integer NPC id
 ---@param event integer|nil Event id (default 1)
@@ -1220,7 +1353,8 @@ function get_weather() end
 ---@param weather integer Weather type (see get_weather for values)
 ---@param duration_minutes integer|nil Game minutes (0/omit = continuous ~6000); 255 clears
 ---@param intensity integer|nil 0 Light, 1 Medium (default/BG), 2 Heavy — rain/snow density only
-function set_weather(weather, duration_minutes, intensity) end
+---@param at_once boolean|nil true skips the slow build-up: full strength straight away
+function set_weather(weather, duration_minutes, intensity, at_once) end
 
 ---Gets rain/snow density intensity
 ---@return integer intensity 0 Light, 1 Medium, 2 Heavy

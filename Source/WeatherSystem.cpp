@@ -2202,6 +2202,18 @@ void WeatherSystem::SeedWindFromAvatar(WeatherIntensity intensity)
 	m_windSpeed = static_cast<WeatherWindSpeed>(static_cast<int>(intensity) + 1);
 }
 
+void WeatherSystem::SkipWeatherBuildUp()
+{
+	if (m_phase != WeatherPhase::Burst && m_phase != WeatherPhase::Ramping)
+		return;
+	m_phase = WeatherPhase::Steady;
+	m_delay = 0;
+	if (SpawnsPrecipParticles())
+		m_targetCount = m_maxCount;
+	if (TypeWantsOvercast(m_type))
+		m_overcastFade = std::max(m_overcastFade, 0.8f);
+}
+
 void WeatherSystem::SetWeatherWind(int dir, int speed)
 {
 	m_windDir = ((dir % 8) + 8) % 8;
@@ -3378,6 +3390,7 @@ void WeatherSystem::Update(float dt)
 					s.vel = Vector3Scale(vel, speed);
 					s.life = 0.0f;
 					s.duration = 0.55f + 0.001f * static_cast<float>(GetRandomValue(0, 700));
+					s.bright = false;
 					break;
 				}
 			}
@@ -4407,7 +4420,8 @@ void WeatherSystem::DrawCelestialBodies(Camera camera, const SkyAtmosphereState&
 		}
 	}
 
-	// Shooting stars (sky-space; culled like other bodies).
+	// Shooting stars (sky-space; culled like other bodies). A launched one
+	// (LaunchShootingStar) is meant to be seen, so it is drawn larger.
 	for (int i = 0; i < kShootingStarSlots; ++i)
 	{
 		const ShootingStar& s = m_shootingStars[i];
@@ -4427,9 +4441,31 @@ void WeatherSystem::DrawCelestialBodies(Camera camera, const SkyAtmosphereState&
 		const Vector3 tail = SkyWorldPosFromDir(camera, trailDir);
 		Color head{ 255, 255, 245, static_cast<unsigned char>(std::clamp(static_cast<int>(230.0f * fade), 0, 255)) };
 		Color mid{ 200, 220, 255, static_cast<unsigned char>(std::clamp(static_cast<int>(140.0f * fade), 0, 255)) };
-		DrawCelestialDisc(camera, tip, 0.35f, head, 6);
-		DrawCelestialDisc(camera, Vector3Lerp(tip, tail, 0.45f), 0.22f, mid, 5);
-		DrawCelestialDisc(camera, tail, 0.12f,
+		if (s.bright)
+		{
+			// A streak to be seen on video: a long tail of overlapping discs,
+			// thinning and fading back from a bright head.
+			const Vector3 longTail = Vector3Normalize(Vector3Subtract(s.dir, Vector3Scale(s.vel, 0.30f)));
+			constexpr int kSteps = 28;
+			rlDrawRenderBatchActive();
+			rlSetBlendMode(RL_BLEND_ADDITIVE);
+			for (int k = kSteps; k >= 0; --k)
+			{
+				const float t = static_cast<float>(k) / kSteps;   // 0 head, 1 tail end
+				const Vector3 d = Vector3Normalize(Vector3Lerp(s.dir, longTail, t));
+				const float a = fade * (1.0f - t) * (1.0f - t);
+				Color c{ static_cast<unsigned char>(255 - 70 * t), static_cast<unsigned char>(255 - 40 * t), 255,
+					static_cast<unsigned char>(std::clamp(static_cast<int>(255.0f * a), 0, 255)) };
+				DrawCelestialDisc(camera, SkyWorldPosFromDir(camera, d), 0.9f * (1.0f - 0.75f * t), c, 8);
+			}
+			rlDrawRenderBatchActive();
+			rlSetBlendMode(RL_BLEND_ALPHA);
+			continue;
+		}
+		const float size = 1.0f;
+		DrawCelestialDisc(camera, tip, 0.35f * size, head, 6);
+		DrawCelestialDisc(camera, Vector3Lerp(tip, tail, 0.45f), 0.22f * size, mid, 5);
+		DrawCelestialDisc(camera, tail, 0.12f * size,
 			Color{ 160, 190, 255, static_cast<unsigned char>(std::clamp(static_cast<int>(80.0f * fade), 0, 255)) }, 4);
 	}
 
@@ -4965,4 +5001,34 @@ void WeatherSystem::LoadFromJson(const nlohmann::json& j)
 		}
 		SyncWeatherMusic();
 	}
+}
+
+void WeatherSystem::LaunchShootingStar(Vector3 dir, Vector3 heading, float degreesPerSecond, float seconds)
+{
+	if (Vector3LengthSqr(dir) < 1.0e-6f)
+		return;
+	dir = Vector3Normalize(dir);
+	// Keep the motion in the sky's tangent plane at the start point.
+	Vector3 vel = Vector3Subtract(heading, Vector3Scale(dir, Vector3DotProduct(heading, dir)));
+	if (Vector3LengthSqr(vel) < 1.0e-6f)
+		return;
+	// Take the slot that is free, or the one nearest its end.
+	int slot = 0;
+	for (int i = 0; i < kShootingStarSlots; ++i)
+	{
+		if (!m_shootingStars[i].active)
+		{
+			slot = i;
+			break;
+		}
+		if (m_shootingStars[i].life / m_shootingStars[i].duration > m_shootingStars[slot].life / m_shootingStars[slot].duration)
+			slot = i;
+	}
+	ShootingStar& s = m_shootingStars[slot];
+	s.active = true;
+	s.dir = dir;
+	s.vel = Vector3Scale(Vector3Normalize(vel), DegToRad(degreesPerSecond));
+	s.life = 0.0f;
+	s.duration = std::max(0.1f, seconds);
+	s.bright = true;
 }

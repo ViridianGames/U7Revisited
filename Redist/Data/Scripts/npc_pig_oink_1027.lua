@@ -44,7 +44,7 @@ function npc_pig_oink_1027(npc_id, message)
     -- get_item_flag returns 0 or 1. In Lua, 0 is true, so compare to 1.
     -- Flag 25 is the pig polymorph. A clear flag must still say the real line.
     local speaker = get_npc_name(is_avatar and 356 or npc_id)
-    if speaker and get_item_flag(speaker, 25) == 1 then
+    if speaker and get_item_flag(speaker, 25) then
         add_dialogue("Oink")
     elseif type(message) == "table" then
         for _, line in ipairs(message) do

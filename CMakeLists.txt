@@ -202,6 +202,7 @@ set(SOURCES
     Source/Ghost/GhostWindow.cpp
 
     Source/AskState.cpp
+    Source/InitialSetupState.cpp
     Source/CombatMode.cpp
     Source/CombatState.cpp
     Source/ConversationState.cpp
@@ -213,6 +214,7 @@ set(SOURCES
     Source/MainState.cpp
     Source/NpcListWindow.cpp
     Source/ObjectFinderState.cpp
+    Source/ObjectEditorState.cpp
     Source/OptionsState.cpp
     Source/PartyFormation.cpp
     Source/RoofMeshes.cpp
@@ -240,6 +242,7 @@ set(SOURCES
     Source/U7Object.cpp
     Source/U7Player.cpp
     Source/U7ScriptUtils.cpp
+    Source/U7Localization.cpp
     Source/ScriptRenameState.cpp
     Source/WeatherSystem.cpp
 )
