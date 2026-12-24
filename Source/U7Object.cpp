@@ -52,6 +52,9 @@ namespace
 {
 	constexpr const char* kMeshExtinguishAnim = "Extinguish-armatureAction";
 	constexpr float kMeshAnimFps = 24.0f;
+	// raylib samples glTF clips into one frame per 17 ms (GLTF_ANIMDELAY), so a
+	// clip's frame index is its time divided by this.
+	constexpr float kGltfFrameSec = 0.017f;
 }
 
 // Contiguous per-NPC batch index allocator.
@@ -1292,6 +1295,8 @@ bool U7Object::EngageCombatTarget()
 		// Original style: fight in the open without forcing combat mode.
 		auto enterPausedCombatFromHostileAttack = [&]() {
 			if (g_isCombatMode || !g_mainState || m_Team != 1)
+				return;
+			if (IsAutomaticCombatSuppressed())
 				return;
 			const CombatStyle style = GetCombatStylePreference();
 			if (style != CombatStyle::RealTimePause && style != CombatStyle::TurnBased)
@@ -5189,6 +5194,16 @@ void U7Object::MonsterUpdate()
 		}
 	}
 
+	// Swimmers swim about instead of running their egg schedule: fish eggs give
+	// graze, which walks a land animal between spots and took fish ashore.
+	if (m_isSwimming)
+	{
+		if (!(g_mainState && g_mainState->IsCombatOrdersPaused()))
+			SwimAbout();
+		UpdateMovement();
+		return;
+	}
+
 	// Egg schedule (Wander, Shy, Graze, …). Chase and an open fight return above.
 	// Real-time-with-pause orders and turn-based planning hold them with the fight.
 	if (m_usecodeObjectSchedule
@@ -5198,6 +5213,51 @@ void U7Object::MonsterUpdate()
 	}
 
 	UpdateMovement();
+}
+
+// A swimmer between moves picks a spot up to four tiles off that it can reach
+// in a straight line over water, then rests a moment. ValidateMove keeps every
+// step on water as well.
+void U7Object::SwimAbout()
+{
+	// Something in the way (another creature, a hull): give up on that spot.
+	if (m_isMoving && m_moveStuckFrames > 30)
+	{
+		SetDest(m_Pos);
+		m_isMoving = false;
+		m_moveStuckFrames = 0;
+	}
+	if (m_isMoving || !m_pathWaypoints.empty() || m_pathfindingPending)
+		return;
+	const double now = GetTime();
+	if (now < m_swimNextMoveAt)
+		return;
+	m_swimNextMoveAt = now + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(1.5f, 4.0f) : 2.5f);
+
+	const int sx = (int)floorf(m_Pos.x);
+	const int sz = (int)floorf(m_Pos.z);
+	for (int tries = 0; tries < 8; ++tries)
+	{
+		// RandomRange takes unsigned bounds: 0..8, then centred.
+		const int dx = g_NonVitalRNG ? (int)g_NonVitalRNG->RandomRange(0, 8) - 4 : (tries % 3) - 1;
+		const int dz = g_NonVitalRNG ? (int)g_NonVitalRNG->RandomRange(0, 8) - 4 : (tries / 3) - 1;
+		if (dx == 0 && dz == 0)
+			continue;
+		const Vector3 target{ (float)(sx + dx) + 0.5f, m_Pos.y, (float)(sz + dz) + 0.5f };
+		const int steps = std::max(std::abs(dx), std::abs(dz)) * 2;
+		bool overWater = true;
+		for (int i = 1; i <= steps && overWater; ++i)
+		{
+			const float t = (float)i / (float)steps;
+			overWater = IsWaterTile((int)floorf(m_Pos.x + (target.x - m_Pos.x) * t),
+				(int)floorf(m_Pos.z + (target.z - m_Pos.z) * t));
+		}
+		if (!overWater)
+			continue;
+		SetDest(target);
+		m_isMoving = true;
+		return;
+	}
 }
 
 void U7Object::AlliedMonsterUpdate()
@@ -5757,7 +5817,30 @@ void U7Object::InteractiveDraw()
 			skeletalClip = m_meshPoseAnim.c_str();
 			playMeshAnim = false;
 
-			if (m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
+			if (m_meshScriptOneShot && m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
+			{
+				// Script-started clip: run on time, at the clip's authored speed.
+				const int n = m_shapeData->m_customMesh->GetAnimationFrameCount(m_meshPoseAnim);
+				const float length = (n - 1) * kGltfFrameSec;
+				m_meshScriptTime += GetFrameTime();
+				if (m_meshHolding && m_meshScriptTime >= m_meshHoldTo)
+				{
+					const float span = m_meshHoldTo - m_meshHoldFrom;
+					m_meshScriptTime = (span > 0.0f)
+						? m_meshHoldFrom + std::fmod(m_meshScriptTime - m_meshHoldFrom, span)
+						: m_meshHoldFrom;
+				}
+				if (n <= 1 || m_meshScriptTime >= length)
+				{
+					m_meshPoseFrame = std::max(0, n - 1);
+					m_meshOneShotPlaying = false;
+				}
+				else
+				{
+					m_meshPoseFrame = std::min(n - 1, static_cast<int>(m_meshScriptTime / kGltfFrameSec));
+				}
+			}
+			else if (m_meshOneShotPlaying && m_shapeData && m_shapeData->m_customMesh)
 			{
 				const int n = m_shapeData->m_customMesh->GetAnimationFrameCount(m_meshPoseAnim);
 				if (n <= 1)
@@ -5855,6 +5938,9 @@ void U7Object::Update()
 	if (m_lastInterestUpdateFrame == g_CurrentUpdate)
 		return;
 	m_lastInterestUpdateFrame = g_CurrentUpdate;
+
+	if (m_isGateEgg)
+		GateEggUpdate();
 
 	// Dispatch to the appropriate type-specific update function.
 	// m_UnitType should be the source of truth.
@@ -6180,6 +6266,7 @@ void U7Object::HatchMonsterEggNow()
 
 	// We've decided to hatch. Spawn the (possibly reduced) number of monsters.
 
+	std::vector<std::pair<int, int>> swimTilesUsed;
 	for (int i = 0; i < toSpawn; ++i)
 	{
 		unsigned int newId = GetNextID();
@@ -6187,6 +6274,41 @@ void U7Object::HatchMonsterEggNow()
 		// Spawn slightly offset around the egg so they don't stack perfectly
 		float offsetX = (i % 3 - 1) * 0.8f + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(-0.6f, 0.6f) : 0.0f);
 		float offsetZ = (i / 3 - 1) * 0.8f + (g_NonVitalRNG ? g_NonVitalRNG->RandomRangeFloat(-0.6f, 0.6f) : 0.0f);
+
+		// Fish and other swimmers hatch on water: the spread around the egg
+		// can land on the bank. Nearest free water to that spot, else none.
+		if (monData && monData->m_swims)
+		{
+			const int ox = (int)floorf(m_Pos.x + offsetX);
+			const int oz = (int)floorf(m_Pos.z + offsetZ);
+			auto freeWater = [&](int x, int z) {
+				if (!IsWaterTile(x, z))
+					return false;
+				for (const auto& t : swimTilesUsed)
+					if (t.first == x && t.second == z)
+						return false;
+				return true;
+			};
+			bool found = freeWater(ox, oz);
+			for (int r = 1; r <= 3 && !found; ++r)
+			{
+				for (int dz = -r; dz <= r && !found; ++dz)
+				{
+					for (int dx = -r; dx <= r && !found; ++dx)
+					{
+						if (std::max(std::abs(dx), std::abs(dz)) == r && freeWater(ox + dx, oz + dz))
+						{
+							offsetX = (float)(ox + dx) + 0.5f - m_Pos.x;
+							offsetZ = (float)(oz + dz) + 0.5f - m_Pos.z;
+							found = true;
+						}
+					}
+				}
+			}
+			if (!found)
+				continue;
+			swimTilesUsed.emplace_back((int)floorf(m_Pos.x + offsetX), (int)floorf(m_Pos.z + offsetZ));
+		}
 
 		U7Object* spawned = AddObject(shapeToSpawn, 0, newId,
 			m_Pos.x + offsetX, m_Pos.y + 0.1f, m_Pos.z + offsetZ);
@@ -6464,6 +6586,7 @@ void U7Object::MonsterInit()
 	m_name = CapitalizeMonsterName(g_objectDataTable[m_shapeData->m_shape].m_name);
 
 	m_isFlying = false;
+	m_isSwimming = false;
 	m_canSeeInvisible = false;
 	m_drawHeightOffset = 0.0f;
 	for (const MonsterData& md : g_monsterData)
@@ -6471,6 +6594,7 @@ void U7Object::MonsterInit()
 		if (md.m_shape == m_ObjectType)
 		{
 			m_isFlying = md.m_flies;
+			m_isSwimming = md.m_swims;
 			// Exult Monster_info::see_invisible is bit 7 of the flags byte.
 			m_canSeeInvisible = (md.m_flagsByte & 0x80) != 0;
 			// A 0 nibble stays 0. Weapon-shapes (insects, rat, snake) strike
@@ -6512,6 +6636,9 @@ void U7Object::MonsterInit()
 	ApplyMonsterEquipment(this);
 }
 
+// Height an upright flying creature is drawn above its tile, in tiles.
+static constexpr float kFlyerSheetHeight = 2.5f;
+
 void U7Object::BuildMonsterWalkTextures()
 {
 	// SHAPES.VGA clips always: actions a sheet leaves out still have frames.
@@ -6532,6 +6659,11 @@ void U7Object::BuildMonsterWalkTextures()
 			m_walkTextures = std::move(walk);
 			m_monsterSprites->sheet = actions;
 			m_walkTexturesUpright = true;
+			// An upright flyer (bat, bird, mongbat, bee) flies about head height;
+			// its shadow stays on the ground. The 0.9 lift in the monster setup
+			// is for flyers still drawn from their slanted frames (insects).
+			if (m_isFlying)
+				m_drawHeightOffset = kFlyerSheetHeight;
 		}
 	}
 }
@@ -6816,6 +6948,14 @@ void U7Object::HandleTeleporterEgg()
 	}
 
 	m_eggData.m_hasTriggered = true;
+	TeleportPartyToEggDestination();
+}
+
+void U7Object::TeleportPartyToEggDestination()
+{
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar)
+		return;
 
 	// Resolve destination (Exult Teleport_egg::hatch_now).
 	// quality 255 → absolute coords in m_teleportDest.
@@ -6830,7 +6970,11 @@ void U7Object::HandleTeleporterEgg()
 	}
 	else
 	{
-		// Prefer path egg with this quality id.
+		// The path egg with this quality id nearest this one, within 256
+		// tiles (Exult find_nearby_eggs(vec, 275, 256, eggnum, 6)). Path ids
+		// are reused around the world, so the first one found can be a
+		// different place altogether.
+		float bestDistSq = 256.0f * 256.0f * 2.0f + 1.0f;
 		for (const auto& [id, objPtr] : g_objectList)
 		{
 			U7Object* obj = objPtr.get();
@@ -6850,9 +6994,19 @@ void U7Object::HandleTeleporterEgg()
 			{
 				continue;
 			}
-			dest = obj->m_Pos;
-			haveDest = true;
-			break;
+			const float dx = obj->m_Pos.x - m_Pos.x;
+			const float dz = obj->m_Pos.z - m_Pos.z;
+			if (std::fabs(dx) > 256.0f || std::fabs(dz) > 256.0f)
+			{
+				continue;
+			}
+			const float distSq = dx * dx + dz * dz;
+			if (distSq < bestDistSq)
+			{
+				bestDistSq = distSq;
+				dest = obj->m_Pos;
+				haveDest = true;
+			}
 		}
 		// Fallback to packed coords if no path egg found.
 		if (!haveDest && (dest.x != 0.0f || dest.z != 0.0f))
@@ -7068,6 +7222,44 @@ void U7Object::HandleUsecodeEgg()
 	// roll again until it resets.
 	if (justTriggered && !EggRollFails(m_eggData.m_probability))
 		RunEggUsecodeScript();
+}
+
+void U7Object::GateEggUpdate()
+{
+	if (!g_Player || m_isContained)
+		return;
+	U7Object* avatar = g_Player->GetAvatarObject();
+	if (!avatar || avatar->GetIsDead() || avatar->IsDeathStatus())
+		return;
+
+	// Inside the gate: its TFA footprint (SE origin, as doors and roofs) on
+	// about the same floor.
+	const int w = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_width)) : 1;
+	const int d = m_objectData ? std::max(1, static_cast<int>(m_objectData->m_depth)) : 1;
+	const int maxX = static_cast<int>(std::floor(m_Pos.x));
+	const int maxZ = static_cast<int>(std::floor(m_Pos.z));
+	const int ax = static_cast<int>(std::floor(avatar->m_Pos.x));
+	const int az = static_cast<int>(std::floor(avatar->m_Pos.z));
+	const bool inside = ax > maxX - w && ax <= maxX && az > maxZ - d && az <= maxZ
+		&& std::fabs(avatar->m_Pos.y - m_Pos.y) < 2.0f;
+
+	if (!inside)
+	{
+		// Auto-reset gates work again once the Avatar has stepped out.
+		if (m_eggData.m_autoReset)
+			m_eggData.m_hasTriggered = false;
+		return;
+	}
+	if (m_eggData.m_hasTriggered)
+		return;
+	m_eggData.m_hasTriggered = true;
+	if (EggRollFails(m_eggData.m_probability))
+		return;
+
+	if (m_eggData.m_type == EggType::Usecode)
+		RunEggUsecodeScript();
+	else if (m_eggData.m_type == EggType::Teleporter)
+		TeleportPartyToEggDestination();
 }
 
 void U7Object::RunEggUsecodeScript()
@@ -7898,6 +8090,39 @@ namespace
 	}
 }
 
+int GetRemainsShapeForDeadObject(const U7Object* obj)
+{
+	if (!obj || !obj->IsDeathStatus())
+		return -1;
+	const int remains = RemainsShapeForCreature(obj->m_ObjectType);
+	if (remains >= 0)
+		return remains;
+	// People not in bodies.c (companions and other unique shapes) leave a body.
+	return (obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC) ? 400 : -1;
+}
+
+void DisableBodyPaletteAnimation()
+{
+	auto off = [](int shape, int frame)
+	{
+		if (shape < 0 || shape >= static_cast<int>(g_shapeTable.size()) || frame < 0 || frame >= 32)
+			return;
+		g_shapeTable[shape][frame].m_hasPaletteAnim = false;
+	};
+	for (const BodyRemains& entry : kBodyRemains)
+	{
+		off(entry.shape, entry.frame);   // the remains a dead creature is drawn as
+		off(entry.type, 13);             // the creature's own lying-down frames,
+		off(entry.type, 29);             // for when it's downed
+	}
+	// Every frame of the body shapes, for bodies placed in the world too.
+	for (int shape : { 400, 414, 762, 778, 892 })
+	{
+		for (int frame = 0; frame < 32; ++frame)
+			off(shape, frame);
+	}
+}
+
 // A downed or dead creature lies flat. Its pick box is set when it falls, but
 // the art may not be loaded yet then, which left a single tile beside the body
 // as the only clickable spot. Rebuild it from the art that is drawn now.
@@ -8140,7 +8365,8 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		const int framerate = 200;
 		const int frameCount = int(walkTextures[finalAngle].size());
 		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
-		if (!m_isMoving || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
+		// Flyers keep beating their wings while they hover.
+		if ((!m_isMoving && !m_isFlying) || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
 
 		finalTexture = walkTextures[finalAngle][legacyPhase];
 		if (uprightSheet)
@@ -8192,6 +8418,11 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	// A knocked-out or sleeping flyer is on the ground (original FallToGround).
 	if (!(poseOverride && IsSleepingPose()))
 		finalPos.y += m_drawHeightOffset;
+
+	// Fish frames (splashes, ripple rings) are drawn for the original's view
+	// already; the lean turn for walking figures tips them sideways.
+	if (m_isSwimming && !drawingUprightSheet)
+		billboardAngle = 0.0f;
 
 	// Billboard tweak pos / size / rot from the frame on screen. Stored Rot is an
 	// offset on the facing angle already chosen; 0 leaves ±45 alone. Defaults
@@ -8280,9 +8511,13 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	{
 		shadowTint.a = static_cast<unsigned char>((static_cast<int>(shadowTint.a) * 70) / 255);
 	}
-	rlDisableDepthMask();
-	DrawModel(g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel(), shadowPos, kDropShadowScale, shadowTint);
-	rlEnableDepthMask();
+	// Swimmers are at the water's surface: no drop shadow.
+	if (!m_isSwimming)
+	{
+		rlDisableDepthMask();
+		DrawModel(g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel(), shadowPos, kDropShadowScale, shadowTint);
+		rlEnableDepthMask();
+	}
 
 	// Locked first-person: draw the ground shadow only — the walk billboard would
 	// fill the view (blonde Avatar hair band when looking up).
@@ -9049,6 +9284,10 @@ static bool TryStepOffSharedSquare(U7Object* unit)
 		return false;
 	if (unit->m_isContained || unit->m_Team == 2)
 		return false;
+	// Fish are ripples on the water; sharing a tile does no harm, and the
+	// step-off tiles here are chosen for walkers (land).
+	if (unit->m_isSwimming)
+		return false;
 	if (unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC
 		&& unit->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_MONSTER)
 		return false;
@@ -9252,7 +9491,9 @@ void U7Object::UpdateMovement()
 	// walks still require waypoints.
 	const bool combatHostileChase = m_target != 0 && IsHostileCombatUnit(this);
 	const bool alliedSummonMove = IsAlliedSummonUnit(this);
-	if (!steppingOffShared && !isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove &&
+	// Swimmers move straight to a spot over water (SwimAbout); no A*.
+	const bool swimmerMove = m_isSwimming;
+	if (!steppingOffShared && !isAvatar && !isPartyFollower && !combatHostileChase && !alliedSummonMove && !swimmerMove &&
 	    (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER) &&
 	    m_pathWaypoints.empty())
 	{
@@ -10784,6 +11025,7 @@ void U7Object::ApplyDeath(bool quiet)
 		// Same lootable-corpse path as NPCs: stay in the world, death pose, open as container.
 		m_flags |= kObjFlagDead;
 		m_isContainer = true;
+		DeleteSpellItemsFromInventory();
 		SetOverrideFrame(GetDeathFrameForFacing());
 		m_Visible = true;
 		m_ShouldDraw = true;
@@ -10804,6 +11046,7 @@ void U7Object::ApplyDeath(bool quiet)
 	m_NPCData->status |= kNpcDatStatusDead;
 	m_flags |= kObjFlagDead;
 	m_isContainer = true;
+	DeleteSpellItemsFromInventory();
 
 	// Halt schedule / conversation coroutines for this NPC.
 	if (g_ScriptingSystem)
@@ -10835,6 +11078,28 @@ void U7Object::ApplyDeath(bool quiet)
 	const std::string label = m_name.empty() ? "NPC" : m_name;
 	if (!quiet)
 		NoteCombatLogClause(label + " is dead!", RED);
+}
+
+void U7Object::DeleteSpellItemsFromInventory()
+{
+	// Copy first: removing an item edits m_inventory.
+	const std::vector<int> items = m_inventory;
+	for (int id : items)
+	{
+		U7Object* item = GetObjectFromID(id);
+		if (!item)
+			continue;
+		const int shape = item->m_shapeData ? item->m_shapeData->m_shape : item->m_ObjectType;
+		if (shape >= 0 && shape < 1024 && g_objectDataTable[shape].m_isSpell)
+		{
+			RemoveObjectFromInventory(id);
+			item->SetIsDead(true);
+			item->m_Visible = false;
+			continue;
+		}
+		if (item->m_isContainer && !item->m_inventory.empty())
+			item->DeleteSpellItemsFromInventory();
+	}
 }
 
 void U7Object::ResurrectFromDeath()
@@ -11415,10 +11680,56 @@ void U7Object::ClearMeshOneShot()
 	m_meshOneShotFrameTimer = 0.0f;
 	m_meshPoseAnim.clear();
 	m_meshPoseFrame = 0;
+	m_meshScriptOneShot = false;
+	m_meshHolding = false;
+	m_meshHoldFrom = -1.0f;
+	m_meshHoldTo = -1.0f;
+	m_meshScriptTime = 0.0f;
+}
+
+bool U7Object::BeginMeshOneShot(const std::string& anim, float holdFrom, float holdTo)
+{
+	RaylibModel* mesh = (m_shapeData && m_shapeData->m_customMesh)
+		? m_shapeData->m_customMesh
+		: nullptr;
+	const int n = mesh ? mesh->GetAnimationFrameCount(anim) : 0;
+	if (n <= 0)
+		return false;
+
+	ClearMeshOneShot();
+	// Frames are driven in InteractiveDraw from the clip's start, not from the
+	// global clock that looping clips use.
+	m_animMode = ObjectAnimMode::Frozen;
+	m_meshPoseAnim = anim;
+	m_meshPoseFrame = 0;
+	m_meshScriptOneShot = true;
+	m_meshOneShotPlaying = (n > 1);
+	if (!m_meshOneShotPlaying)
+		m_meshPoseFrame = n - 1;
+
+	if (holdFrom >= 0.0f && holdTo > holdFrom && holdTo <= (n - 1) * kGltfFrameSec)
+	{
+		m_meshHolding = true;
+		m_meshHoldFrom = holdFrom;
+		m_meshHoldTo = holdTo;
+	}
+	return true;
 }
 
 void U7Object::ApplyDefaultAnimMode()
 {
+	// A script-started clip (play_model_animation) keeps playing until the
+	// object goes away, even when a frame script on it finishes first.
+	if (m_meshScriptOneShot)
+	{
+		RaylibModel* own = (m_shapeData && m_shapeData->m_customMesh)
+			? m_shapeData->m_customMesh
+			: nullptr;
+		if (own && own->GetAnimationFrameCount(m_meshPoseAnim) > 0)
+			return;
+		ClearMeshOneShot();
+	}
+
 	// TFA isAnimated: VGA ambient FX (bubbles, etc.) cycle frames in InteractiveDraw.
 	// TFA isLightSource: lit sconces/torches/lamps (435/701/526/…) keep fire mesh
 	// idle playing. Their TFA anim bit is clear (Exult also skips Frame_animator),
@@ -11948,7 +12259,7 @@ float U7Object::Pick()
 		return -1;
 	RefreshLieFlatPickBox();
 
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 
 	RayCollision collision = GetRayCollisionBox(ray, m_boundingBox);
 
@@ -11968,7 +12279,7 @@ float U7Object::PickXYZ(Vector3& pos)
 		return -1;
 	RefreshLieFlatPickBox();
 
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 
 	RayCollision collision = GetRayCollisionBox(ray, m_boundingBox);
 
@@ -12595,12 +12906,18 @@ void U7Object::UpdateUsecodeScript()
 				int fr = 0;
 				if (ip < cnt && ScriptElemIsInt(code[ip]))
 					fr = ScriptElemInt(code[ip++]);
+				// A model clip started by script (play_model_animation) is the
+				// animation now; every frame of such a shape draws that model.
+				if (m_meshScriptOneShot)
+					break;
 				SetAbsoluteFrame(fr);
 				break;
 			}
 			case UC_NEXT_FRAME:
 			case UC_NEXT_FRAME_MAX:
 			{
+				if (m_meshScriptOneShot)
+					break;
 				const int nframes = GetShapeAnimFrameCount();
 				int fr = m_Frame + 1;
 				if (opcode == UC_NEXT_FRAME)
@@ -12614,6 +12931,13 @@ void U7Object::UpdateUsecodeScript()
 			case UC_PREV_FRAME:
 			case UC_PREV_FRAME_MIN:
 			{
+				// Stepping back is the original's closing animation (the red
+				// moongate sinking): let a held model clip play on to its end.
+				if (m_meshScriptOneShot)
+				{
+					ReleaseMeshHold();
+					break;
+				}
 				const int nframes = GetShapeAnimFrameCount();
 				int fr = m_Frame - 1;
 				if (opcode == UC_PREV_FRAME_MIN)

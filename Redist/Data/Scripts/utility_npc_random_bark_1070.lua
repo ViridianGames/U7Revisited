@@ -72,5 +72,9 @@ function utility_npc_random_bark_1070(P0)
             var_0002 = "@Catch me if thou can!@"
         end
     end
-    bark(P0, var_0002)
+    -- No line for this activity: the original's empty item_say shows nothing,
+    -- but an empty bark here shows the NPC's name, so skip it.
+    if var_0002 ~= "" then
+        bark(P0, var_0002)
+    end
 end

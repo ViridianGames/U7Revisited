@@ -10,6 +10,8 @@ class U7SpriteEffectSystem
 public:
 	static constexpr float kFrameDuration = 0.1f;
 	static constexpr int kInstrumentNotesSprite = 24;
+	// The Fireworks spell's burst; spawning it plays the firework sound.
+	static constexpr int kFireworksSprite = 12;
 	static constexpr int kInstrumentNoteFrames = 8;
 	static constexpr float kInstrumentBaseYOffset = -1.0f;
 	static constexpr float kInstrumentRisePerFrame = 0.2f;

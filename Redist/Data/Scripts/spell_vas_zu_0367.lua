@@ -19,7 +19,7 @@ local function sleep_nearby(caster)
     local nearby = find_nearby(caster, -1, 25, 4) or {}
     for _, obj in ipairs(nearby) do
         if obj and obj ~= caster and is_creature(obj) and not is_dead(obj) then
-            if get_item_flag(obj, 0) ~= 1 and not is_party_actor(obj) then
+            if not get_item_flag(obj, 0) and not is_party_actor(obj) then
                 halt_scheduled(obj)
                 set_item_flag(obj, 1) -- asleep
             end

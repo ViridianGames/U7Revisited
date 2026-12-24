@@ -14,7 +14,7 @@ function spell_in_quas_xen_0369(eventid, objectref)
 
     local living = target and target ~= 0 and is_creature(target) and not is_dead(target)
     -- get_item_flag(0, 27) is the decompile's flag check. Object 0 is absent,
-    -- so this returns 0 and does not block the cast.
+    -- so this returns false, which never equals -1: it does not block the cast.
     if not check_spell_requirements(objectref) or not living or get_item_flag(0, 27) == -1 then
         -- Playback: raise_1h, cast_out, strike_2h. No spellFails.
         execute_usecode_array(objectref, {17514, 17520, 17509})

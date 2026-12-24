@@ -55,6 +55,13 @@ CombatStyle CombatStyleFromToken(const std::string& token);
 bool GetCombatAutoStartOnAggro();
 void SetCombatAutoStartOnAggro(bool enabled);
 
+// After the player ends combat themselves (C or the peace button), nothing
+// starts it again on its own for a while: not approaching hostiles, not a
+// hostile's swing, not a spell pulling one in. The player can still press C.
+constexpr double kManualCombatExitCooldown = 10.0;   // seconds
+void SuppressAutomaticCombat(double seconds);
+bool IsAutomaticCombatSuppressed();
+
 // Strategy for one combat encounter while g_isCombatMode is set.
 class CombatMode
 {

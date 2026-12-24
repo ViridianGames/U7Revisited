@@ -467,6 +467,9 @@ bool TryBeginCombatFromHostileAggro(U7Object* hintHostile)
 	if (g_isCombatMode)
 		return false;
 
+	if (IsAutomaticCombatSuppressed())
+		return false;
+
 	// One scan per frame.
 	static unsigned int s_lastAggroScanFrame = 0;
 	if (s_lastAggroScanFrame == g_CurrentUpdate)
@@ -1428,7 +1431,11 @@ void PullEnemyIntoCombat(U7Object* unit)
 	// Enter first. EnterCombatMode clears the console, so the damage line
 	// that follows this call is the one that stays on screen.
 	if (!g_isCombatMode)
+	{
+		if (IsAutomaticCombatSuppressed())
+			return;
 		g_mainState->EnterCombatMode();
+	}
 	if (g_isCombatMode)
 		g_mainState->EnsureCombatParticipant(static_cast<int>(unit->m_ID), false);
 }

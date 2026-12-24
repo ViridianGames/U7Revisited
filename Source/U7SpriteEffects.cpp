@@ -59,6 +59,9 @@ void U7SpriteEffectSystem::Spawn(int spriteIndex, Vector3 worldPos)
 	}
 
 	m_active.push_back(effect);
+
+	if (spriteIndex == kFireworksSprite)
+		PlayFireworkBurstSound(worldPos);
 }
 
 void U7SpriteEffectSystem::SpawnOnObject(int objectId, int spriteIndex, float heightAboveTop)

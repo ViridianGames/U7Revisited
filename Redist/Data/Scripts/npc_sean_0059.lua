@@ -81,35 +81,40 @@ function npc_sean_0059(eventid, objectref)
                     add_dialogue("\"I will pay thee 30 gold coins per gem. Is that price agreeable?\"")
                     var_0006 = ask_yes_no()
                     if var_0006 then
-                        var_0007 = {13, 12}
-                        for _, item in ipairs(var_0007) do
-                            if count_objects(item, 359, 760, 357) then
-                                if item == 12 then
+                        -- Usecode 043B: if the party carries either worthless
+                        -- gem (frame 12 the blue bauble, 13 the dark one), Sean
+                        -- refuses and the conversation ends. count_objects
+                        -- returns a number, and 0 is true in Lua, so it has to
+                        -- be compared; arguments in the original's order
+                        -- (party, gem shape, any quality, frame).
+                        for _, frame in ipairs({12, 13}) do
+                            if count_objects(-357, 760, -359, frame) > 0 then
+                                if frame == 12 then
                                     add_dialogue("\"Dost thou think me a fool?! This little blue bauble is worthless!\"")
-                                elseif item == 13 then
+                                else
                                     add_dialogue("Sean's face tightens. \"This gem is small and dark as the heart of an unholy Liche. Away with it!\"")
                                 end
                                 return
                             end
                         end
-                        var_000B = count_objects(359, 359, 760, 357)
+                        var_000B = count_objects(-357, 760, -359, -359)
                         var_000C = var_000B * 30
-                        var_000D = remove_party_items(var_000B, 760, -359, -359)
                         if var_000B == 0 then
                             add_dialogue("\"Thou dost have no gems! Thou art a liar! I will do no business with thee!\"")
                             return
                         end
+                        var_000D = remove_party_items(var_000B, 760, -359, -359, true)
                         if var_000B == 1 then
                             add_dialogue("\"I see that thou has one gem.\"")
-                        elseif var_000B > 1 then
+                        else
                             add_dialogue("\"I see that thou hast " .. var_000B .. " gems.\"")
                         end
-                        var_000E = add_party_items(true, 359, 359, 644, var_000C)
+                        var_000E = add_party_items(var_000C, 644, -359, -359, true)
                         if var_000E then
                             add_dialogue("\"Here is thy payment.\"")
                         else
                             add_dialogue("\"Thou art carrying too much to take thy payment!\"")
-                            var_000F = add_party_items(true, 359, 359, 760, var_000B)
+                            var_000F = add_party_items(var_000B, 760, -359, -359, true)
                         end
                     else
                         add_dialogue("\"It seems we have little left to discuss then.\"")

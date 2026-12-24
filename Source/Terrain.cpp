@@ -987,9 +987,16 @@ uint64_t Terrain::ComputeLightHash() const
 
 void Terrain::Update()
 {
-	const int desiredPatch = g_firstPersonEnabled
-		? kTerrainPatchFirstPerson
-		: kTerrainPatchThirdPerson;
+	// Third person: at least 100 tiles, more as the camera pulls out, or the
+	// ground and the mountain-top roofs stop short of the screen corners.
+	// Steps of 20 so zooming doesn't rebuild the patch on every notch.
+	int desiredPatch = kTerrainPatchFirstPerson;
+	if (!g_firstPersonEnabled)
+	{
+		const int needed = static_cast<int>(std::ceil(GetCameraViewReachTiles() * 2.0f)) + 8;
+		const int stepped = ((needed + 19) / 20) * 20;
+		desiredPatch = std::clamp(std::max(kTerrainPatchThirdPerson, stepped), 2, kTerrainPatchMax);
+	}
 	EnsurePatchResources(desiredPatch);
 
 	int centerX = 0, centerZ = 0;

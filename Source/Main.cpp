@@ -34,6 +34,7 @@
 #include "PatreonParadeState.h"
 #include "ObjectFinderState.h"
 #include "ObjectEditorState.h"
+#include "InitialSetupState.h"
 #include "ShapeData.h"
 #include "GumpManager.h"
 #include "U7SpriteEffects.h"
@@ -388,7 +389,13 @@ int main(int argv, char** argc)
       g_VitalRNG = make_unique<RNG>();
       g_VitalRNG->SeedRNG(7777);
       g_NonVitalRNG = make_unique<RNG>();
-      g_NonVitalRNG->SeedRNG(int(GetTime() * 1000));
+      // Wall-clock seed, never 0: GetTime() is milliseconds since the window
+      // opened, which can still be 0 here, and a 0 seed leaves the generator
+      // returning 0 forever (every egg roll passing, every pick the same).
+      {
+         unsigned int seed = (unsigned int)time(NULL) ^ (unsigned int)(GetTime() * 1000.0);
+         g_NonVitalRNG->SeedRNG(seed != 0 ? seed : 1u);
+      }
 
       Log("Creating terrain.");
       g_Terrain = make_unique<Terrain>();
@@ -443,8 +450,9 @@ int main(int argv, char** argc)
       g_XButton = make_unique<Sprite>(g_ResourceManager->GetTexture("Images/GUI/guielements.png", false), 128, 0, 20, 20);
       g_GitHubButton = make_unique<Sprite>(g_ResourceManager->GetTexture("Images/GUI/guielements.png", false), 148, 0, 16, 16);
 
-      Image image = LoadImage(U7Localization::LocalizedPath("Images/GUI/gumps.png").c_str());
-      g_statsBackground = make_shared<Texture2D>(LoadTextureFromImage(ImageFromImage(image, {233, 436, 133, 136})));
+      Image image = LoadImage("Images/GUI/gumps.png");
+      // Stats panel frame with no text in it, so the labels can be drawn (and localized) in code.
+      g_statsBackground = make_shared<Texture2D>(LoadTextureFromImage(ImageFromImage(image, {219, 758, 105, 136})));
       UnloadImage(image);
 
       // Stats-panel status icons (GUMPS.VGA shape 28 / Exult "gumps/statatts").
@@ -598,7 +606,16 @@ int main(int argv, char** argc)
       objectEditorState->Init("engine.cfg");
       g_StateMachine->RegisterState(STATE_OBJECTEDITORSTATE, objectEditorState, "OBJECT_EDITOR_STATE");
 
-      g_StateMachine->MakeStateTransition(STATE_LOADINGSTATE);
+      InitialSetupState* initialSetupState = new InitialSetupState;
+      initialSetupState->Init("engine.cfg");
+      g_StateMachine->RegisterState(STATE_INITIALSETUPSTATE, initialSetupState, "INITIAL_SETUP_STATE");
+
+      // No original game files yet: find and copy them first.
+      const std::string dataPath = g_Engine->m_EngineConfig.GetString("data_path");
+      if (U7DataPresent(dataPath.empty() ? std::string("Data/U7") : dataPath))
+         g_StateMachine->MakeStateTransition(STATE_LOADINGSTATE);
+      else
+         g_StateMachine->MakeStateTransition(STATE_INITIALSETUPSTATE);
 
       Log("Starting main loop.");
       while (!g_Engine->m_Done)
