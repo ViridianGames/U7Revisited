@@ -565,6 +565,8 @@ extern std::vector<MonsterData> g_monsterData;   // Base stats for all 65 monste
 
 // True if shape has a MONSTERS.DAT record (walkers spawned by usecode: mage, golem, dragon).
 bool IsMonsterShape(int shape);
+// True when the terrain at the tile is water (the terrain shape's TFA water bit).
+bool IsWaterTile(int x, int z);
 
 // Per-shape "can pick up / drag into inventory" (not the same as UnitType).
 // Doors and other fixtures are often 0 here but still UNIT_TYPE_OBJECT if usable.

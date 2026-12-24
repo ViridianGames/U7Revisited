@@ -921,6 +921,26 @@ function npc_frame(npc_id, frame) end
 ---@param frame integer The animation frame
 function set_model_animation_frame(object_id, anim, frame) end
 
+---Plays one clip of an object's model once from its start, at its authored
+---speed, then holds its last frame. Frame scripts on the object leave its shape
+---frame alone while this runs, and a frame script stepping frames back releases
+---the hold (the original's moongate closing). Shapes drawn as sprites return false.
+---@param object_id integer The object ID
+---@param anim? string Clip name (default "idle")
+---@param hold_from? number Seconds into the clip where a held loop starts
+---@param hold_to? number Seconds into the clip where the loop goes back to hold_from
+---@return boolean started False if the object's model has no such clip
+function play_model_animation(object_id, anim, hold_from, hold_to) end
+
+---Ends the hold of play_model_animation; the clip goes on from hold_to to its end.
+---@param object_id integer The object ID
+function release_model_animation(object_id) end
+
+---True until a play_model_animation clip has reached its last frame (held counts).
+---@param object_id integer The object ID
+---@return boolean playing
+function is_model_animation_playing(object_id) end
+
 -- ============================================================================
 -- UTILITY
 -- ============================================================================

@@ -38,14 +38,26 @@ function utility_intro_script()
     set_camera_destination_angle(270)
     bark_npc(1, "\"I know not...\"")
     set_flag(92, true)
-    local moongate_id = spawn_object(157, 0, 1080, 0, 2214)
-    set_model_animation_frame(moongate_id, "idle", 4)
+    -- The red moongate (157) is a model with its rise, shimmer and sink baked
+    -- into its "idle" clip. Play it from the start and hold the shimmer
+    -- (0.25 s to 34/24 s loops seamlessly) while the Avatar steps out, then
+    -- release it to sink, and remove the gate.
+    local moongate_id = create_new_object(157)
+    update_last_created({1080, 0, 2214})
+    play_model_animation(moongate_id, "idle", 0.25, 34 / 24)
     play_looping_sound_effect(moongate_id, 77, -1, true)
     wait(1)
     set_npc_dest(0, 1071, 0, 2214)
     set_npc_visibility(0, true)
-    wait(1)
+    wait(1.5)
     stop_looping_sound_effect(moongate_id)
+    release_model_animation(moongate_id)
+    for _ = 1, 15 do -- the sink takes about a quarter second
+        if not is_model_animation_playing(moongate_id) then
+            break
+        end
+        wait(0.1)
+    end
     destroy_object(moongate_id)
     wait(1)
     utility_intro_iolo()

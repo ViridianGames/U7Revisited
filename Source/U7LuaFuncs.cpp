@@ -3320,6 +3320,40 @@ static int LuaSetModelAnimationFrame(lua_State *L)
     return 0;
 }
 
+// play_model_animation(object, clip [, holdFrom, holdTo]) -> true if started.
+// Plays one clip of the object's model once from its start, at its authored
+// speed, then holds the last frame. With holdFrom/holdTo (seconds into the clip)
+// that span loops until release_model_animation, then the clip plays on to its
+// end.
+static int LuaPlayModelAnimation(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    const std::string anim = luaL_optstring(L, 2, "idle");
+    const float holdFrom = (float)luaL_optnumber(L, 3, -1.0);
+    const float holdTo = (float)luaL_optnumber(L, 4, -1.0);
+    lua_pushboolean(L, object && object->BeginMeshOneShot(anim, holdFrom, holdTo));
+    return 1;
+}
+
+// release_model_animation(object): end the hold; the clip goes on from the end
+// of the held span to its own end.
+static int LuaReleaseModelAnimation(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    if (object)
+        object->ReleaseMeshHold();
+    return 0;
+}
+
+// is_model_animation_playing(object): true until a play_model_animation clip
+// has reached its last frame (a held clip counts as playing).
+static int LuaIsModelAnimationPlaying(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    lua_pushboolean(L, object && object->IsMeshOneShotPlaying());
+    return 1;
+}
+
 // NPC from npc.dat first. A world object only if set_schedule_type armed it.
 static U7Object* ResolveScheduleActor(int id)
 {
@@ -8562,6 +8596,9 @@ void RegisterAllLuaFunctions()
 
     g_ScriptingSystem->RegisterScriptFunction( "npc_frame", LuaSetNPCFrame);
     g_ScriptingSystem->RegisterScriptFunction( "set_model_animation_frame", LuaSetModelAnimationFrame);
+    g_ScriptingSystem->RegisterScriptFunction( "play_model_animation", LuaPlayModelAnimation);
+    g_ScriptingSystem->RegisterScriptFunction( "release_model_animation", LuaReleaseModelAnimation);
+    g_ScriptingSystem->RegisterScriptFunction( "is_model_animation_playing", LuaIsModelAnimationPlaying);
     g_ScriptingSystem->RegisterScriptFunction( "animate_object", LuaAnimateObject);
 
     g_ScriptingSystem->RegisterScriptFunction( "set_object_visibility", LuaSetObjectVisibility);

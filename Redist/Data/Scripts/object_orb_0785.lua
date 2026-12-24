@@ -73,6 +73,12 @@ function object_orb_0785(eventid, objectref)
         set_item_flag(gate, 18)
         set_object_quality(gate, dir)
         execute_usecode_array(gate, {7981, 3, -1, 17419, 8016, 4, 8006, 5, -7, 7947, 5, 5, -1, 17420, 8014, 4, 8006, 10, -1, 17419, 8014, 0, 7750})
+        -- Gate 157 is a model with the rise, shimmer and sink baked into its
+        -- "idle" clip: play it with the shimmer held. The frame script above
+        -- still times the gate, and its closing steps (frames going back)
+        -- release the hold so the model sinks. Gate 779 draws from its shape
+        -- frames, so this returns false there and the frame script animates it.
+        play_model_animation(gate, "idle", 0.25, 34 / 24)
 
         -- The original also runs a short step/face/wait script on the Avatar
         -- here. Left out: while it runs the Avatar counts as busy and will not

@@ -235,6 +235,7 @@ struct MonsterData
 	unsigned char m_monsterCategory;   // 0x0D - often used by monster eggs / spawners
 	unsigned char m_flagsByte = 0;     // MONSTERS.DAT byte 9 (Exult Monster_info::flags)
 	bool m_flies = false;              // flags bit 0 (Exult Monster_info::fly)
+	bool m_swims = false;              // flags bit 1 (Exult Monster_info::swim): water only
 	bool m_cantBleed = false;          // MONSTERS.DAT byte 12 bit 6 (Exult Monster_info::cant_bleed)
 	bool m_cantYell = false;           // MONSTERS.DAT byte 12 bit 5 (Exult Monster_info::cant_yell)
 	unsigned char m_equipOffset = 0;   // Byte 14: 1-based EQUIP.DAT record (0 = none)
@@ -487,6 +488,26 @@ public:
 	// Play Extinguish-armatureAction once from frame 0, then hold the last frame
 	// (torch 595 / spent sconce 535 after lit→unlit morph).
 	void BeginMeshExtinguishOneShot();
+	// Script-started play of one model clip from its start (Lua
+	// play_model_animation), at the clip's own speed. With holdFrom/holdTo (seconds
+	// into the clip), that span loops until ReleaseMeshHold, then the clip plays on
+	// to its end and holds the last frame. The red moongate (157) rises, shimmers on hold, then sinks. While
+	// this runs, frame scripts leave the shape frame alone (every frame of such a
+	// shape draws the same model), and a frame script stepping frames back
+	// releases the hold, since that is the original's closing animation. A
+	// release goes straight on from the end of the held span.
+	// Returns false when the model has no such clip.
+	bool BeginMeshOneShot(const std::string& anim, float holdFrom = -1.0f, float holdTo = -1.0f);
+	// Go straight to the end of the held span (the moongate's sink starts there).
+	void ReleaseMeshHold()
+	{
+		if (m_meshHolding && m_meshScriptTime < m_meshHoldTo)
+			m_meshScriptTime = m_meshHoldTo;
+		m_meshHolding = false;
+	}
+	bool HasScriptMeshOneShot() const { return m_meshScriptOneShot; }
+	// True until a script-started clip has reached its last frame.
+	bool IsMeshOneShotPlaying() const { return m_meshScriptOneShot && m_meshOneShotPlaying; }
 	void ClearMeshOneShot();
 	// Valid shape-frame count for wrap/clamp (skips empty high frames when possible).
 	int GetShapeAnimFrameCount() const;
@@ -894,6 +915,12 @@ public:
 	int m_meshPoseFrame = 0;
 	bool m_meshOneShotPlaying = false;
 	float m_meshOneShotFrameTimer = 0.0f;
+	// See BeginMeshOneShot.
+	bool m_meshScriptOneShot = false;
+	bool m_meshHolding = false;
+	float m_meshHoldFrom = -1.0f;
+	float m_meshHoldTo = -1.0f;
+	float m_meshScriptTime = 0.0f; // seconds into the clip
 	double m_meshAnimUntil = 0.0;  // See AnimateMeshFor
 	int m_Quality;
 	// Virtue stone (shape 330). Mark writes the Avatar's position onto this object.
@@ -944,6 +971,10 @@ public:
 	// 0 = neutral, 1 = hostile, 2 = party-aligned summon (Swarm insects, etc.)
 	int m_Team;
 	bool m_isFlying = false;
+	// MONSTERS.DAT swim flag (fish, sea serpents): moves only over water.
+	bool m_isSwimming = false;
+	double m_swimNextMoveAt = 0.0;
+	void SwimAbout();
 	// Exult Monster_info::see_invisible (flags byte bit 7). Set in MonsterInit.
 	bool m_canSeeInvisible = false;
 	// Extra billboard/pick lift in world tiles (flying creatures ~waist height).

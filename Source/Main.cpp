@@ -387,7 +387,13 @@ int main(int argv, char** argc)
       g_VitalRNG = make_unique<RNG>();
       g_VitalRNG->SeedRNG(7777);
       g_NonVitalRNG = make_unique<RNG>();
-      g_NonVitalRNG->SeedRNG(int(GetTime() * 1000));
+      // Wall-clock seed, never 0: GetTime() is milliseconds since the window
+      // opened, which can still be 0 here, and a 0 seed leaves the generator
+      // returning 0 forever (every egg roll passing, every pick the same).
+      {
+         unsigned int seed = (unsigned int)time(NULL) ^ (unsigned int)(GetTime() * 1000.0);
+         g_NonVitalRNG->SeedRNG(seed != 0 ? seed : 1u);
+      }
 
       Log("Creating terrain.");
       g_Terrain = make_unique<Terrain>();

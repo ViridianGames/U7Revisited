@@ -108,6 +108,7 @@ void LoadMonsterData()
 
 		md.m_flagsByte = *ptr++;  // Byte 9: Exult Monster_info::flags (fly=bit0, …)
 		md.m_flies = (md.m_flagsByte & 1) != 0;
+		md.m_swims = (md.m_flagsByte & 2) != 0;
 		md.m_unknown0A = *ptr++;  // Byte 10: vulnerable
 		md.m_unknown0B = *ptr++;  // Byte 11: immune
 

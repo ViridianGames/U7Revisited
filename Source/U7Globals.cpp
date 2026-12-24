@@ -142,6 +142,13 @@ std::vector<MonsterData> g_monsterData;   // Loaded from STATIC/MONSTERS.DAT (65
 
 // MONSTERS.DAT walkers created by usecode (shape 154 mage, golems, dragon).
 // They are UNIT_TYPE_OBJECT, not npc.dat, so schedule helpers need this gate.
+bool IsWaterTile(int x, int z)
+{
+	if (z < 0 || z >= (int)g_World.size() || x < 0 || x >= (int)g_World[z].size())
+		return false;
+	return g_objectDataTable[g_World[z][x] & 0x3ff].m_isWater;
+}
+
 bool IsMonsterShape(int shape)
 {
 	if (shape <= 0)
