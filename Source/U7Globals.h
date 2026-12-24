@@ -1187,6 +1187,7 @@ extern float g_firstPersonMouseSensitivity; // radians per pixel for mouselook
 extern bool g_firstPersonMouseLookActive;   // actual cursor lock state for FP mouselook
 extern bool g_firstPersonMouseLookMode;     // true = mouse-look mode, false = free-mouse mode
 void SetFirstPersonMouseLook(bool enabled);
+Vector2 GetWorldPickScreenPosition();
 
 /// FP distance fade: 1 = fully solid, 0 = invisible. Always 1 in third-person.
 float GetFirstPersonViewFade(Vector3 worldPos);

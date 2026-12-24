@@ -2338,8 +2338,68 @@ static bool CanDragInWorld(const U7Object* obj)
 	return shape >= 0 && shape < 1024 && g_isObjectMoveable[shape] != 0;
 }
 
+static void StoreDraggedObjectInAvatarBackpack()
+{
+	if (!IsKeyPressed(KEY_B) || !g_gumpManager || !g_gumpManager->m_draggingObject)
+		return;
+
+	U7Object* object = GetObjectFromID(g_gumpManager->m_draggedObjectId);
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!object || !avatar)
+	{
+		AddConsoleString("Could not store the held item.", RED);
+		return;
+	}
+
+	const auto npcIt = g_NPCData.find(avatar->m_NPCID);
+	const int backpackId = (npcIt != g_NPCData.end() && npcIt->second)
+		? npcIt->second->GetEquippedItem(EquipmentSlot::SLOT_BACKPACK)
+		: -1;
+	U7Object* backpack = backpackId >= 0 ? GetObjectFromID(backpackId) : nullptr;
+	if (!backpack)
+	{
+		AddConsoleString("Avatar has no backpack equipped.", RED);
+		return;
+	}
+
+	std::unordered_set<int> visitedContainers;
+	for (U7Object* container = backpack;
+		container && visitedContainers.insert(container->m_ID).second;
+		container = GetObjectFromID(container->m_containingObjectId))
+	{
+		if (container == object)
+		{
+			AddConsoleString("That would create a circular container.", RED);
+			return;
+		}
+	}
+
+	if (object->GetWeight() > avatar->GetRemainingCarryCapacity())
+	{
+		AddConsoleString("Too heavy!", RED);
+		return;
+	}
+
+	if (!backpack->AddObjectToInventory(object->m_ID))
+	{
+		AddConsoleString("Could not put that item in the Avatar's backpack.", RED);
+		return;
+	}
+
+	if (object->m_shapeData && object->m_shapeData->GetShape() == 641 && object->m_Quality == 253)
+		g_ScriptingSystem->SetFlag(60, 1);
+
+	AddConsoleString("Added " + GetObjectDisplayName(object) + " to the Avatar's backpack.", WHITE);
+	g_SoundSystem->PlaySound(BuildU7SfxPath(74));
+	g_gumpManager->m_draggingObject = false;
+	g_gumpManager->m_draggedObjectId = -1;
+	g_gumpManager->m_sourceGump = nullptr;
+}
+
 void MainState::HandleObjectDrag()
 {
+	StoreDraggedObjectInAvatarBackpack();
+
 	if (!g_InputSystem->IsLButtonDown())
 	{
 		m_dragStart = { 0, 0 };
@@ -4774,7 +4834,7 @@ void MainState::Draw()
 			int seTileX = (int)floorf(g_terrainUnderMousePointer.x);
 			int seTileZ = (int)floorf(g_terrainUnderMousePointer.z);
 			{
-				Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+				Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 				const float denom = ray.direction.y;
 				if (fabsf(denom) > 0.0001f)
 				{
