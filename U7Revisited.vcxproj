@@ -450,6 +450,7 @@
     <ClCompile Include="Source\U7Player.cpp" />
     <ClCompile Include="Source\U7ScriptUtils.cpp" />
     <ClCompile Include="Source\U7Localization.cpp" />
+    <ClCompile Include="Source\U7Voice.cpp" />
     <ClCompile Include="Source\U7SpriteEffects.cpp" />
     <ClCompile Include="Source\U7UsecodeArgs.cpp" />
     <ClCompile Include="Source\WeatherSystem.cpp" />

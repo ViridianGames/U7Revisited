@@ -1,4 +1,5 @@
 #include "Geist/Globals.h"
+#include "U7Localization.h"
 #include "Geist/Engine.h"
 #include "Geist/SoundSystem.h"
 #include "raylib.h"
@@ -42,7 +43,7 @@ void OptionsState::OnEnter()
 
 	// From the title screen there is no game to go back to or leave.
 	if (auto* back = m_Gui->GetElement(GUI_OPTIONS_BACK_TO_GAME_BUTTON).get())
-		back->m_String = m_openedFromTitle ? "Back" : "Back to Game";
+		back->m_String = U7Localization::Tr(m_openedFromTitle ? "Back" : "Back to Game");
 
 	SyncCombatStyleRadios();
 	// F9 can flip the keyhole while playing; show its current state.
@@ -275,7 +276,7 @@ void OptionsState::Update()
 			g_Engine->m_EngineConfig.SetNumber("full_screen", checkbox->GetValue());
 			g_Engine->m_EngineConfig.Save();
 			m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-				"Please restart to change resolution.";
+				U7Localization::Tr("Please restart to change resolution.");
 		}
 
 		if (activeId == GUI_OPTIONS_MUSIC_VOLUME_DOWN_BUTTON)
@@ -296,7 +297,7 @@ void OptionsState::Update()
 				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * m_newDrawScale);
 				g_Engine->m_EngineConfig.Save();
 				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
+					U7Localization::Tr("Please restart to change resolution.");
 			}
 		}
 
@@ -311,7 +312,7 @@ void OptionsState::Update()
 				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * (m_newDrawScale));
 				g_Engine->m_EngineConfig.Save();
 				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
+					U7Localization::Tr("Please restart to change resolution.");
 			}
 		}
 

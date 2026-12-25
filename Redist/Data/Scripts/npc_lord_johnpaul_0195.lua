@@ -34,7 +34,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am Lord John-Paul of Serpent's Hold. Thou art \" .. var_0000 .. \", the Avatar, correct?\"")
+                add_dialogue("\"I am Lord John-Paul of Serpent's Hold. Thou art " .. var_0000 .. ", the Avatar, correct?\"")
                 var_0005 = ask_yes_no()
                 if var_0005 then
                     if get_flag(606) and not get_flag(608) then
@@ -47,7 +47,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
                         add_answer("I am interested")
                     end
                 else
-                    add_dialogue("He looks surprised. \"Forgive me, \" .. var_0001 .. \", I could have sworn... Ah, well, no matter.\"")
+                    add_dialogue("He looks surprised. \"Forgive me, " .. var_0001 .. ", I could have sworn... Ah, well, no matter.\"")
                 end
                 remove_answer("name")
                 add_answer("Serpent's Hold")
@@ -84,7 +84,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
                 end
                 remove_answer("Sir Horffe")
             elseif answer == "Serpent's Hold" then
-                add_dialogue("\"It has changed little since thy last visit, \" .. var_0000 .. \". Of course, all of the people are new.\"")
+                add_dialogue("\"It has changed little since thy last visit, " .. var_0000 .. ". Of course, all of the people are new.\"")
                 add_answer("people")
                 remove_answer("Serpent's Hold")
             elseif answer == "people" then
@@ -105,7 +105,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
                     end
                     set_flag(606, true)
                 else
-                    add_dialogue("\"Oh, yes, I forgot. I am terribly sorry to have disturbed thee twice with this matter. Please excuse my forgetfulness, \" .. var_0000 .. \". The matter is being handled.\"")
+                    add_dialogue("\"Oh, yes, I forgot. I am terribly sorry to have disturbed thee twice with this matter. Please excuse my forgetfulness, " .. var_0000 .. ". The matter is being handled.\"")
                     add_answer("handled?")
                 end
                 remove_answer("I am interested")
@@ -128,7 +128,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
             elseif answer == "Lady Jehanne" then
                 utility_set_party_quest_prop8_1041(100)
                 add_dialogue("He smiles and extends his hand.")
-                add_dialogue("\"Excellent job, \" .. var_0000 .. \". I cannot adequately express my gratitude. I will see that Sir Pendaran is properly reprimanded. I thank thee, \" .. var_0000 .. \".\"")
+                add_dialogue("\"Excellent job, " .. var_0000 .. ". I cannot adequately express my gratitude. I will see that Sir Pendaran is properly reprimanded. I thank thee, " .. var_0000 .. ".\"")
                 if get_flag(610) then
                     add_dialogue("\"Now I must apologize to Sir Horffe!\"")
                     if var_0002 then
@@ -154,7 +154,7 @@ function npc_lord_johnpaul_0195(eventid, objectref)
                 set_flag(610, true)
                 remove_answer("gargoyle blood on fragments")
             elseif answer == "bye" then
-                add_dialogue("\"Carry on, \" .. var_0000 .. \".\"")
+                add_dialogue("\"Carry on, " .. var_0000 .. ".\"")
                 break
             end
         end

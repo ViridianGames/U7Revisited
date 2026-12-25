@@ -46,13 +46,13 @@ function npc_blorn_0208(eventid, objectref)
                     add_dialogue("\"That is good, my friend.\"")
                     add_dialogue("A sudden inspiration seems to flash across his face.")
                     add_dialogue("\"Perhaps thou canst help me. As thou undoubtedly knowest, I was set upon by a cruel gargoyle not too long ago. He nearly took my life!\"")
-                    add_dialogue("\"'Twould be a great honor, \" .. var_0000 .. \", if thou wouldst agree to avenge me! Art thou willing?\"")
+                    add_dialogue("\"'Twould be a great honor, " .. var_0000 .. ", if thou wouldst agree to avenge me! Art thou willing?\"")
                     var_0002 = ask_yes_no()
                     if var_0002 then
-                        add_dialogue("\"I thank thee, \" .. var_0000 .. \", thank thee. But I must warn thee, he is a very violent gargoyle. His name is Lap-Lem, which means `man slayer.' And, do not mention my name, for he hates me more than any other human and would surely attack thee without provocation if my name were to be mentioned.\"")
+                        add_dialogue("\"I thank thee, " .. var_0000 .. ", thank thee. But I must warn thee, he is a very violent gargoyle. His name is Lap-Lem, which means `man slayer.' And, do not mention my name, for he hates me more than any other human and would surely attack thee without provocation if my name were to be mentioned.\"")
                         set_flag(665, true)
                     else
-                        add_dialogue("\"Fine, \" .. var_0000 .. \". Thou art nothing more than a coward.\" He shakes his head.")
+                        add_dialogue("\"Fine, " .. var_0000 .. ". Thou art nothing more than a coward.\" He shakes his head.")
                     end
                     set_flag(640, true)
                 end

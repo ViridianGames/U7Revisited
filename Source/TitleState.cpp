@@ -273,27 +273,31 @@ void TitleState::CreateTitleGUI()
 
 	y += ybreak;
 
-	auto stretchWidth = [](const char* label) -> int
+	auto stretchWidth = [](const std::string& label) -> int
 	{
-		const float textWidth = float(MeasureText(label, g_SmallFont->baseSize));
+		const float textWidth = float(MeasureText(label.c_str(), g_SmallFont->baseSize));
 		return int(g_ActiveButtonL->m_sourceRect.width + textWidth + g_ActiveButtonR->m_sourceRect.width);
 	};
-	const int creditsW = stretchWidth("Credits");
-	const int optionsW = stretchWidth("Options");
-	const int quitW = stretchWidth("Quit");
+	// Size the footer row from the (possibly translated) labels.
+	const std::string creditsLabel = TranslateGuiText("Credits");
+	const std::string optionsLabel = TranslateGuiText("Options");
+	const std::string quitLabel = TranslateGuiText("Quit");
+	const int creditsW = stretchWidth(creditsLabel);
+	const int optionsW = stretchWidth(optionsLabel);
+	const int quitW = stretchWidth(quitLabel);
 	const int footerGap = 8;
 	const int footerW = creditsW + optionsW + quitW + footerGap * 2;
 	int footerX = int((g_Engine->m_RenderWidth - footerW) / 2.0f);
 
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, "Credits",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, creditsLabel,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	footerX += creditsW + footerGap;
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_OPTIONS, footerX, y, optionsW, "Options",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_OPTIONS, footerX, y, optionsW, optionsLabel,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 	footerX += optionsW + footerGap;
-	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_QUIT, footerX, y, quitW, "Quit",
+	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_QUIT, footerX, y, quitW, quitLabel,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM, 0);
 

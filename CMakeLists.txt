@@ -243,6 +243,7 @@ set(SOURCES
     Source/U7Player.cpp
     Source/U7ScriptUtils.cpp
     Source/U7Localization.cpp
+    Source/U7Voice.cpp
     Source/ScriptRenameState.cpp
     Source/WeatherSystem.cpp
 )

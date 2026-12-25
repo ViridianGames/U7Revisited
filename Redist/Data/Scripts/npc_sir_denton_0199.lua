@@ -25,19 +25,19 @@ function npc_sir_denton_0199(eventid, objectref)
             add_dialogue("The man before you seems to stare at you blankly.")
             set_flag(624, true)
         else
-            add_dialogue("\"Hello, \" .. var_0001 .. \",\" says Denton.")
+            add_dialogue("\"Hello, " .. var_0001 .. ",\" says Denton.")
         end
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am Sir Denton, \" .. var_0001 .. \".\"")
+                add_dialogue("\"I am Sir Denton, " .. var_0001 .. ".\"")
                 set_flag(629, true)
                 remove_answer("name")
                 if get_flag(606) and not get_flag(601) and not get_flag(609) then
                     add_answer("help")
                 end
             elseif answer == "job" then
-                add_dialogue("\"I am the tavernkeeper, \" .. var_0001 .. \". I sell refreshment to the citizens of Britannia, most notably, the knights in Serpent's Hold.\"")
+                add_dialogue("\"I am the tavernkeeper, " .. var_0001 .. ". I sell refreshment to the citizens of Britannia, most notably, the knights in Serpent's Hold.\"")
                 add_answer({"knights", "Serpent's Hold", "sell"})
             elseif answer == "knights" then
                 add_dialogue("\"Almost every resident here is a noble warrior. The exceptions would be Lady Jehanne, the provisioner; Lady Tory; Lady Leigh, the healer; and Menion, the trainer. I can also tell thee about all the other residents.\"")
@@ -49,7 +49,7 @@ function npc_sir_denton_0199(eventid, objectref)
                 add_dialogue("\"Serpent's Hold is located at precisely 53 degrees east and 165 degrees south.\"")
                 remove_answer("Serpent's Hold")
             elseif answer == "residents" then
-                add_dialogue("\"Yes, \" .. var_0001 .. \", I can tell thee about the following people: \"")
+                add_dialogue("\"Yes, " .. var_0001 .. ", I can tell thee about the following people: \"")
                 save_answers()
                 add_answer({"Sir Pendaran", "Sir Jordan", "Sir Horffe", "Sir Richter", "Lord John-Paul", "no one"})
             elseif answer == "no one" then
@@ -149,7 +149,7 @@ function npc_sir_denton_0199(eventid, objectref)
                 end
                 remove_answer("Fellowship")
             elseif answer == "help" then
-                add_dialogue("\"Yes, \" .. var_0001 .. \", I can help thee investigate the crime. I believe the best way to begin would be by speaking with Sir Richter, since he is the one who searched the statue after the incident.\"")
+                add_dialogue("\"Yes, " .. var_0001 .. ", I can help thee investigate the crime. I believe the best way to begin would be by speaking with Sir Richter, since he is the one who searched the statue after the incident.\"")
                 remove_answer("help")
             elseif answer == "got fragments" then
                 add_dialogue("\"Perhaps thou shouldst have these stone chips examined by the healer, Lady Leigh.\"")
@@ -161,7 +161,7 @@ function npc_sir_denton_0199(eventid, objectref)
                 add_dialogue("\"That behavior does not seem typical of Sir Horffe. Thou mayest wish to report to Lord John-Paul, but I expect there is more to this. It would be a good idea to visit Lady Tory. She is very good at sensing the feelings of others, and may have learned something by observing the residents after the event.\"")
                 remove_answer("gargoyle blood")
             elseif answer == "bye" then
-                add_dialogue("\"Good day, \" .. var_0001 .. \".\"")
+                add_dialogue("\"Good day, " .. var_0001 .. ".\"")
                 break
             end
         end
