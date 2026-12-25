@@ -3715,7 +3715,7 @@ void BlitWorldWithMeshOutline()
 	DisableAvatarCutaway();
 }
 
-void DrawGameWorldFrame(bool drawObjects)
+void DrawGameWorldFrame(bool drawObjects, bool skyDome)
 {
 	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
 	if (worldToRT)
@@ -3727,7 +3727,7 @@ void DrawGameWorldFrame(bool drawObjects)
 	// FP-only sky fill + high clouds (Weather 07); no-op in third-person.
 	if (g_WeatherSystem)
 	{
-		g_WeatherSystem->DrawSkyLayer(g_camera);
+		g_WeatherSystem->DrawSkyLayer(g_camera, skyDome);
 	}
 	DrawGameWorld(drawObjects);
 	EndMode3D();

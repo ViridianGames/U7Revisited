@@ -1072,7 +1072,7 @@ namespace
 {
 	// World shells. DrawSphere only: an additive rlgl pass in this same spot
 	// left the world framebuffer black.
-	constexpr int kFireworkSlots = 12;
+	constexpr int kFireworkSlots = 24;        // the Patreon parade sends up nine at once
 	constexpr int kFireworkSparks = 160;       // first person uses them all
 	constexpr int kFireworkSparksIso = 110;
 	constexpr int kSparkTrail = 5;             // past positions drawn behind each spark
@@ -1298,7 +1298,7 @@ namespace
 				shell.launched = true;
 				shell.highBurst = g_firstPersonEnabled;
 				shell.apex = shell.highBurst ? 32.0f : FireworkIsoApex();
-				shell.riseTime = shell.highBurst ? 1.6f : std::clamp(shell.apex / 9.0f, 0.9f, 1.4f);
+				shell.riseTime = shell.highBurst ? kFireworkFirstPersonRise : std::clamp(shell.apex / 9.0f, 0.9f, 1.4f);
 				shell.age = 0.0f;
 				const float drift = 0.15f + 0.35f * FireworkRand();
 				const float ang = FireworkRand() * 2.0f * PI;
@@ -1504,8 +1504,9 @@ int GetFireworkLights(FireworkLight* out, int maxLights)
 	return count;
 }
 
-// A shell at a world tile, on the ground there. Release tour finale.
-void SetOffFireworkAt(int x, int z, float fuse, int colorIndex)
+// A shell at a world tile, on the ground there or `height` tiles above it.
+// Release tour finale, Patreon parade finale.
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex, float height)
 {
 	float y = 0.0f;
 	if (g_pathfindingSystem)
@@ -1514,7 +1515,28 @@ void SetOffFireworkAt(int x, int z, float fuse, int colorIndex)
 		if (!heights.empty())
 			y = heights.front();
 	}
-	PlaceFireworkAt(Vector3{ x + 0.5f, y + 0.05f, z + 0.5f }, std::max(0.0f, fuse), colorIndex, false);
+	PlaceFireworkAt(Vector3{ x + 0.5f, y + height + 0.05f, z + 0.5f }, std::max(0.0f, fuse), colorIndex, false);
+}
+
+void UpdateFireworks(float dt)
+{
+	UpdateTestFireworks(dt);
+}
+
+// Light in the air, in front of everything: no depth test, as in MainState::Draw.
+void DrawFireworksOverWorld()
+{
+	BeginWorldMode3D(g_camera);
+	rlDisableDepthTest();
+	DrawTestFireworks();
+	rlEnableDepthTest();
+	EndMode3D();
+}
+
+void ClearFireworks()
+{
+	for (FireworkShell& shell : g_fireworkShells)
+		shell.active = false;
 }
 
 

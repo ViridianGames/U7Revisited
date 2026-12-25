@@ -979,6 +979,9 @@ public:
 	bool m_canSeeInvisible = false;
 	// Extra billboard/pick lift in world tiles (flying creatures ~waist height).
 	float m_drawHeightOffset = 0.0f;
+	// Don't draw the readied weapon in its hand. For the Patreon parade, where
+	// an NPC can wear another's look: the weapon would follow the wrong figure.
+	bool m_hideHeldWeapon = false;
 
 	bool m_GravityFlag;
 	bool m_ExternalForceFlag;

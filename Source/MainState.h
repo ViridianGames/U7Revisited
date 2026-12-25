@@ -624,7 +624,9 @@ private:
 // Set a firework on the ground at the middle of the view (3 second fuse).
 void SetOffFirework();
 // A shell on the ground at world tile x, z. Color -1 takes the next in turn.
-void SetOffFireworkAt(int x, int z, float fuse, int colorIndex);
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex, float height = 0.0f);
+// How long a shell climbs before it bursts, in first person.
+constexpr float kFireworkFirstPersonRise = 1.6f;
 
 // Release tour (see MainState.cpp). While it runs, the party follows and fights
 // by itself, and combat leaves the camera alone.
