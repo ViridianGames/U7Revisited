@@ -1,11 +1,10 @@
 # Patreon parade route: one waypoint per line, "x z" in world tiles.
-# The parade marches in straight lines from point to point, two abreast.
+# The parade marches in straight lines from point to point, two abreast,
+# and rounds the corners. The two lanes are 4 tiles either side of the line,
+# so keep the line in the middle of the road.
 # The first point is where the lead row starts; everyone else lines up
-# behind it along the first leg. North is toward smaller z.
-854 1550    # start, facing north
-854 1258    # turn east
-1014 1258   # turn north
-1014 1096   # turn west
-854 1096    # turn south
-854 1284    # turn west
-840 1284    # into the Royal Theater
+# behind it along the first leg (about 90 tiles). North is toward smaller z.
+892 1096    # start, north of the castle, facing west
+856 1096    # turn south, down the castle's west side
+856 1288    # turn west
+842 1288    # in through the Royal Theater's east doors

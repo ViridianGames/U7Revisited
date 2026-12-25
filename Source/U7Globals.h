@@ -750,6 +750,11 @@ struct FireworkLight
 	float strength = 0.0f;   // 1 at the burst, fading to 0
 };
 int GetFireworkLights(FireworkLight* out, int maxLights);
+// For a state other than MainState that sets off fireworks: advance the shells,
+// draw them (call after the world frame; opens its own 3D pass), remove them all.
+void UpdateFireworks(float dt);
+void DrawFireworksOverWorld();
+void ClearFireworks();
 // The burst sound (Audio/SFX/firework_splash.ogg), for every firework that goes
 // off: the engine's shells and the Fireworks spell's sprite. Slightly varied pitch.
 void PlayFireworkBurstSound(Vector3 worldPos);
@@ -847,7 +852,9 @@ void DrawGameWorld(bool drawObjects = true);
 
 /// Clear + 3D world frame matching MainState (always via g_renderTarget,
 /// then mesh-ID outline composite / blit). No HUD/GUI.
-void DrawGameWorldFrame(bool drawObjects = true);
+/// skyDome: draw the full night-sky hemisphere behind a first-person view, as
+/// MainState does, instead of the menus' camera-facing panel.
+void DrawGameWorldFrame(bool drawObjects = true, bool skyDome = false);
 
 Vector3 GetRadialVector(float partitions, float thispartition);
 

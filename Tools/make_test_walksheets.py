@@ -128,12 +128,48 @@ def load_palette(static):
             for i in range(256)]
 
 
+# Colours 244-254 are see-through in shapes that TFA.DAT marks translucent
+# (ghosts are drawn with nothing else), and ordinary colours in all others.
+# Same values as kU7XformBakeColors in U7Globals.cpp, except that half-clear
+# (128) is 140 here: the engine doesn't draw billboard pixels under half
+# opaque, and smoothing would put some of them just below it.
+XFORM_COLORS = {
+    244: (144, 40, 192, 140),
+    245: (96, 40, 16, 140),
+    246: (100, 108, 116, 192),
+    247: (68, 132, 28, 140),
+    248: (255, 208, 48, 64),
+    249: (28, 52, 255, 140),
+    250: (8, 68, 0, 140),
+    251: (255, 8, 8, 118),
+    252: (255, 244, 248, 140),
+    253: (56, 40, 32, 140),
+    254: (228, 224, 214, 82),
+}
+
+
+# Frames the original art has the wrong way round: (shape, frame) -> the frame
+# to use instead. Facing north, the three-headed hydra only moves its heads when
+# it walks and steps when it bites, so it slides along; facing south it is the
+# other way round, as it should be.
+SWAPPED_FRAMES = {
+    (381, 1): 8, (381, 8): 1,
+    (381, 2): 9, (381, 9): 2,
+}
+
+
 class Shapes:
     def __init__(self, static):
         self.data, self.entries = read_flex(os.path.join(static, "SHAPES.VGA"))
+        self.tfa = open(os.path.join(static, "TFA.DAT"), "rb").read()
+
+    def translucent(self, shape):
+        """The shape's TFA.DAT translucency flag."""
+        return bool(self.tfa[shape * 3 + 2] & 0x80)
 
     def frame(self, shape, frame):
         """Return (width, height, {(x, y): colour index}) or None."""
+        frame = SWAPPED_FRAMES.get((shape, frame), frame)
         d = self.data
         off, length = self.entries[shape]
         if length == 0:
@@ -195,10 +231,11 @@ def frame_image(shapes, palette, shape, frame):
     if fr is None:
         return None
     w, h, px, hot = fr
+    see_through = XFORM_COLORS if shapes.translucent(shape) else {}
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     for (x, y), c in px.items():
         if 0 <= x < w and 0 <= y < h and c != 255:
-            im.putpixel((x, y), palette[c] + (255,))
+            im.putpixel((x, y), see_through.get(c, palette[c] + (255,)))
     return im, (hot[0] + 0.5, hot[1] + 0.5)
 
 

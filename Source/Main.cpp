@@ -201,12 +201,23 @@ int main(int argv, char** argc)
          // leave g_u7GlassShader.id == 0 (which skips the glass pass entirely).
          const std::string glassPath =
             std::string(GetApplicationDirectory()) + "Data/Shaders/u7Glass.fs";
+         // When the file is missing or doesn't compile, LoadShader returns raylib's
+         // default shader, not id 0.
+         auto glassLoadFailed = []()
+         {
+            return g_u7GlassShader.id == 0 || g_u7GlassShader.id == rlGetShaderIdDefault();
+         };
          g_u7GlassShader = LoadShader(NULL, glassPath.c_str());
-         if (g_u7GlassShader.id == 0)
+         if (glassLoadFailed())
             g_u7GlassShader = LoadShader(NULL, "Data/Shaders/u7Glass.fs");
-         g_u7GlassSaturationLoc = GetShaderLocation(g_u7GlassShader, "glassSaturation");
-         g_u7GlassCoverageLoc = GetShaderLocation(g_u7GlassShader, "glassCoverage");
-         g_u7GlassBrightnessLoc = GetShaderLocation(g_u7GlassShader, "glassBrightness");
+         if (glassLoadFailed())
+            g_u7GlassShader = Shader{};
+         else
+         {
+            g_u7GlassSaturationLoc = GetShaderLocation(g_u7GlassShader, "glassSaturation");
+            g_u7GlassCoverageLoc = GetShaderLocation(g_u7GlassShader, "glassCoverage");
+            g_u7GlassBrightnessLoc = GetShaderLocation(g_u7GlassShader, "glassBrightness");
+         }
          if (g_u7GlassShader.id == 0)
             Log("ERROR: Failed to load u7Glass.fs — translucent windows will skip gel pass");
          else

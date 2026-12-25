@@ -1,0 +1,63 @@
+# Names on the Patreon parade's final screen, "Thank you, Patrons!".
+# One name per line, shown as written, in this order (down each column).
+# The text shrinks to fit when there are many. Without this file the marchers'
+# names in patrons.txt are used.
+Adina Kruijssen
+Albin Ekblom
+Andrew
+Andrew Gaul
+Ben Citak
+Bryan Evans
+David Fisher
+David P
+Devin
+Doctor Mint
+Edward Kretchmer
+Eldiran
+Eric E
+FreeManPhil
+Furroy
+Gabi Margadant
+Greg
+Gronkh
+groovington
+Hi, It's Me Again, Bird
+Hoythrixious
+Jicea
+Johnny Mellgren
+Joseph
+Jrd
+Kat
+kevin
+Lora M. & voskat
+Majuular
+Mark Rogotowicz
+Marko Mitschker
+Matt Kimmich
+Mister Fisp
+Mystical One
+Myth
+N P
+Nathan
+Neil the Cave Dweller
+nighthawk
+Norman Roy
+Notpeachtree
+Nozomi 123
+Paul Bettner
+Peter Choi
+Peter Kay
+Pietro Schino
+Polarity Music
+poutchouli
+Roland
+Sam the Jack
+Shokupan
+Sophon Dragon
+The Retro Collective
+Thirith
+Tjaard
+Triscle
+UrAnt
+Vanthium
+Wolfgang Lughofer

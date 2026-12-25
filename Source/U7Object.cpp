@@ -8502,7 +8502,9 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		if (Vector3LengthSqr(away) > 0.0001f)
 			shadowFeet = Vector3Add(shadowFeet, Vector3Scale(Vector3Normalize(away), kUprightShadowBack));
 	}
-	const Vector3 shadowPos = FlatUnderFeetOrigin(shadowFeet, kDropShadowScale, 0.02f);
+	// At the feet, not on the ground: on a stage or upstairs, a shadow down there
+	// makes the figure seem to float.
+	const Vector3 shadowPos = FlatUnderFeetOrigin(shadowFeet, kDropShadowScale, std::max(0.0f, m_Pos.y) + 0.02f);
 	SetMaterialTexture(&g_ResourceManager->GetModel("Models/3dmodels/flat.obj")->GetModel().materials[0], MATERIAL_MAP_DIFFUSE, *g_ResourceManager->GetTexture("Images/dropshadow.png"));
 	Color shadowTint = BLACK;
 	shadowTint.a = static_cast<unsigned char>(std::clamp(
@@ -11943,6 +11945,8 @@ bool U7Object::DrawHeldWeapon(const Texture* body, Vector3 cardCenter, Vector2 c
 	int weaponShape = -1;
 	if (casting)
 		weaponShape = (m_castingShape > 0 && m_castingShape < 1024) ? m_castingShape : 859;
+	else if (m_hideHeldWeapon)
+		return false;
 	else if (U7Object* weapon = GetEquippedWeapon(this))
 		weaponShape = weapon->m_ObjectType;
 	if (weaponShape < 0 || weaponShape >= 1024)
