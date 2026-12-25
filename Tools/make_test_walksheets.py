@@ -128,12 +128,48 @@ def load_palette(static):
             for i in range(256)]
 
 
+# Colours 244-254 are see-through in shapes that TFA.DAT marks translucent
+# (ghosts are drawn with nothing else), and ordinary colours in all others.
+# Same values as kU7XformBakeColors in U7Globals.cpp, except that half-clear
+# (128) is 140 here: the engine doesn't draw billboard pixels under half
+# opaque, and smoothing would put some of them just below it.
+XFORM_COLORS = {
+    244: (144, 40, 192, 140),
+    245: (96, 40, 16, 140),
+    246: (100, 108, 116, 192),
+    247: (68, 132, 28, 140),
+    248: (255, 208, 48, 64),
+    249: (28, 52, 255, 140),
+    250: (8, 68, 0, 140),
+    251: (255, 8, 8, 118),
+    252: (255, 244, 248, 140),
+    253: (56, 40, 32, 140),
+    254: (228, 224, 214, 82),
+}
+
+
+# Frames the original art has the wrong way round: (shape, frame) -> the frame
+# to use instead. Facing north, the three-headed hydra only moves its heads when
+# it walks and steps when it bites, so it slides along; facing south it is the
+# other way round, as it should be.
+SWAPPED_FRAMES = {
+    (381, 1): 8, (381, 8): 1,
+    (381, 2): 9, (381, 9): 2,
+}
+
+
 class Shapes:
     def __init__(self, static):
         self.data, self.entries = read_flex(os.path.join(static, "SHAPES.VGA"))
+        self.tfa = open(os.path.join(static, "TFA.DAT"), "rb").read()
+
+    def translucent(self, shape):
+        """The shape's TFA.DAT translucency flag."""
+        return bool(self.tfa[shape * 3 + 2] & 0x80)
 
     def frame(self, shape, frame):
         """Return (width, height, {(x, y): colour index}) or None."""
+        frame = SWAPPED_FRAMES.get((shape, frame), frame)
         d = self.data
         off, length = self.entries[shape]
         if length == 0:
@@ -195,10 +231,11 @@ def frame_image(shapes, palette, shape, frame):
     if fr is None:
         return None
     w, h, px, hot = fr
+    see_through = XFORM_COLORS if shapes.translucent(shape) else {}
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     for (x, y), c in px.items():
         if 0 <= x < w and 0 <= y < h and c != 255:
-            im.putpixel((x, y), palette[c] + (255,))
+            im.putpixel((x, y), see_through.get(c, palette[c] + (255,)))
     return im, (hot[0] + 0.5, hot[1] + 0.5)
 
 
@@ -305,8 +342,10 @@ def sheet_stem(name, limit=16):
     return out.rstrip("_")
 
 
-def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
-    """cells[row][col] = (image, hotspot) or None: each pose turned upright."""
+def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN,
+                fallback_turn=DEFAULT_TURN):
+    """cells[row][col] = (image, hotspot) or None: each pose turned upright.
+    A pose with no frame of its own shows the standing frame at fallback_turn."""
     cells = []
     for base, mirrored in ROWS:
         row = []
@@ -320,7 +359,7 @@ def build_cells(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
                 # No frame of its own for this pose: it shows the standing
                 # frame, which takes the standing turn.
                 own = frame_image(shapes, palette, shape, base + pose) is not None
-                pair = turn if own else DEFAULT_TURN
+                pair = turn if own else fallback_turn
                 t = pair[0] if base == 0 else pair[1]
                 im, hot = tilt(im, (hx, hy), mirrored, scale, t)
                 im, hot = widen(im, hot, width)
@@ -348,6 +387,13 @@ def cell_hot(col, row, x, y, got):
 
 
 def make_action_sheet(shapes, palette, shape, scale, width, poses, turn=DEFAULT_TURN):
+    if shape in FLYERS:
+        # Untouched art, lined up on the hotspot so the body holds still
+        # while the wings beat.
+        cells = build_cells(shapes, palette, shape, scale, width, poses,
+                            turn=(0, 0), fallback_turn=(0, 0))
+        pairs = [[None if g is None else (g[0], g[1]) for g in row] for row in cells]
+        return layout_hotspot(pairs, poses), []
     """An action other than walking (and a four-legged creature's walk too).
     The feet stay planted, so every frame sits on the cell bottom (the ground
     in game) and lines up on its feet sideways; the first frame of each row is
@@ -402,6 +448,8 @@ def layout_planted(cells, poses):
 
 
 def make_sheet(shapes, palette, shape, scale, width):
+    if shape in FLYERS:
+        return make_action_sheet(shapes, palette, shape, scale, width, FLYERS[shape])
     if shape in QUADRUPEDS:
         # Lined up on the hotspot like the creature's other strips.
         return make_action_sheet(shapes, palette, shape, scale, width, WALK_POSES)
@@ -523,6 +571,25 @@ QUADRUPEDS = {
 }
 
 
+# Flying creatures. U7 draws them wings out across the screen, so their frames
+# are used untouched: the 45-degree turn that stands a person up tips the wings
+# onto a diagonal, and the animals' flip stands them on end. Value: the walk
+# strip's frames, their wingbeat (the engine also plays it while hovering).
+# Their strike is frames 7 to 9 (FLYER_ACTIONS); poses they have no frame for
+# (sitting, kneeling, ...) show the first flap frame.
+FLYERS = {
+    493: [0, 1, 2, 1],   # bat
+    494: [0, 1, 2, 1],   # bee
+    661: [0, 1, 2, 3],   # mongbat
+    716: [0, 1, 2, 3],   # bird
+}
+FLYER_ACTIONS = {
+    "attack1h": [7, 8, 9, 8],
+    "attack2h": [7, 8, 9, 8],
+    "shoot": [7, 9],
+}
+
+
 def build_two_way_cells(shapes, palette, shape, scale, width, poses):
     """cells[row][col] for a four-legged creature: only its east and west
     facings, drawn upright and untouched as the original game draws them. The
@@ -608,7 +675,7 @@ def type_stems(npcs, names):
     several shapes share a name ("peasant_319", "peasant_452"). The Avatar has
     its own sheets."""
     shapes = sorted({n["shape"] for n in npcs if n["name"] and n["shape"] not in (721, 989)}
-                    | set(MONSTER_TYPES) | QUADRUPEDS)
+                    | set(MONSTER_TYPES) | QUADRUPEDS | set(FLYERS))
     by_name = {}
     for sh in shapes:
         by_name.setdefault(sheet_stem(names.get(sh, ""), limit=0), []).append(sh)
@@ -670,6 +737,8 @@ def write_sheets(shapes, palette, stem, shape, label, args):
     strip_hots = [walk_hots]
     if not args.walk_only:
         for suffix, poses in ACTIONS.items():
+            if shape in FLYERS:
+                poses = FLYER_ACTIONS.get(suffix, [0] * len(poses))
             act, act_hots = make_action_sheet(shapes, palette, shape, args.scale, args.widen, poses,
                                               turn=SHAPE_TURN.get((shape, suffix), TURN.get(suffix, DEFAULT_TURN)))
             if act is None:
@@ -693,6 +762,9 @@ def main():
     ap.add_argument("--npc", type=int, action="append", default=[],
                     help="make a sheet for this one NPC id instead (named after the NPC; "
                          "the engine prefers it over the NPC's type sheet)")
+    ap.add_argument("--shape", type=int, action="append", default=[],
+                    help="make the type sheet for this one shape (into Types/) and add it "
+                         "to Types/types.txt, leaving the other sheets as they are")
     ap.add_argument("--scale", type=int, default=4,
                     help="whole-number pixel scale (default 4). The engine draws sheets at a "
                          "fixed kSheetPixelsPerTile, tuned for 4; change both together")
@@ -718,6 +790,31 @@ def main():
     # One sheet set per character type, and types.txt telling the engine which
     # shape uses which. NPC ids past 278 in npc.dat are unused junk entries.
     names = shape_names(args.data)
+
+    if args.shape:
+        types_dir = os.path.join(args.out, "Types")
+        os.makedirs(types_dir, exist_ok=True)
+        types_path = os.path.join(types_dir, "types.txt")
+        header, entries = [], {}
+        if os.path.exists(types_path):
+            for line in open(types_path):
+                parts = line.split()
+                if line.startswith("#") or len(parts) < 2:
+                    header.append(line)
+                else:
+                    entries[int(parts[0])] = parts[1]
+        args.out = types_dir
+        for sh in args.shape:
+            stem = sheet_stem(names.get(sh, ""), limit=0) or "shape"
+            if stem in entries.values() and entries.get(sh) != stem:
+                stem = "%s_%d" % (stem, sh)
+            if write_sheets(shapes, palette, stem, sh, names.get(sh, ""), args):
+                entries[sh] = stem
+        with open(types_path, "w") as f:
+            f.writelines(header)
+            for sh, stem in sorted(entries.items()):
+                f.write("%d %s\n" % (sh, stem))
+        return
     live = [n for n in npcs if n["id"] < 279]
     stems = type_stems(live, names)
     # Type sheets live in Types/ so a type name can never be mistaken for an

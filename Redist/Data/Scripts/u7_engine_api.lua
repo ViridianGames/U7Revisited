@@ -921,6 +921,26 @@ function npc_frame(npc_id, frame) end
 ---@param frame integer The animation frame
 function set_model_animation_frame(object_id, anim, frame) end
 
+---Plays one clip of an object's model once from its start, at its authored
+---speed, then holds its last frame. Frame scripts on the object leave its shape
+---frame alone while this runs, and a frame script stepping frames back releases
+---the hold (the original's moongate closing). Shapes drawn as sprites return false.
+---@param object_id integer The object ID
+---@param anim? string Clip name (default "idle")
+---@param hold_from? number Seconds into the clip where a held loop starts
+---@param hold_to? number Seconds into the clip where the loop goes back to hold_from
+---@return boolean started False if the object's model has no such clip
+function play_model_animation(object_id, anim, hold_from, hold_to) end
+
+---Ends the hold of play_model_animation; the clip goes on from hold_to to its end.
+---@param object_id integer The object ID
+function release_model_animation(object_id) end
+
+---True until a play_model_animation clip has reached its last frame (held counts).
+---@param object_id integer The object ID
+---@return boolean playing
+function is_model_animation_playing(object_id) end
+
 -- ============================================================================
 -- UTILITY
 -- ============================================================================
@@ -995,6 +1015,15 @@ function get_distance(obj1, obj2) end
 ---@param tile_z integer|nil Target tile Z (south). Omit to aim at to_obj.
 ---@return integer direction Direction (0-7, where 0=North, clockwise)
 function find_direction(from_obj, to_obj, tile_z) end
+
+---The direction (0-7, 0 = north, clockwise) of a tile from an object, judged by
+---how it looks on screen: each direction gets an even 45 degree fan of the
+---screen whatever the camera's turn and tilt. For picking a direction by click.
+---@param from_obj integer Source object ID
+---@param tile_x number Target X
+---@param tile_z number Target Z (south)
+---@return integer direction Direction (0-7, where 0=North, clockwise)
+function find_screen_direction(from_obj, tile_x, tile_z) end
 
 ---[Exult 0x0087] Gets the direction from an object
 ---@param object_id integer The object ID
@@ -1087,7 +1116,7 @@ function get_container(object_id) end
 ---[Exult 0x0088] Gets an item flag value
 ---@param object_id integer The object to query
 ---@param flag_id integer Flag ID to check
----@return integer value The flag value (0 or 1)
+---@return boolean set True when the flag is set
 function get_item_flag(object_id, flag_id) end
 
 ---[Exult 0x0089] Sets an item flag
@@ -1231,6 +1260,12 @@ function sit_down(npc_id, chair_id) end
 ---@param npc_id integer NPC to modify
 ---@param schedule integer Schedule type (3=Talk, 11=Loiter, …)
 function set_schedule_type(npc_id, schedule) end
+
+---Run an NPC's own usecode with the proximity event (0), where most NPCs keep
+---their barks. Dialogue calls made during it are ignored. The engine already
+---runs it now and then for every NPC near the Avatar.
+---@param npc_id integer NPC id
+function npc_proximity_usecode(npc_id) end
 
 ---Start NPC interaction (same as double-click). event 1 opens conversation.
 ---@param npc_id integer NPC id

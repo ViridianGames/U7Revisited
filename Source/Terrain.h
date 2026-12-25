@@ -8,8 +8,9 @@
 #include <cstdint>
 
 // Visible ground patch size in world tiles (centered on camera).
-// Third-person stays at 100; first-person uses 256 (±128) to match
-// g_firstPersonDrawRange. Arrays/RT are sized to the max.
+// Third-person is at least 100 and grows with the view when zoomed out;
+// first-person uses 256 (±128) to match g_firstPersonDrawRange. Arrays/RT
+// are sized to the max.
 constexpr int kTerrainPatchThirdPerson = 100;
 constexpr int kTerrainPatchFirstPerson = 256;
 constexpr int kTerrainPatchMax = kTerrainPatchFirstPerson;

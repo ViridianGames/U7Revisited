@@ -10,7 +10,7 @@ function utility_npc_in_party_no_status_1015(npc_id)
     if not is_near_object(0, obj, 16) then
         return false
     end
-    if get_item_flag(obj, 0) == 1 then
+    if get_item_flag(obj, 0) then
         return false
     end
     return true

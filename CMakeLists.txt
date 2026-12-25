@@ -202,6 +202,7 @@ set(SOURCES
     Source/Ghost/GhostWindow.cpp
 
     Source/AskState.cpp
+    Source/InitialSetupState.cpp
     Source/CombatMode.cpp
     Source/CombatState.cpp
     Source/ConversationState.cpp

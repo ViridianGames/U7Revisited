@@ -100,22 +100,13 @@ local function destroy_tracked(id)
     end
 end
 
-local function spot_near(obj_id, shape_hint)
+-- A tile next to a prop for what it makes: east (+x) unless told otherwise.
+local function spot_near(obj_id, ox, oz)
     local pos = get_object_position(obj_id)
     if not pos then
         return nil
     end
-    -- The thread goes just south of the wheel, as in the original, where the
-    -- camera sees it.
-    local offsets = {
-        {0, 1}, {1, 0}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1},
-    }
-    for i = 1, #offsets do
-        local ox, oz = offsets[i][1], offsets[i][2]
-        local sx, sy, sz = pos.x + ox, pos.y, pos.z + oz
-        return sx, sy, sz
-    end
-    return pos.x + 1, pos.y, pos.z
+    return pos.x + (ox or 1), pos.y, pos.z + (oz or 0)
 end
 
 -- Run the spinning wheel or loom for a while (Exult Object_animate). Their
@@ -258,7 +249,9 @@ function activity_sew(npc_id)
                 -- The thread comes off the wheel while she is still seated,
                 -- and sits there a moment before she gets up for it, so it
                 -- can be seen.
-                local sx, sy, sz = spot_near(wheel)
+                -- The thread goes just south of the wheel, as in the
+                -- original, where the camera sees it.
+                local sx, sy, sz = spot_near(wheel, 0, 1)
                 if sx then
                     spindle = place_object_at(SPINDLE, math.random(0, 9), sx, sy, sz, QUAL_OURS)
                 end

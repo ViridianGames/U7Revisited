@@ -30,8 +30,7 @@ function npc_chantu_0017(eventid, objectref)
                 add_dialogue("\"'Tis a sad state for Britannia when events such as these happen. Christopher was a good man. I hope that the villain is caught.\"")
                 remove_answer("murder")
             elseif var_0002 == "services" then
-                add_dialogue("\"CALL GENERIC HEALER SCRIPT\"")
-                --utility_healer_services_0864(400, 50, 30) --- Guess: Performs healing, curing, or resurrection
+                utility_healer_services_0864(400, 50, 30)
             elseif var_0002 == "Fellowship" then
                 add_dialogue("The healer frowns. \"The Fellowship does not appreciate the efforts of healers in Britannia. Although they do admirable things,")
                 add_dialogue("The Fellowship is short-sighted when evaluating the need for healers. They believe that our work can be done through their so-called 'Triad of Inner Strength'.\"")

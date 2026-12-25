@@ -29,7 +29,7 @@ function utility_earthquake_0989(eventid, objectref)
     halt_scheduled(objectref)
 
     local avatar = get_npc_name(356)
-    local skip_poses = avatar and get_item_flag(avatar, 10) == 1
+    local skip_poses = avatar and get_item_flag(avatar, 10)
     if not skip_poses then
         -- Exult order: (objectref, shape, distance, mask). Shape 359 means any.
         -- The old order (8, 40, 359, objectref) was read as shape 40 near NPC 8.

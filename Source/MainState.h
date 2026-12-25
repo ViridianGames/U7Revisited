@@ -123,6 +123,9 @@ public:
 	void StartTileSelectionMode(float preferredY);
 
 	void Bark(U7Object* object, const std::string& text, float duration = 1.5f);
+	// Runs each nearby NPC's proximity usecode now and then, whatever it is doing.
+	void UpdateNpcProximityBarks();
+	std::unordered_map<int, double> m_npcProximityNextTime;
 	void ClearBarks();
 
 	// Single-click object info (name / weight / volume [/ combat]) shown left of the party UI.
@@ -467,6 +470,8 @@ public:
 	// Combat mode (peace/sword) — runs inside MainState; no PushState.
 	void EnterCombatMode();
 	void LeaveCombatMode();
+	// The player ending combat (C, the peace button): also holds off automatic re-entry.
+	void LeaveCombatModeByPlayer();
 	void UpdateCombatMode();
 	// Writes session.combat and session.projectiles. Does not touch the camera block.
 	void WriteSessionCombat(nlohmann::ordered_json& session) const;
@@ -619,7 +624,9 @@ private:
 // Set a firework on the ground at the middle of the view (3 second fuse).
 void SetOffFirework();
 // A shell on the ground at world tile x, z. Color -1 takes the next in turn.
-void SetOffFireworkAt(int x, int z, float fuse, int colorIndex);
+void SetOffFireworkAt(int x, int z, float fuse, int colorIndex, float height = 0.0f);
+// How long a shell climbs before it bursts, in first person.
+constexpr float kFireworkFirstPersonRise = 1.6f;
 
 // Release tour (see MainState.cpp). While it runs, the party follows and fights
 // by itself, and combat leaves the camera alone.

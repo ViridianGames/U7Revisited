@@ -1,0 +1,184 @@
+// Test harness driver, linked only into the test build (see README.md).
+//
+// The link wraps raylib's clock and EndDrawing (-Wl,--wrap=...), so the game
+// runs on a fixed 60 fps clock no matter how fast the machine draws. That makes
+// runs repeatable and lets a slow headless run produce smooth stills or video.
+//
+// T_Tick is called every frame from MainState's release-tour update (a hook the
+// patch script adds). After T_WAIT frames it starts the "release tour", which
+// in the test run folder is the scene script being tested.
+
+#include "raylib.h"
+#include "rlgl.h"
+#include "U7Globals.h"
+#include "U7Object.h"
+#include "U7Player.h"
+#include "PathfindingSystem.h"
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+static long g_frame = 0;
+static long g_started = -1;
+static bool g_sceneRunning = false;
+static FILE* g_filmPipe = nullptr;
+
+static int EnvInt(const char* name, int fallback)
+{
+	const char* s = getenv(name);
+	return s ? atoi(s) : fallback;
+}
+
+static std::string OutDir()
+{
+	const char* s = getenv("T_OUT");
+	return s ? s : "shots";
+}
+
+extern "C" double __wrap_GetTime()
+{
+	return g_frame / 60.0;
+}
+
+extern "C" float __wrap_GetFrameTime()
+{
+	return 1.0f / 60.0f;
+}
+
+extern "C" void __wrap_SetTargetFPS(int)
+{
+}
+
+extern "C" void __real_EndDrawing();
+
+// One line on stderr: where the Avatar is and who is in the party.
+static void LogState(const char* tag)
+{
+	if (!g_Player || !g_Player->GetAvatarObject())
+		return;
+	const Vector3 p = g_Player->GetAvatarObject()->m_Pos;
+	fprintf(stderr, "TOUR %s avatar %.1f %.1f party", tag, p.x, p.z);
+	for (int id : g_Player->GetPartyMemberIds())
+		fprintf(stderr, " %d", id);
+	fprintf(stderr, " combat %d\n", (int)g_isCombatMode);
+}
+
+// T_DUMP=1: write every object and the walkable map to T_OUT, then quit.
+static void DumpWorld()
+{
+	const std::string dir = OutDir();
+	FILE* f = fopen((dir + "/objects.csv").c_str(), "w");
+	if (f)
+	{
+		for (auto& p : g_objectList)
+		{
+			U7Object* o = p.second.get();
+			if (!o)
+				continue;
+			fprintf(f, "%d,%d,%d,%.1f,%.1f,%.1f,%d,%d,%s\n", p.first, o->m_ObjectType, o->m_Frame,
+				o->m_Pos.x, o->m_Pos.y, o->m_Pos.z, (int)o->m_UnitType, o->m_NPCID, o->m_name.c_str());
+		}
+		fclose(f);
+	}
+	// 3072 x 3072 bytes: 0 walkable, 254 blocked, 255 under a dungeon ceiling.
+	f = fopen((dir + "/walkable.bin").c_str(), "wb");
+	if (f)
+	{
+		for (int z = 0; z < 3072; z++)
+		{
+			for (int x = 0; x < 3072; x++)
+			{
+				if (g_pathfindingSystem->GetDungeonCeilingAt(x, z) >= 0)
+					fputc(255, f);
+				else
+					fputc(g_pathfindingSystem->IsPositionWalkable(x, z, 0.f) ? 0 : 254, f);
+			}
+		}
+		fclose(f);
+	}
+}
+
+void T_Tick(bool running, void (*start)())
+{
+	static int n = 0;
+	++n;
+	const int wait = EnvInt("T_WAIT", 60);
+	if (n == wait && g_started < 0)
+	{
+		if (getenv("T_DUMP"))
+		{
+			DumpWorld();
+			exit(0);
+		}
+		LogState("start");
+		g_started = g_frame;
+		start();
+		g_sceneRunning = true;
+		fprintf(stderr, "TOUR start frame %ld\n", g_frame);
+		return;
+	}
+	// The scene finished: quit, unless T_STAY asks to keep going until T_TO.
+	if (g_sceneRunning && !running && n > wait + 2 && !getenv("T_STAY"))
+	{
+		LogState("end");
+		fprintf(stderr, "TOUR end %.1f s\n", (g_frame - g_started) / 60.0);
+		if (g_filmPipe)
+			pclose(g_filmPipe);
+		exit(0);
+	}
+}
+
+// Every drawn frame: take a still every T_EVERY frames, or feed a video, between
+// T_FROM and T_TO seconds after the scene starts. Quit after T_TO.
+extern "C" void __wrap_EndDrawing()
+{
+	if (g_started < 0 && getenv("T_FROM_BOOT") && g_frame > 0)
+		g_started = g_frame;
+
+	if (g_started >= 0)
+	{
+		const long f = g_frame - g_started;
+		const double t = f / 60.0;
+		static const int every = EnvInt("T_EVERY", 120);
+		static const long from = EnvInt("T_FROM", 0) * 60L;
+		static const long to = EnvInt("T_TO", 99999) * 60L;
+		const char* film = getenv("T_FILM");
+
+		if (f >= from && f <= to)
+		{
+			if (film && f % 2 == 0)
+			{
+				// 30 fps video through ffmpeg.
+				rlDrawRenderBatchActive();
+				Image im = LoadImageFromScreen();
+				if (!g_filmPipe)
+				{
+					char cmd[1024];
+					snprintf(cmd, sizeof(cmd),
+						"ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - "
+						"-c:v libx264 -crf 20 -preset veryfast -pix_fmt yuv420p \"%s\"",
+						im.width, im.height, film);
+					g_filmPipe = popen(cmd, "w");
+				}
+				if (g_filmPipe)
+					fwrite(im.data, 4, im.width * im.height, g_filmPipe);
+				UnloadImage(im);
+			}
+			if (!film && (f - from) % every == 0)
+			{
+				rlDrawRenderBatchActive();
+				Image im = LoadImageFromScreen();
+				ExportImage(im, TextFormat("%s/%06.1f.png", OutDir().c_str(), t));
+				UnloadImage(im);
+			}
+		}
+		if (f > to)
+		{
+			if (g_filmPipe)
+				pclose(g_filmPipe);
+			exit(0);
+		}
+	}
+	__real_EndDrawing();
+	++g_frame;
+}

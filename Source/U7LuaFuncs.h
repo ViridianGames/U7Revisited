@@ -13,4 +13,8 @@
 
 void RegisterAllLuaFunctions();
 
+// Runs an NPC's own usecode with the proximity event (0), where NPCs keep
+// their barks. Dialogue calls are ignored while it runs. False if it didn't run.
+bool RunNpcProximityUsecode(int npc_id);
+
 #endif

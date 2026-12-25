@@ -43,6 +43,12 @@ using namespace std;
 // Exult keeps a stack; we track the most recent object id (sufficient for BG scripts).
 static int g_lastCreatedObjectId = -1;
 
+// True while an NPC's usecode runs for its proximity event (event 0) from
+// npc_proximity_usecode. Those calls only bark. The decompiled scripts often
+// put the goodbye line in that branch, and a dialogue call outside a
+// conversation would queue up for the next one, so dialogue is ignored here.
+static bool g_inProximityUsecode = false;
+
 static void SetLastCreatedObjectId(int object_id)
 {
     g_lastCreatedObjectId = object_id;
@@ -210,6 +216,8 @@ static string ApplyCapitalizeMarks(const char* text)
 
 static int LuaAddDialogue(lua_State *L)
 {
+    if (g_inProximityUsecode)
+        return 0;
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
@@ -234,6 +242,8 @@ static int LuaAddDialogue(lua_State *L)
 
 static int LuaStartConversation(lua_State *L)
 {
+    if (g_inProximityUsecode)
+        return 0;
     DebugPrint ("LUA: start_conversation called");
     string func_name = g_ScriptingSystem->GetFuncNameFromCo(L);
     g_ConversationState->SetLuaFunction(func_name);
@@ -245,6 +255,8 @@ static int LuaStartConversation(lua_State *L)
 // Opcode 0003
 static int LuaSecondSpeaker(lua_State *L)
 {
+    if (g_inProximityUsecode)
+        return 0;
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
@@ -279,6 +291,8 @@ return 0;
 // Adds a list of answers to the conversation system. The list can just be one answer.
 static int LuaAddAnswers(lua_State *L)
 {
+    if (g_inProximityUsecode)
+        return 0;
     if (!g_ConversationState)
     {
         return luaL_error(L, "ConversationState not initialized");
@@ -559,6 +573,11 @@ static int LuaCmps(lua_State *L)
 // Opcode 000B
 static int LuaAskYesNo(lua_State *L)
 {
+    if (g_inProximityUsecode)
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
@@ -619,6 +638,11 @@ static int LuaSelectPartyMemberByName(lua_State *L)
 // All elements in the table are treated as answer choices
 static int LuaAskAnswer(lua_State *L)
 {
+    if (g_inProximityUsecode)
+    {
+        lua_pushstring(L, "");
+        return 1;
+    }
     if (!g_ConversationState)
     {
         return luaL_error(L, "ConversationState not initialized");
@@ -669,6 +693,11 @@ static int LuaAskAnswer(lua_State *L)
 
 static int LuaAskMultipleChoice(lua_State *L)
 {
+    if (g_inProximityUsecode)
+    {
+        lua_pushstring(L, "");
+        return 1;
+    }
     if (!g_ConversationState)
     {
         return luaL_error(L, "ConversationState not initialized");
@@ -777,6 +806,11 @@ static int LuaGetPurchaseOption(lua_State *L)
 // Pops up a modal dialog allowing the player to enter a number with a slider.
 static int LuaAskNumber(lua_State *L)
 {
+    if (g_inProximityUsecode)
+    {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
     if (!g_ConversationState)
     {
         return luaL_error(L, "ConversationState not initialized");
@@ -1448,14 +1482,35 @@ static int LuaGetTimeMinute(lua_State *L)
 }
 
 // Opcode 0040
+// The ported scripts often pass an NPC number (12, or usecode's -12) or the
+// Avatar's 356 where an object id is expected. Objects with ids below 256 are
+// scenery on the map's west edge, never a script's target, so numbers in that
+// range are taken as NPCs. 0 stays 0: in usecode it means no object.
+static int ResolveScriptObjectRef(int ref)
+{
+    int npcRef = ref;
+    if (npcRef == 356 || npcRef == -356)
+        npcRef = 0;
+    else if (npcRef == 0 || npcRef <= -256 || npcRef >= 256)
+        return ref;
+    auto it = g_NPCData.find(npcRef < 0 ? -npcRef : npcRef);
+    if (it == g_NPCData.end() || !it->second)
+        return ref;
+    return it->second->m_objectID;
+}
+
 static int LuaBark(lua_State *L)
 {
     int objectref = luaL_checkinteger(L, 1);
     const char *text = luaL_checkstring(L, 2);
     if (g_LuaDebug) NPCDebugPrint("LUA: bark called with object " + to_string(objectref) + " text: " + string(text));
-    if (g_StateMachine->GetCurrentState() == STATE_MAINSTATE)
+
+    // NPC numbers and 356 name NPCs and the Avatar (ResolveScriptObjectRef).
+    U7Object* target = GetObjectFromID(ResolveScriptObjectRef(objectref));
+
+    if (target && g_StateMachine->GetCurrentState() == STATE_MAINSTATE)
     {
-        dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE))->Bark(GetObjectFromID(objectref), text);
+        dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE))->Bark(target, text);
     }
     return 0;
 }
@@ -3010,6 +3065,8 @@ static int LuaPurchaseObject(lua_State *L)
 
 static int LuaSwitchTalkTo(lua_State *L)
 {
+    if (g_inProximityUsecode)
+        return 0;
     if (!g_ConversationState) {
         return luaL_error(L, "ConversationState not initialized");
     }
@@ -3266,6 +3323,40 @@ static int LuaSetModelAnimationFrame(lua_State *L)
     return 0;
 }
 
+// play_model_animation(object, clip [, holdFrom, holdTo]) -> true if started.
+// Plays one clip of the object's model once from its start, at its authored
+// speed, then holds the last frame. With holdFrom/holdTo (seconds into the clip)
+// that span loops until release_model_animation, then the clip plays on to its
+// end.
+static int LuaPlayModelAnimation(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    const std::string anim = luaL_optstring(L, 2, "idle");
+    const float holdFrom = (float)luaL_optnumber(L, 3, -1.0);
+    const float holdTo = (float)luaL_optnumber(L, 4, -1.0);
+    lua_pushboolean(L, object && object->BeginMeshOneShot(anim, holdFrom, holdTo));
+    return 1;
+}
+
+// release_model_animation(object): end the hold; the clip goes on from the end
+// of the held span to its own end.
+static int LuaReleaseModelAnimation(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    if (object)
+        object->ReleaseMeshHold();
+    return 0;
+}
+
+// is_model_animation_playing(object): true until a play_model_animation clip
+// has reached its last frame (a held clip counts as playing).
+static int LuaIsModelAnimationPlaying(lua_State *L)
+{
+    U7Object* object = GetObjectFromID((int)luaL_checkinteger(L, 1));
+    lua_pushboolean(L, object && object->IsMeshOneShotPlaying());
+    return 1;
+}
+
 // NPC from npc.dat first. A world object only if set_schedule_type armed it.
 static U7Object* ResolveScheduleActor(int id)
 {
@@ -3411,8 +3502,11 @@ static int LuaFindNearest(lua_State *L)
         if (candidate_id == object_id)
             return;
 
-        // Check if shape matches (or shape == -1 for any object)
-        if (shape != -1 && candidate->m_ObjectType != shape)
+        // Check if shape matches (or shape == -1 for any object). A dead NPC or
+        // monster stays its own object, drawn as remains; the original found
+        // bodies by their remains shape (healers look for 400 and 414).
+        if (shape != -1 && candidate->m_ObjectType != shape
+            && GetRemainsShapeForDeadObject(candidate) != shape)
             return;
 
         // Calculate distance squared (Chebyshev-ish, but using actual distance for better accuracy)
@@ -3581,6 +3675,83 @@ static int DirectionFromDelta(float dx, float dz)
     if (direction < 0)
         direction += 8;
     return direction;
+}
+
+// find_screen_direction(fromId, tileX, tileZ): the world direction (0 = north,
+// clockwise) of a click, judged on screen. The camera's turn and tilt crowd
+// some directions' lines together on screen (with the isometric view N, NE and
+// E all point right, 30 degrees apart, while SE points straight down), so
+// find_direction's even world wedges look very narrow there. Instead each
+// direction gets an even 45 degree fan of the screen, in the same order,
+// turned to sit as close as it can to where the directions' lines really
+// point. For picking by click (the Orb of the Moons).
+static int LuaFindScreenDirection(lua_State *L)
+{
+    int from_obj_id = (int)lua_tointeger(L, 1);
+    if (g_objectList.find(from_obj_id) == g_objectList.end() || !lua_isnumber(L, 2) || !lua_isnumber(L, 3))
+    {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    const Vector3 from = g_objectList[from_obj_id]->GetPos();
+    const float tx = (float)lua_tonumber(L, 2);
+    const float tz = (float)lua_tonumber(L, 3);
+
+    const Vector2 s0 = GetWorldToScreen(from, g_camera);
+    const Vector2 s1 = GetWorldToScreen(Vector3{ tx, from.y, tz }, g_camera);
+    const float cx = s1.x - s0.x;
+    const float cy = s1.y - s0.y;
+    if (cx * cx + cy * cy < 1.0f)
+    {
+        lua_pushinteger(L, DirectionFromDelta(tx - from.x, tz - from.z));
+        return 1;
+    }
+
+    // Screen angle of each direction's line out from the object.
+    float lineAngle[8];
+    for (int dir = 0; dir < 8; ++dir)
+    {
+        // Direction 0 is north (-z), then clockwise in 45 degree steps.
+        const float a = (float)dir * (PI / 4.0f);
+        const Vector3 step = { from.x + sinf(a) * 4.0f, from.y, from.z - cosf(a) * 4.0f };
+        const Vector2 sd = GetWorldToScreen(step, g_camera);
+        lineAngle[dir] = atan2f(sd.y - s0.y, sd.x - s0.x);
+    }
+
+    // Fans go round the screen the same way the lines do (clockwise unless the
+    // view is mirrored). Their turn is the circular mean of each line's
+    // offset from an even 45 degree step.
+    const float sweep = PI / 4.0f;
+    float bestBase = 0.0f;
+    float bestSign = 1.0f;
+    float bestFit = -1.0f;
+    for (float sign : { 1.0f, -1.0f })
+    {
+        float sx = 0.0f;
+        float sy = 0.0f;
+        for (int dir = 0; dir < 8; ++dir)
+        {
+            const float off = lineAngle[dir] - sign * sweep * (float)dir;
+            sx += cosf(off);
+            sy += sinf(off);
+        }
+        const float fit = sqrtf(sx * sx + sy * sy);
+        if (fit > bestFit)
+        {
+            bestFit = fit;
+            bestBase = atan2f(sy, sx);
+            bestSign = sign;
+        }
+    }
+
+    float rel = (atan2f(cy, cx) - bestBase) * bestSign;
+    rel = fmodf(rel + sweep * 0.5f, 2.0f * PI);
+    if (rel < 0.0f)
+        rel += 2.0f * PI;
+    const int dir = ((int)(rel / sweep)) % 8;
+    lua_pushinteger(L, dir);
+    return 1;
 }
 
 // 0x001A | find_direction
@@ -4869,28 +5040,32 @@ static int LuaReduceHealth(lua_State *L)
 // 0x0088 | get_item_flag
 static int LuaGetItemFlag(lua_State *L)
 {
-    int object_id = (int)lua_tointeger(L, 1);
+    // NPC numbers and 356 name NPCs and the Avatar (ResolveScriptObjectRef).
+    int object_id = ResolveScriptObjectRef((int)lua_tointeger(L, 1));
     int flag_id = (int)lua_tointeger(L, 2);
 
+    // A boolean, as usecode means it: the scripts test it with if/not, and a
+    // number would always be true in Lua (0 included).
     if (g_objectList.find(object_id) == g_objectList.end())
     {
-        lua_pushinteger(L, 0);
+        lua_pushboolean(L, 0);
         return 1;
     }
 
     U7Object* obj = g_objectList[object_id].get();
 
     // Check if the bit is set (1 << flag_id creates a mask for that bit)
-    int flag_value = (obj->m_flags & (1 << flag_id)) ? 1 : 0;
+    const bool flag_set = (obj->m_flags & (1 << flag_id)) != 0;
 
-    lua_pushinteger(L, flag_value);
+    lua_pushboolean(L, flag_set ? 1 : 0);
     return 1;
 }
 
 // 0x0089 | set_item_flag
 static int LuaSetItemFlag(lua_State *L)
 {
-    int object_id = (int)lua_tointeger(L, 1);
+    // NPC numbers and 356 name NPCs and the Avatar (ResolveScriptObjectRef).
+    int object_id = ResolveScriptObjectRef((int)lua_tointeger(L, 1));
     int flag_id = (int)lua_tointeger(L, 2);
 
     if (g_objectList.find(object_id) == g_objectList.end())
@@ -4941,7 +5116,8 @@ static int LuaSetItemFlag(lua_State *L)
 // 0x008A | clear_item_flag
 static int LuaClearItemFlag(lua_State *L)
 {
-    int object_id = (int)lua_tointeger(L, 1);
+    // NPC numbers and 356 name NPCs and the Avatar (ResolveScriptObjectRef).
+    int object_id = ResolveScriptObjectRef((int)lua_tointeger(L, 1));
     int flag_id = (int)lua_tointeger(L, 2);
 
     if (g_objectList.find(object_id) == g_objectList.end())
@@ -5184,20 +5360,41 @@ static int LuaKillNPC(lua_State *L)
 }
 
 // 0x0051 | resurrect
+// resurrect(body) — the body is what find_nearest(…, 400 or 414, …) returned,
+// or an NPC number (356/-356 Avatar, N or -N). Returns true if they live again.
+// Only people come back; a monster's remains stay where they are.
 static int LuaResurrect(lua_State *L)
 {
-    int npc_id = (int)lua_tointeger(L, 1);
+    const int arg = (int)lua_tointeger(L, 1);
 
-    if (g_NPCData.find(npc_id) != g_NPCData.end() && g_NPCData[npc_id])
+    U7Object* obj = GetObjectFromID(arg);
+    if (!obj || obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC || !obj->IsDeathStatus())
     {
-        U7Object* obj = GetObjectFromID(g_NPCData[npc_id]->m_objectID);
-        if (obj)
-            obj->ResurrectFromDeath();
-        else
-            g_NPCData[npc_id]->status &= ~kNpcDatStatusDead;
+        obj = nullptr;
+        int npc_id = arg < 0 ? -arg : arg;
+        if (npc_id == 356)
+            npc_id = 0;
+        if (g_NPCData.find(npc_id) != g_NPCData.end() && g_NPCData[npc_id])
+        {
+            obj = GetObjectFromID(g_NPCData[npc_id]->m_objectID);
+            if (!obj)
+            {
+                const bool wasDead = (g_NPCData[npc_id]->status & kNpcDatStatusDead) != 0;
+                g_NPCData[npc_id]->status &= ~kNpcDatStatusDead;
+                lua_pushboolean(L, wasDead ? 1 : 0);
+                return 1;
+            }
+        }
     }
 
-    return 0;
+    bool revived = false;
+    if (obj && obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && obj->IsDeathStatus())
+    {
+        obj->ResurrectFromDeath();
+        revived = !obj->IsDeathStatus();
+    }
+    lua_pushboolean(L, revived ? 1 : 0);
+    return 1;
 }
 
 // 0x0047 | summon([unknown_bool,] shape) — spawn a monster of the given SHAPES shape
@@ -5372,6 +5569,12 @@ static int LuaSetScheduleType(lua_State *L)
             npc->m_isSchedulePath = false;
             npc->m_isMoving = false;
             npc->m_followingSchedule = true;
+            // Exult: a usecode-set activity lasts until the next schedule change.
+            // Count the current slot as applied, or the slot's own activity would
+            // replace this one on the next update (right after start_npc_schedule,
+            // or while the NPC was still walking to the slot's spot).
+            npc->m_lastSchedule = (int)g_scheduleTime;
+            npc->m_pendingScheduleTime = -1;
             npc->ClearPendingUsecode();
             npc->HaltUsecodeScript(false);
         }
@@ -5405,6 +5608,45 @@ static int LuaSetScheduleType(lua_State *L)
 }
 
 // npc_interact(npc_id [, event=1]) — same as double-clicking the NPC (starts conversation).
+// Run an NPC's own usecode with the proximity event (0), where NPCs keep their
+// barks. MainState::UpdateNpcProximityBarks calls this for NPCs near the
+// Avatar. Dialogue calls are ignored for the duration (see g_inProximityUsecode).
+bool RunNpcProximityUsecode(int npc_id)
+{
+    if (npc_id < 0 && npc_id > -256)
+        npc_id = -npc_id;
+    if (npc_id <= 0 || g_inProximityUsecode)
+        return false;
+    if (g_ConversationState && g_StateMachine &&
+        g_StateMachine->GetCurrentState() == STATE_CONVERSATIONSTATE)
+        return false;
+
+    auto it = g_NPCData.find(npc_id);
+    if (it == g_NPCData.end() || !it->second)
+        return false;
+    auto objIt = g_objectList.find(it->second->m_objectID);
+    if (objIt == g_objectList.end() || !objIt->second)
+        return false;
+    U7Object* npc = objIt->second.get();
+    if (npc->IsDeathStatus() || !npc->m_hasConversationTree)
+        return false;
+
+    const std::string scriptName = FindNPCScriptByID(npc_id);
+    if (scriptName.empty())
+        return false;
+
+    g_inProximityUsecode = true;
+    g_ScriptingSystem->CallScript(scriptName, { 0, npc_id });
+    g_inProximityUsecode = false;
+    return true;
+}
+
+static int LuaNpcProximityUsecode(lua_State *L)
+{
+    RunNpcProximityUsecode((int)luaL_checkinteger(L, 1));
+    return 0;
+}
+
 static int LuaNpcInteract(lua_State *L)
 {
     int npc_id = (int)luaL_checkinteger(L, 1);
@@ -8357,6 +8599,9 @@ void RegisterAllLuaFunctions()
 
     g_ScriptingSystem->RegisterScriptFunction( "npc_frame", LuaSetNPCFrame);
     g_ScriptingSystem->RegisterScriptFunction( "set_model_animation_frame", LuaSetModelAnimationFrame);
+    g_ScriptingSystem->RegisterScriptFunction( "play_model_animation", LuaPlayModelAnimation);
+    g_ScriptingSystem->RegisterScriptFunction( "release_model_animation", LuaReleaseModelAnimation);
+    g_ScriptingSystem->RegisterScriptFunction( "is_model_animation_playing", LuaIsModelAnimationPlaying);
     g_ScriptingSystem->RegisterScriptFunction( "animate_object", LuaAnimateObject);
 
     g_ScriptingSystem->RegisterScriptFunction( "set_object_visibility", LuaSetObjectVisibility);
@@ -8370,6 +8615,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "get_cont_items", LuaGetContainerObjects); // Exult name
     g_ScriptingSystem->RegisterScriptFunction( "get_distance", LuaGetDistanceBetween);
     g_ScriptingSystem->RegisterScriptFunction( "find_direction", LuaFindDirectionBetween);
+    g_ScriptingSystem->RegisterScriptFunction( "find_screen_direction", LuaFindScreenDirection);
     g_ScriptingSystem->RegisterScriptFunction( "direction_from", LuaDirectionFrom);
     g_ScriptingSystem->RegisterScriptFunction( "count_objects", LuaCountObjects);
     g_ScriptingSystem->RegisterScriptFunction( "find_nearby_avatar", LuaFindNearbyAvatar);
@@ -8419,6 +8665,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "lie_down", LuaLieDown);
     g_ScriptingSystem->RegisterScriptFunction( "set_schedule_type", LuaSetScheduleType);
     g_ScriptingSystem->RegisterScriptFunction( "npc_interact", LuaNpcInteract);
+    g_ScriptingSystem->RegisterScriptFunction( "npc_proximity_usecode", LuaNpcProximityUsecode);
     g_ScriptingSystem->RegisterScriptFunction( "face_npc", LuaFaceNpc);
     g_ScriptingSystem->RegisterScriptFunction( "set_npc_facing", LuaSetNpcFacing);
     g_ScriptingSystem->RegisterScriptFunction( "get_npc_object_id", LuaGetNpcObjectId);

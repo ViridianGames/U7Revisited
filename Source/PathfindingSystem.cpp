@@ -699,6 +699,16 @@ bool PathfindingSystem::ValidateMove(U7Object* agent, const Vector3& desiredPos,
 	if (destX < 0 || destX >= 3072 || destZ < 0 || destZ >= 3072)
 		return reject("out of bounds dest=(" + std::to_string(destX) + "," + std::to_string(destZ) + ")");
 
+	// Swimmers (fish, sea serpents) move only over water and stay at its
+	// surface: in Exult anything but water blocks them.
+	if (agent->m_isSwimming)
+	{
+		if (!IsWaterTile(destX, destZ))
+			return reject("swimmer: not water");
+		outDestH = agent->m_Pos.y;
+		return accept();
+	}
+
 	// Source height (feet)
 	float srcH = agent->m_Pos.y;
 

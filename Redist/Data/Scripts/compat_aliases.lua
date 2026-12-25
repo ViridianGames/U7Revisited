@@ -598,8 +598,10 @@ end
 function get_object_status(id)
     -- Often mis-decompiles; try item flag 0 as a weak stand-in.
     if type(id) == "number" then
+        -- Kept a number: get_item_flag is a boolean now, and callers of this
+        -- stand-in sometimes pass the result on as an object id.
         local ok, v = pcall(get_item_flag, id, 0)
-        if ok then return v end
+        if ok then return v and 1 or 0 end
     end
     return 0
 end

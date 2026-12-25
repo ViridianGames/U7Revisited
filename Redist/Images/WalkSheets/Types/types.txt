@@ -61,6 +61,8 @@
 489 spark
 490 jaana
 492 alligator
+493 bat
+494 bee
 495 cat
 496 dog
 500 cow
@@ -79,7 +81,9 @@
 533 troll_533
 534 wisp
 537 wolf
+661 mongbat
 706 scorpion
+716 bird
 720 guard_720
 727 horse
 753 stone_harpie

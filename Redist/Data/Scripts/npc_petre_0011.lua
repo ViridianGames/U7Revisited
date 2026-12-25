@@ -6,7 +6,6 @@ function npc_petre_0011(eventid, objectref)
         if eventid == 0 then
             utility_npc_random_bark_1070(-11)
         end
-        add_dialogue("\"Goodbye,\" the man sniffs.")
         return
     end
 
@@ -29,7 +28,7 @@ function npc_petre_0011(eventid, objectref)
         if var_0004 then
             add_dialogue("Petre bows before you. \"" .. var_0000 .. ".\"")
             set_flag(75, true)
-            --set_schedule_type(11, -11)
+            set_schedule_type(11, 11) -- 0x40B: loiter until the next schedule change
         else
             add_dialogue("Petre looks confused. \"Thou shouldst not make fun of me!\" He turns away.")
             set_flag(75, true)
@@ -113,6 +112,7 @@ function npc_petre_0011(eventid, objectref)
             remove_answer("Spark")
         elseif answer == "bye" then
             clear_answers()
+            add_dialogue("\"Goodbye,\" the man sniffs.")
             break
         end
     end

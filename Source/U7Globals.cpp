@@ -63,6 +63,14 @@ std::string BuildU7SfxPath(int soundId)
 	return path;
 }
 
+void PlayFireworkBurstSound(Vector3 worldPos)
+{
+	if (!g_SoundSystem)
+		return;
+	const float pitch = 0.94f + 0.12f * (GetRandomValue(0, 1000) / 1000.0f);
+	g_SoundSystem->PlaySoundAtPosition("Audio/SFX/firework_splash.ogg", worldPos, -1.0f, pitch);
+}
+
 std::string BuildU7VoicePath(int voiceId)
 {
 	char path[128];
@@ -135,6 +143,13 @@ std::vector<MonsterData> g_monsterData;   // Loaded from STATIC/MONSTERS.DAT (65
 
 // MONSTERS.DAT walkers created by usecode (shape 154 mage, golems, dragon).
 // They are UNIT_TYPE_OBJECT, not npc.dat, so schedule helpers need this gate.
+bool IsWaterTile(int x, int z)
+{
+	if (z < 0 || z >= (int)g_World.size() || x < 0 || x >= (int)g_World[z].size())
+		return false;
+	return g_objectDataTable[g_World[z][x] & 0x3ff].m_isWater;
+}
+
 bool IsMonsterShape(int shape)
 {
 	if (shape <= 0)
@@ -528,6 +543,22 @@ void ApplyObjectDrawVisibility(U7Object* object, float heightCutoff, int buildin
 			{
 				object->m_Visible = false;
 			}
+		}
+	}
+
+	// Outside a dungeon, the people and creatures inside it aren't drawn: tall
+	// ones would poke up through the flat mountain-top roof.
+	if (!g_dungeonViewActive && object->m_Visible && g_pathfindingSystem
+		&& (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC
+			|| object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER))
+	{
+		const int ox = static_cast<int>(std::floor(object->m_Pos.x));
+		const int oz = static_cast<int>(std::floor(object->m_Pos.z));
+		if (g_pathfindingSystem->IsDungeonTile(ox, oz))
+		{
+			const int ceilLift = g_pathfindingSystem->GetDungeonCeilingAt(ox, oz);
+			if (ceilLift < 0 || object->m_Pos.y < static_cast<float>(ceilLift))
+				object->m_Visible = false;
 		}
 	}
 }
@@ -2444,6 +2475,18 @@ static bool ComputeCameraViewAabb(float& minX, float& maxX, float& minZ, float& 
 	return true;
 }
 
+float GetCameraViewReachTiles()
+{
+	float minX = 0.0f;
+	float maxX = 0.0f;
+	float minZ = 0.0f;
+	float maxZ = 0.0f;
+	ComputeCameraViewAabb(minX, maxX, minZ, maxZ);
+	const float cx = g_camera.target.x;
+	const float cz = g_camera.target.z;
+	return std::max({ std::fabs(minX - cx), std::fabs(maxX - cx), std::fabs(minZ - cz), std::fabs(maxZ - cz) });
+}
+
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ)
 {
 	auto toChunk = [](float world) -> int {
@@ -2805,7 +2848,7 @@ void UpdateSortedVisibleObjects()
 	}
 
 	// Pick cell under mouse pointer
-	Ray ray = GetMouseRay(GetMousePosition(), g_camera);
+	Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
 	float pickx = 0.0f;
 	float picky = 0.0f;
 
@@ -3673,7 +3716,7 @@ void BlitWorldWithMeshOutline()
 	DisableAvatarCutaway();
 }
 
-void DrawGameWorldFrame(bool drawObjects)
+void DrawGameWorldFrame(bool drawObjects, bool skyDome)
 {
 	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
 	if (worldToRT)
@@ -3685,7 +3728,7 @@ void DrawGameWorldFrame(bool drawObjects)
 	// FP-only sky fill + high clouds (Weather 07); no-op in third-person.
 	if (g_WeatherSystem)
 	{
-		g_WeatherSystem->DrawSkyLayer(g_camera);
+		g_WeatherSystem->DrawSkyLayer(g_camera, skyDome);
 	}
 	DrawGameWorld(drawObjects);
 	EndMode3D();
@@ -8319,6 +8362,14 @@ void SetFirstPersonMouseLook(bool enabled)
 		HideCursor();
 		g_firstPersonMouseLookActive = false;
 	}
+}
+
+Vector2 GetWorldPickScreenPosition()
+{
+	if (g_firstPersonMouseLookActive)
+		return { GetScreenWidth() * 0.5f, GetScreenHeight() * 0.5f };
+
+	return GetMousePosition();
 }
 
 // -----------------------------------------------------------------------------

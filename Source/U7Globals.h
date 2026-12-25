@@ -190,6 +190,7 @@ enum GameStates
 	STATE_PATREONPARADESTATE,
 	STATE_OBJECTFINDERSTATE,
 	STATE_OBJECTEDITORSTATE,
+	STATE_INITIALSETUPSTATE,
 	STATE_LASTSTATE
 };
 
@@ -397,6 +398,11 @@ struct ObjectData
 	bool m_isTranslucent;
 	char m_shapeType;
 
+	//  From ready.dat: bit 0 marks a monster's spell or innate attack (dragon
+	//  breath, a mage's bolts). These live in the inventory as items but are
+	//  deleted at death instead of going to the body (Exult Actor::die).
+	bool m_isSpell = false;
+
 	//  From text.flx
 	std::string m_name;
 
@@ -559,6 +565,8 @@ extern std::vector<MonsterData> g_monsterData;   // Base stats for all 65 monste
 
 // True if shape has a MONSTERS.DAT record (walkers spawned by usecode: mage, golem, dragon).
 bool IsMonsterShape(int shape);
+// True when the terrain at the tile is water (the terrain shape's TFA water bit).
+bool IsWaterTile(int x, int z);
 
 // Per-shape "can pick up / drag into inventory" (not the same as UnitType).
 // Doors and other fixtures are often 0 here but still UNIT_TYPE_OBJECT if usable.
@@ -742,10 +750,21 @@ struct FireworkLight
 	float strength = 0.0f;   // 1 at the burst, fading to 0
 };
 int GetFireworkLights(FireworkLight* out, int maxLights);
+// For a state other than MainState that sets off fireworks: advance the shells,
+// draw them (call after the world frame; opens its own 3D pass), remove them all.
+void UpdateFireworks(float dt);
+void DrawFireworksOverWorld();
+void ClearFireworks();
+// The burst sound (Audio/SFX/firework_splash.ogg), for every firework that goes
+// off: the engine's shells and the Fireworks spell's sprite. Slightly varied pitch.
+void PlayFireworkBurstSound(Vector3 worldPos);
 
 /// Inclusive chunk range currently covered by the camera frustum (ground + tall-object pad).
 /// Used by object visibility; falls back to a distance-based radius if unprojection fails.
 void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int& outMaxCZ);
+// Farthest the view reaches from the look-at point along x or z, in tiles,
+// counting tall things (up to 16 lifts) at the screen edges.
+float GetCameraViewReachTiles();
 
 /// Ground XZ is inside the camera view, grown by a quarter of that view's width.
 /// Exult street maintenance uses the same enlarge on the screen tile rect.
@@ -833,7 +852,9 @@ void DrawGameWorld(bool drawObjects = true);
 
 /// Clear + 3D world frame matching MainState (always via g_renderTarget,
 /// then mesh-ID outline composite / blit). No HUD/GUI.
-void DrawGameWorldFrame(bool drawObjects = true);
+/// skyDome: draw the full night-sky hemisphere behind a first-person view, as
+/// MainState does, instead of the menus' camera-facing panel.
+void DrawGameWorldFrame(bool drawObjects = true, bool skyDome = false);
 
 Vector3 GetRadialVector(float partitions, float thispartition);
 
@@ -1173,6 +1194,7 @@ extern float g_firstPersonMouseSensitivity; // radians per pixel for mouselook
 extern bool g_firstPersonMouseLookActive;   // actual cursor lock state for FP mouselook
 extern bool g_firstPersonMouseLookMode;     // true = mouse-look mode, false = free-mouse mode
 void SetFirstPersonMouseLook(bool enabled);
+Vector2 GetWorldPickScreenPosition();
 
 /// FP distance fade: 1 = fully solid, 0 = invisible. Always 1 in third-person.
 float GetFirstPersonViewFade(Vector3 worldPos);
