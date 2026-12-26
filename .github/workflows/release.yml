@@ -1,0 +1,174 @@
+# Packs the game and publishes it on GitHub Releases, where a website can link
+# to the newest version with an address that never changes:
+#   https://github.com/ViridianGames/U7Revisited/releases/latest/download/U7Revisited.zip
+#
+# Start it by hand: Actions tab > Release > Run workflow, and type a version.
+#
+# It doesn't build anything. It packs Redist/ as it is on master, with the
+# executables the three build actions committed there, and it first checks that
+# all three succeeded for the newest source, so an old executable can't go out.
+# That is also why a version tag doesn't start it: a tag pushed together with
+# the source would point at a commit from before the new executables.
+# The release makes the tag itself.
+#
+# Ultima VII's own data (Redist/Data/U7) isn't in git, so it can't be packed.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, such as 0.4.0"
+        required: true
+        type: string
+      notes:
+        description: "What's new (optional)"
+        required: false
+        type: string
+      draft:
+        description: "Draft: only you can see it until you press Publish on the Releases page"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    name: Pack and publish
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)+([.-][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::\"$VERSION\" isn't a version such as 0.4.0"
+            exit 1
+          fi
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::There is already a release v$version. Use a new number, or delete that release first."
+            exit 1
+          fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 100
+
+      - name: Check that the executables are up to date
+        run: |
+          set -euo pipefail
+
+          # The newest commit that isn't a build action's own, and the build
+          # commits on top of it. A build of any of these has the newest source.
+          commits=""
+          source=""
+          while read -r sha author; do
+            commits="$commits $sha"
+            if [ "$author" != "github-actions[bot]" ]; then
+              source="$sha"
+              break
+            fi
+          done < <(git log --first-parent --format='%H %an')
+          if [ -z "$source" ]; then
+            echo "::error::No source commit found in the last 100 commits"
+            exit 1
+          fi
+          echo "Newest source: $(git log -1 --format='%h %s' "$source")"
+
+          ok=true
+          for build in windows macos linux; do
+            # Newest first: result and address of this build's last run.
+            read -r result url < <(
+              gh api "repos/$GH_REPO/actions/workflows/$build-build.yml/runs?branch=master&per_page=50" \
+                --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion // .status) \(.html_url)"' |
+              awk -v commits="$commits" 'index(commits, $1) && !done { print $2, $3; done = 1 }'
+            ) || true
+            case "${result:-none}" in
+              success) echo "$build: up to date" ;;
+              none)
+                echo "::error::The $build build hasn't run for the newest source. Run it from the Actions tab, then try again."
+                ok=false ;;
+              queued|in_progress|waiting|pending|requested)
+                echo "::error::The $build build is still running. Try again when it is done: $url"
+                ok=false ;;
+              *)
+                echo "::error::The $build build ended with \"$result\", so its executable is old. Open it and press Re-run jobs, then try again: $url"
+                ok=false ;;
+            esac
+            result=""
+          done
+          $ok
+
+          # A build may have committed its executable since the checkout.
+          git fetch --depth=100 origin master
+          if [ "$(git log --first-parent --format='%H %an' FETCH_HEAD | grep -vm1 'github-actions\[bot\]$' | cut -d' ' -f1)" != "$source" ]; then
+            echo "::error::master got new commits just now. Try again when they are built."
+            exit 1
+          fi
+          git checkout --quiet --detach FETCH_HEAD
+
+      - name: Pack Redist
+        run: |
+          set -euo pipefail
+          # Everything players need. Not the debug build, the GUI editor, or
+          # files only used while working on the game.
+          git archive --format=zip -9 --prefix=U7Revisited/ \
+            --add-file=LICENSE --add-file=README.md \
+            -o U7Revisited.zip HEAD:Redist -- . \
+            ':(exclude)u7revisited_debug' \
+            ':(exclude)Ghost.exe' \
+            ':(exclude)Data/usecode.dis' \
+            ':(exclude)tour_telemetry.txt' \
+            ':(exclude)trinsic_script_audit.*'
+
+          unzip -Z1 U7Revisited.zip > files.txt
+          for f in U7Revisited.exe U7RevisitedMac u7revisited Data/engine.cfg Data/U7/U7.txt LICENSE; do
+            grep -qxF "U7Revisited/$f" files.txt || { echo "::error::$f is missing from the archive"; exit 1; }
+          done
+          if grep '^U7Revisited/Data/U7/.' files.txt | grep -qvxF 'U7Revisited/Data/U7/U7.txt'; then
+            echo "::error::The archive has original Ultima VII data in it"
+            exit 1
+          fi
+          ls -lh U7Revisited.zip
+
+      - name: Publish
+        env:
+          NOTES: ${{ inputs.notes }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          {
+            if [ -n "$NOTES" ]; then
+              printf '%s\n\n' "$NOTES"
+            fi
+            cat <<'EOF'
+          **To play:** you need your own copy of the original Ultima VII: The Black Gate (the GOG and Steam versions work). Unpack the archive and start the game for your system. The first time, it asks where your copy is and sets itself up.
+
+          - Windows: `U7Revisited.exe`
+          - Linux: `u7revisited`
+          - Mac (Apple Silicon): `U7RevisitedMac`. It isn't signed, so the first time run `xattr -cr .` in the unpacked folder.
+          EOF
+          } > notes.md
+
+          gh release create "$TAG" U7Revisited.zip \
+            --title "Ultima VII: Revisited ${TAG#v}" \
+            --target "$(git rev-parse HEAD)" \
+            --notes-file notes.md \
+            --draft="$DRAFT"
+          echo "Done: https://github.com/$GH_REPO/releases" >> "$GITHUB_STEP_SUMMARY"

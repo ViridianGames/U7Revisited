@@ -126,6 +126,16 @@ jobs:
           fi
 
           git commit -m "Update Redist/u7revisited and u7revisited_debug [skip ci]"
-          git pull --rebase --autostash origin master
-          git push origin HEAD:master
-          echo "Pushed Linux Redist binaries to master."
+          # The three builds often finish within seconds of each other. When another
+          # one pushes first, this push is refused, so catch up and try again.
+          for attempt in 1 2 3 4 5 6; do
+            if git pull --rebase --autostash origin master && git push origin HEAD:master; then
+              echo "Pushed Linux Redist binaries to master."
+              exit 0
+            fi
+            git rebase --abort 2> /dev/null || true
+            echo "Push $attempt didn't go through; trying again."
+            sleep $((attempt * 3 + RANDOM % 5))
+          done
+          echo "::error::Couldn't push Linux Redist binaries to master."
+          exit 1

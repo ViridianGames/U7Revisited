@@ -102,21 +102,29 @@ jobs:
           retention-days: 14
 
       - name: Commit Redist/U7Revisited.exe to master
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add -- "Redist/U7Revisited.exe"
-          $porcelain = git status --porcelain -- "Redist/U7Revisited.exe"
-          if (-not $porcelain) {
-            Write-Host "Redist/U7Revisited.exe unchanged; nothing to commit."
+          git add -- Redist/U7Revisited.exe
+          if git diff --cached --quiet -- Redist/U7Revisited.exe; then
+            echo "Redist/U7Revisited.exe unchanged; nothing to commit."
             exit 0
-          }
+          fi
 
           git commit -m "Update Redist/U7Revisited.exe [skip ci]"
-          # Retry once if master moved while we built.
-          git pull --rebase --autostash origin master
-          git push origin HEAD:master
-          Write-Host "Pushed Redist/U7Revisited.exe to master."
+          # The three builds often finish within seconds of each other. When another
+          # one pushes first, this push is refused, so catch up and try again.
+          for attempt in 1 2 3 4 5 6; do
+            if git pull --rebase --autostash origin master && git push origin HEAD:master; then
+              echo "Pushed Redist/U7Revisited.exe to master."
+              exit 0
+            fi
+            git rebase --abort 2> /dev/null || true
+            echo "Push $attempt didn't go through; trying again."
+            sleep $((attempt * 3 + RANDOM % 5))
+          done
+          echo "::error::Couldn't push Redist/U7Revisited.exe to master."
+          exit 1
