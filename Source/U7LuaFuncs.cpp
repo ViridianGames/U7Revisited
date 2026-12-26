@@ -5804,31 +5804,23 @@ static int LuaGetDeadParty(lua_State *L)
 {
     lua_newtable(L);
 
-    if (!g_Player)
-    {
+    U7Object* ref = GetObjectFromID((int)lua_tointeger(L, 1));
+    if (!ref)
         return 1;  // Return empty table
-    }
 
-    std::vector<int>& party_ids = g_Player->GetPartyMemberIds();
+    // The dead leave the party list; ApplyDeath marks them so they can return.
+    // Exult counts bodies within 50 tiles.
+    constexpr float kMaxTiles = 50.0f;
     int table_index = 1;
-
-    // Check each party member for dead status
-    for (int party_member_id : party_ids)
+    for (const auto& [npc_id, npc] : g_NPCData)
     {
-        if (g_objectList.find(party_member_id) == g_objectList.end())
+        U7Object* body = npc ? GetObjectFromID(npc->m_objectID) : nullptr;
+        if (!body || !body->IsDeathStatus() || (body->m_flags & kObjFlagInParty) == 0)
             continue;
-
-        U7Object* party_member = g_objectList[party_member_id].get();
-        if (party_member->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC || !party_member->m_NPCData)
+        if (std::max(fabsf(body->m_Pos.x - ref->m_Pos.x), fabsf(body->m_Pos.z - ref->m_Pos.z)) >= kMaxTiles)
             continue;
-
-        if (party_member->IsDeathStatus())
-        {
-            lua_pushinteger(L, table_index);
-            lua_pushinteger(L, party_member_id);
-            lua_settable(L, -3);
-            table_index++;
-        }
+        lua_pushinteger(L, npc->m_objectID);
+        lua_rawseti(L, -2, table_index++);
     }
 
     return 1;
@@ -7204,7 +7196,9 @@ static int LuaStopTime(lua_State *L)
 // 0x0073 | restart_game
 static int LuaRestartGame(lua_State *L)
 {
-    // Game restart not implemented - would reload from start
+    // Back to the title screen, with the world as a new game starts it.
+    if (g_mainState)
+        g_mainState->m_restartRequested = true;
     return 0;
 }
 
@@ -7380,6 +7374,65 @@ static int LuaTeleportParty(lua_State *L)
     const float z = static_cast<float>(luaL_checknumber(L, 3));
     TeleportPartyToPosition(floorf(x) + 0.5f, lift, floorf(z) + 0.5f);
     return 0;
+}
+
+// place_npc(npc_id, x, lift, z, direction): stand an NPC on a tile at once,
+// stopping whatever walk, script or schedule activity they were busy with.
+// The camera goes with the Avatar.
+static int LuaPlaceNpc(lua_State *L)
+{
+    const int npc_id = ResolveNpcNumber((int)luaL_checkinteger(L, 1));
+    const float x = floorf((float)luaL_checknumber(L, 2)) + 0.5f;
+    const float lift = (float)luaL_checknumber(L, 3);
+    const float z = floorf((float)luaL_checknumber(L, 4)) + 0.5f;
+    const int direction = (int)luaL_optinteger(L, 5, 4);
+
+    auto it = g_NPCData.find(npc_id);
+    U7Object* npc = (it != g_NPCData.end() && it->second) ? GetObjectFromID(it->second->m_objectID) : nullptr;
+    if (!npc)
+        return 0;
+
+    if (it->second->m_lastActivity >= 0)
+    {
+        g_ScriptingSystem->CleanupCoroutine(
+            GetActivityScriptName(it->second->m_lastActivity) + "_" + std::to_string(npc_id));
+        it->second->m_lastActivity = -1;
+    }
+    npc->ClearPendingUsecode();
+    npc->HaltUsecodeScript(true);
+    npc->ClearOverrideFrame();
+    npc->ReleaseFurnitureClaim();
+    npc->m_furnitureObjectId = -1;
+    npc->m_pathWaypoints.clear();
+    npc->m_currentWaypointIndex = 0;
+    npc->m_pathfindingPending = false;
+    npc->m_isSchedulePath = false;
+    npc->m_isMoving = false;
+    npc->SetPos({ x, lift, z });
+    npc->SetDest({ x, lift, z });
+
+    // North is -Z, east is +X (as in set_npc_facing).
+    const float radians = (float)direction * 45.0f * DEG2RAD;
+    const float dx = sinf(radians);
+    const float dz = -cosf(radians);
+    npc->m_Direction = Vector3{ dx, 0.0f, dz };
+    float degrees = atan2f(dz, dx) * RAD2DEG - 90.0f;
+    if (degrees < 0)
+        degrees += 360.0f;
+    npc->m_Angle = degrees;
+
+    if (npc_id == 0)
+    {
+        LockCameraToAvatar();
+        CameraUpdate(true);
+    }
+    return 0;
+}
+
+static int LuaIsSandboxMode(lua_State *L)
+{
+    lua_pushboolean(L, g_mainState && g_mainState->m_gameMode == MainStateModes::MAIN_STATE_MODE_SANDBOX);
+    return 1;
 }
 
 // 0x0083 | UNKNOWN (set_time_palette)
@@ -8740,6 +8793,8 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "flash_mouse", LuaFlashMouse);
     g_ScriptingSystem->RegisterScriptFunction( "stop_time", LuaStopTime);
     g_ScriptingSystem->RegisterScriptFunction( "restart_game", LuaRestartGame);
+    g_ScriptingSystem->RegisterScriptFunction( "is_sandbox_mode", LuaIsSandboxMode);
+    g_ScriptingSystem->RegisterScriptFunction( "place_npc", LuaPlaceNpc);
     g_ScriptingSystem->RegisterScriptFunction( "lightning", LuaLightning);
     g_ScriptingSystem->RegisterScriptFunction( "run_endgame", LuaRunEndgame);
     g_ScriptingSystem->RegisterScriptFunction( "get_item_frame_rot", LuaGetItemFrameRot);

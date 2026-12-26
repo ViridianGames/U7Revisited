@@ -1295,9 +1295,10 @@ function get_avatar_ref() end
 ---@return integer[] party_members Array of party member IDs
 function get_party_list2() end
 
----[Exult 0x0093] Gets dead party members
----@return integer[] dead_members Array of dead party member IDs
-function get_dead_party() end
+---[Exult 0x0093] Companions who died as party members, within 50 tiles of an object
+---@param object_id integer Object to measure from (usually the Avatar's)
+---@return integer[] bodies Array of object IDs, for resurrect
+function get_dead_party(object_id) end
 
 -- ============================================================================
 -- EXULT INTRINSICS - USECODE & SCRIPTING
@@ -1633,8 +1634,21 @@ function stop_time(length) end
 -- EXULT INTRINSICS - GAME CONTROL
 -- ============================================================================
 
----[Exult 0x0073] Restarts the game
+---[Exult 0x0073] Ends the game and goes back to the title screen
 function restart_game() end
+
+---True in a Sandbox game, which starts with none of the story's flags set
+---@return boolean sandbox
+function is_sandbox_mode() end
+
+---Stands an NPC on a tile at once, stopping any walk, script or schedule
+---activity. The camera goes with the Avatar.
+---@param npc_id integer NPC to place (0 = Avatar)
+---@param x number World tile X
+---@param lift number Height
+---@param z number World tile Z
+---@param dir? integer Facing, 0 north, 2 east, 4 south (default), 6 west
+function place_npc(npc_id, x, lift, z, dir) end
 
 ---[Exult 0x0075] Runs endgame sequence
 function run_endgame() end

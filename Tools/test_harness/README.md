@@ -59,6 +59,7 @@ work the same way.
 | `T_LOADTEST=1` | go through Load Game: close the screen once, then load slot 0 |
 | `T_MAKESAVE=1` | save to slot 0 ten seconds in (in the run folder's own `Saves`) |
 | `T_DUMP=1` | write `objects.csv` and `walkable.bin` (3072x3072 bytes) to the out dir and quit |
+| `T_CLICK=n` | click through conversations, a line every n frames (each line is also written to `run.log`) |
 | `T_FROM_BOOT=1` | take stills from the first frame, not from the scene's start |
 
 Lua `t_main_menu()` opens Options, flips its tabs and presses Back to Main Menu;
@@ -70,6 +71,7 @@ count, input and combat state) and `TOUR start` / `TOUR end` lines.
 ## When the hooks stop applying
 
 `apply_test_hooks.py` inserts its code at fixed lines in `Geist/Engine.cpp`, `MainState.cpp`,
-`TitleState.cpp`, `LoadSaveState.cpp`, `OptionsState.cpp` and `U7LuaFuncs.cpp`.
+`TitleState.cpp`, `LoadSaveState.cpp`, `OptionsState.cpp`, `ConversationState.cpp` and
+`U7LuaFuncs.cpp`.
 When one of those lines changes, it stops and prints the anchor it couldn't
 find; update that anchor in the script to the new line.

@@ -4038,8 +4038,91 @@ void MainState::RunPendingRoundTripCheck()
 	AddConsoleString(summary, differences == 0 ? GREEN : (differences < 0 ? RED : YELLOW));
 }
 
+// Usecode function 0x60E, "Resurrect" (0x60E - 0x500 = 270).
+static const char* kDeathSceneScript = "utility_music_0270";
+
+void MainState::UpdateDeathScene()
+{
+	// Dying before leaving Trinsic starts the game over, as in the original.
+	if (m_restartRequested)
+	{
+		ReturnToMainMenu();
+		return;
+	}
+
+	if (m_deathSceneRunning)
+	{
+		// Finished, or stopped by a script error.
+		if (!g_ScriptingSystem->IsCoroutineActive(kDeathSceneScript))
+			EndDeathScene();
+		return;
+	}
+
+	// The Avatar only truly dies once nobody else in the party is standing
+	// (ApplyDeath), so this is the whole party's defeat, however it came about.
+	const U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (avatar && avatar->IsDeathStatus() && !g_releaseTourRunning)
+		StartDeathScene();
+}
+
+void MainState::StartDeathScene()
+{
+	Log("MainState::StartDeathScene");
+	if (g_isCombatMode)
+		LeaveCombatMode();
+	if (g_gumpManager)
+		g_gumpManager->CloseAllGumps();
+	ClearBarks();
+	StopCameraFlight();
+
+	m_deathSceneFirstPerson = g_firstPersonEnabled;
+	SetFirstPersonMouseLook(false);
+	g_firstPersonEnabled = false;
+	LockCameraToAvatar();
+
+	m_deathSceneRunning = true;
+	m_paused = false;
+	m_showUIElements = false;
+	g_allowInput = false;
+
+	// Event 4 is the one the original runs this function with.
+	const int avatarId = static_cast<int>(g_Player->GetAvatarObject()->m_ID);
+	const std::string error = g_ScriptingSystem->CallScript(kDeathSceneScript, { lua_Integer(4), lua_Integer(avatarId) });
+	if (!error.empty())
+		AddConsoleString("Death scene: " + error, RED);
+}
+
+void MainState::EndDeathScene()
+{
+	Log("MainState::EndDeathScene");
+	m_deathSceneRunning = false;
+	m_showUIElements = true;
+	g_allowInput = true;
+	g_firstPersonEnabled = m_deathSceneFirstPerson;
+
+	// The script does both of these. If it failed part way, don't leave the
+	// player dead or looking at a black screen.
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (avatar && avatar->IsDeathStatus())
+		avatar->ResurrectFromDeath();
+	if (m_fadeHoldBlack || m_fadeState == FadeState::FADE_OUT)
+	{
+		m_fadeState = FadeState::FADE_IN;
+		m_fadeDuration = 1.0f;
+		m_fadeTime = 1.0f;
+	}
+}
+
 void MainState::Update()
 {
+	UpdateDeathScene();
+	if (m_restartRequested)
+	{
+		// The game has just ended; the title screen is next.
+		m_restartRequested = false;
+		return;
+	}
+
 	if (m_roundTripCheckPending)
 		RunPendingRoundTripCheck();
 
@@ -4449,9 +4532,9 @@ void MainState::Update()
 		{
 			m_fadeTime = m_fadeDuration;
 			m_fadeState = FadeState::FADE_NONE;
-			// The tour changes scenes under the black; don't let it show
+			// These scripts change scenes under the black; don't let it show
 			// before the script fades back in.
-			m_fadeHoldBlack = g_releaseTourRunning;
+			m_fadeHoldBlack = g_releaseTourRunning || m_deathSceneRunning;
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
@@ -4467,7 +4550,7 @@ void MainState::Update()
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
-	else if (m_fadeHoldBlack && g_releaseTourRunning)
+	else if (m_fadeHoldBlack && (g_releaseTourRunning || m_deathSceneRunning))
 	{
 		m_currentFadeAlpha = 255;
 	}
@@ -8818,6 +8901,7 @@ void MainState::ReturnToMainMenu()
 	// Whatever is running ends first, while its objects still exist.
 	if (g_releaseTourRunning)
 		EndReleaseTour();
+	m_deathSceneRunning = false;
 	if (g_isCombatMode)
 		LeaveCombatMode();
 	if (g_gumpManager)

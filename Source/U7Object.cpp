@@ -8608,7 +8608,7 @@ void U7Object::DrawMeshId()
 static constexpr int kActivityWait = 15;
 
 // Helper function to convert activity ID to script name
-static std::string GetActivityScriptName(int activityId)
+std::string GetActivityScriptName(int activityId)
 {
 	// Map activity IDs to descriptive script names
 	static const char* ACTIVITY_SCRIPT_NAMES[] = {
@@ -11123,8 +11123,12 @@ void U7Object::ResurrectFromDeath()
 	m_Visible = true;
 	m_ShouldDraw = true;
 
-	const std::string label = m_name.empty() ? "NPC" : m_name;
-	AddCombatLogString(label + " has been resurrected!", GREEN);
+	// Not in the shelter in Paws, where the story is that nobody quite died.
+	if (!g_mainState || !g_mainState->m_deathSceneRunning)
+	{
+		const std::string label = m_name.empty() ? "NPC" : m_name;
+		AddCombatLogString(label + " has been resurrected!", GREEN);
+	}
 
 	const bool rejoin = (m_flags & kObjFlagInParty) != 0;
 	m_flags &= ~kObjFlagInParty;

@@ -72,6 +72,18 @@ public:
    // and goes to the title screen ("Back to Main Menu" in Options).
    void ReturnToMainMenu();
 
+	// The Avatar's death (usecode 0x60E): the screen goes black and the party
+	// wakes in the Fellowship shelter in Paws. The scene itself is the script
+	// utility_music_0270; these start it, and put input and the view back after it.
+	void UpdateDeathScene();
+	void StartDeathScene();
+	void EndDeathScene();
+	bool m_deathSceneRunning = false;
+	bool m_deathSceneFirstPerson = false;   // the view to go back to
+	// Set by Lua's restart_game. Acted on at the start of the next update, as
+	// ending the game also ends the script that asked for it.
+	bool m_restartRequested = false;
+
    void OpenGump(int id);
    void OpenSpellbookGump(int npcId);
    void OpenMinimapGump(int npcId);
@@ -367,7 +379,7 @@ public:
 	float m_fadeDuration = 0; // 0.0 to 1.0
 	float m_fadeTime = 0;
 	unsigned char m_currentFadeAlpha = 255;
-	// Release tour: a finished fade-out stays black until the next fade-in.
+	// Release tour and death scene: a finished fade-out stays black until the next fade-in.
 	bool m_fadeHoldBlack = false;
 
 	bool m_ranIntroScript = false;

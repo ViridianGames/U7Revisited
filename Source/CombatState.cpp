@@ -1237,6 +1237,13 @@ bool ApplyCombatDamage(U7Object* target, float amount, U7Object* attacker)
 	if (target->IsDeathStatus() || target->GetIsDead())
 		return false;
 
+	// The Avatar has fallen and the death scene is playing: nothing hurts the
+	// party until it is over.
+	if (g_mainState && g_mainState->m_deathSceneRunning && g_Player
+		&& target->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC
+		&& g_Player->NPCIDInParty(target->m_NPCID))
+		return false;
+
 	const float oldHp = target->m_hp;
 	const bool wasAsleep = (target->m_flags & kObjFlagAsleep) != 0;
 

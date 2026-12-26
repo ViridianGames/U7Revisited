@@ -1,98 +1,173 @@
---- Best guess: Handles a resurrection mechanic, restoring party members or NPCs, playing music, and managing item states (e.g., containers, frames) with complex array-based animations and NPC property updates.
-function utility_music_0270(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A, var_000B, var_000C, var_000D, var_000E, var_000F, var_0010, var_0011, var_0012, var_0013, var_0014, var_0015, var_0016, var_0017, var_0018, var_0019, var_001A, var_001B, var_001C, var_001D, var_001E
+--- Usecode function 0x60E, "Resurrect": what happens when the Avatar dies.
+--- The screen goes black, the party's dead come back to life, and everyone
+--- wakes in the Fellowship shelter in Paws, where Feridwyn or Brita explains
+--- (utility_ship_0272). Dying before leaving Trinsic starts the game over.
+---
+--- The engine runs this with event 4 when the Avatar is truly dead, which only
+--- happens once nobody else in the party is standing (MainState::StartDeathScene).
+--- It blocks input until this returns, and holds the screen black between
+--- fade_out and fade_in.
+---
+--- The original ran this function twice, the second time as event 2 a moment
+--- later. Here it is one script with waits.
 
-    if eventid == 4 then
-        fade_palette(0, 1, 12)
-        play_music(0, 255)
-        play_music(0, 17)
-        -- TODO UNKNOWN()
-        var_0000 = get_dead_party(objectref)
-        for var_0003 in ipairs(var_0000) do
-            var_0004 = resurrect(var_0003)
+local FERIDWYN = 167
+local BRITA = 168
+
+-- The bed the Avatar wakes in. Every spot below is counted from it (x, z).
+local BED = { 836, 1733 }
+
+-- Where the others stand, facing the Avatar: x, z, direction (0 north, 2 east, 6 west).
+-- The original's places around the bed, spread out a little: one tile apart
+-- they hide each other here, and one of them was on the next cot.
+local STANDING = {
+    { -4, 0, 2 }, { 4, 0, 6 }, { 0, 2, 0 }, { -4, 2, 2 }, { 4, 2, 6 },
+    { -4, -2, 2 }, { 4, -2, 6 }, { 2, 3, 0 }, { -2, 3, 0 },
+}
+
+-- The shelter's other beds, for companions who were unconscious.
+local BEDS = {
+    { -7, 0 }, { 8, 0 }, { 0, 8 }, { -7, 8 }, { 8, 8 }, { -17, 0 }, { -17, 8 },
+}
+
+-- The bed standing on this tile (the covers are the same shape, one lift up).
+local function find_bed(x, z)
+    for _, shape in ipairs({ 1011, 696 }) do
+        for _, id in ipairs(find_nearby(get_avatar_ref(), shape, 30, 0)) do
+            local pos = get_object_position(id)
+            if math.floor(pos.x) == x and math.floor(pos.z) == z and pos.y < 0.5 then
+                return id
+            end
         end
-        var_0004 = delayed_execute_usecode_array(5, {1550, 17493, 7715}, objectref)
+    end
+end
+
+-- Lie in the bed on this tile. Getting up puts them on the floor beside it.
+local function put_to_bed(npc, x, z)
+    place_npc(npc, x + 1, 0, z - 2, 6)
+    local bed = find_bed(x, z)
+    if bed then
+        lie_down(npc, bed)
+    end
+end
+
+-- Dying close to the shelter: whatever killed the party must not follow it in.
+local function end_fighting_nearby()
+    for _, id in ipairs(find_nearby(get_avatar_ref(), 359, 40, 0)) do
+        if is_npc(id) then
+            local npc = get_npc_number(id)
+            if get_schedule_type(npc) == 0 and not npc_id_in_party(npc) then
+                set_schedule_type(npc, 12)
+            end
+        elseif is_creature(id) and get_team(id) == 1 then
+            destroy_object(id)
+        end
+    end
+end
+
+-- Full health and mana, and free of everything but sleep.
+local function heal(npc)
+    for _, flag in ipairs({ 8, 7, 3, 2, 0, 9 }) do
+        clear_item_flag(get_npc_object_id(npc), flag)
+    end
+    set_npc_property(npc, 3, get_npc_property(npc, 0))
+    set_npc_property(npc, 5, get_npc_property(npc, 6))
+end
+
+local function can_come(npc)
+    local id = get_npc_object_id(npc)
+    return not is_dead(id) and get_npc_property(npc, 3) > 0
+        and not get_item_flag(id, 1) and not get_item_flag(id, 7)
+end
+
+function utility_music_0270(eventid, objectref)
+    if eventid ~= 4 then
+        return
     end
 
-    if eventid ~= 2 then
+    wait(1) -- see the Avatar fall
+    fade_out(2)
+    wait(2.1)
+
+    -- Flag 87: a gate of Trinsic has been opened. Sandbox games never open it.
+    if not get_flag(87) and not is_sandbox_mode() then
         restart_game()
         return
     end
 
-    var_0005 = get_object_shape(objectref)
-    var_0006 = get_object_position(objectref)
+    play_music(17)
+
+    -- Flag 58: the party fell in or around Paws.
+    local x, y, z = get_npc_position(0)
+    local near_paws = x >= 753 and x < 900 and z >= 1595 and z < 1792 and y < 1
     set_flag(57, false)
-    if get_flag(87) then
-        set_flag(58, utility_array_bounds_check_1017(get_object_position(-356), {[0]=1791, [1595]=899, [753]=-356}))
-        if not get_flag(58) then
-            var_0007 = find_nearby(4, 90, 359, -356)
-            var_0007 = utility_array_exclude_element_1084(get_npc_name(-356), var_0007)
-            for var_000A in ipairs(var_0007) do
-                if get_schedule_type(var_000A) == 0 then
-                    var_000B = get_alignment(var_000A)
-                    if var_000B == 0 or var_000B == 1 then
-                        set_schedule_type(12, var_000A)
-                    elseif var_000B == 3 or var_000B == 2 then
-                        var_000C = get_container_objects(359, 359, 359, var_000A)
-                        for var_000F in ipairs(var_000C) do
-                            remove_item(var_000F)
-                        end
-                        remove_npc(var_000A)
-                    end
-                end
-            end
-        else
-            var_0010 = {1733, 836}
-            get_object_frame(-356, 13)
-            set_item_flag(-356, 1)
-            var_0011 = {[2]=-1, [2]=1, [-1]=4, [-1]=-4, [1]=4, [1]=-4, [4]=0, [4]=0, [4]=0, [4]=-4}
-            var_0012 = 0
-            var_0013 = {[8496]=var_0012, [8496]=var_0012, [8502]=var_0012, [8498]=var_0012, [8502]=var_0012, [8498]=var_0012, [8496]=var_0012, [8502]=var_0012, [7730]=var_0012}
-            var_0014 = {[8]=-17, [0]=-17, [8]=8, [8]=8, [8]=-7, [8]=0, [0]=8, [0]=-7}
-            var_0015 = {[13]=var_0012, [13]=var_0012, [29]=var_0012, [29]=var_0012, [29]=var_0012, [13]=var_0012, [13]=var_0012}
-            var_0016 = 1
-            var_0017 = get_party_list2()
-            for var_0018 in ipairs(var_0017) do
-                clear_item_flag(var_0018, 8)
-                clear_item_flag(var_0018, 7)
-                clear_item_flag(var_0018, 3)
-                clear_item_flag(var_0018, 2)
-                clear_item_flag(var_0018, 0)
-                clear_item_flag(var_0018, 9)
-                var_0004 = set_npc_quality(var_0018, 0, get_npc_quality(var_0018, 3) - get_npc_quality(var_0018, 3))
-                var_0004 = set_npc_quality(var_0018, 5, get_npc_quality(var_0018, 6) - get_npc_quality(var_0018, 5))
-                set_schedule_type(var_0018, 31)
-            end
-            var_001A = var_0017
-            if get_schedule_type(-167) == 0 or get_schedule_type(-168) == 0 then
-                if not utility_npc_any_condition_1080(-167) then
-                    var_001A = table.insert(var_001A, get_npc_name(-167))
-                    set_schedule_type(-167, 11)
-                end
-                if not utility_npc_any_condition_1080(-168) then
-                    var_001A = table.insert(var_001A, get_npc_name(-168))
-                    set_schedule_type(-168, 11)
-                end
-            end
-            move_object(var_0010, -357)
-            for var_001B in ipairs(var_001A) do
-                if var_001B == get_npc_name(-356) then
-                    halt_scheduled(var_001B)
-                    if not get_item_flag(var_001B, 1) then
-                        var_0004 = execute_usecode_array(var_001B, {var_0013[var_0016], 17497, 7777})
-                        var_001D = {var_0010[3] - 1, var_0010[2], var_0010[1] + var_0011[var_0016 + 1]}
-                    else
-                        var_001D = {var_0010[3], var_0010[2], var_0010[1] + var_0014[var_0016 + 1]}
-                        get_object_frame(var_001B, var_0015[var_0016])
-                        var_001E = random2(20, 14)
-                        var_0004 = execute_usecode_array(var_001B, {1561, 8533, var_001E, 7719})
-                    end
-                    move_object(var_001D, var_001B)
-                    var_0016 = var_0016 + 2
-                end
-            end
-            clear_item_flag(-356, 4)
-            var_0004 = execute_usecode_array(-356, {1552, 8021, 2, 7719})
+    set_flag(58, near_paws)
+    if near_paws then
+        end_fighting_nearby()
+    end
+
+    for _, body in ipairs(get_dead_party(objectref)) do
+        resurrect(body)
+    end
+    resurrect(objectref)
+
+    -- The Avatar goes first, so that the camera and the search for beds are there.
+    heal(0)
+    clear_item_flag(objectref, 1)
+    put_to_bed(0, BED[1], BED[2])
+
+    local stood = 0
+    local function stand_by(npc)
+        stood = stood + 1
+        local spot = STANDING[stood]
+        if spot then
+            place_npc(npc, BED[1] + spot[1], 0, BED[2] + spot[2], spot[3])
         end
+    end
+
+    local sleepers = {}
+    for _, npc in ipairs(get_party_list2()) do
+        if npc ~= 0 then
+            local id = get_npc_object_id(npc)
+            local asleep = get_item_flag(id, 1) or get_npc_property(npc, 3) <= 0
+            heal(npc)
+            clear_item_flag(id, 1)
+            if asleep and #sleepers < #BEDS then
+                sleepers[#sleepers + 1] = npc
+                local bed = BEDS[#sleepers]
+                put_to_bed(npc, BED[1] + bed[1], BED[2] + bed[2])
+            else
+                stand_by(npc)
+            end
+        end
+    end
+
+    -- The couple who run the shelter, unless they are fighting or in no state to.
+    local hosts = {}
+    if get_schedule_type(FERIDWYN) ~= 0 and get_schedule_type(BRITA) ~= 0 then
+        for _, npc in ipairs({ FERIDWYN, BRITA }) do
+            if can_come(npc) and not npc_id_in_party(npc) then
+                stop_npc_schedule(npc)
+                stand_by(npc)
+                hosts[#hosts + 1] = npc
+            end
+        end
+    end
+
+    wait(1.5)
+    fade_in(3)
+    wait(2)
+    for _, npc in ipairs(sleepers) do
+        wait(random(1, 10) / 10)
+        clear_npc_override_frame(npc)
+    end
+    wait(1.5)
+
+    utility_ship_0272(hosts)
+
+    clear_npc_override_frame(0)
+    for _, npc in ipairs(hosts) do
+        start_npc_schedule(npc)
+        set_schedule_type(npc, 11)
     end
 end

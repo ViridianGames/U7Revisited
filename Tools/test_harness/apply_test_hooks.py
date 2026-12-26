@@ -17,6 +17,7 @@ Hooks (all inactive unless the harness or an environment variable uses them):
   game; T_LOADTEST=1 walks the Load Game screen.
 - OptionsState / U7LuaFuncs: Lua t_main_menu() opens Options, flips its tabs and
   presses Back to Main Menu, to test that path.
+- ConversationState: T_CLICK=n reads each line of a conversation for n frames.
 """
 import re
 import sys
@@ -166,5 +167,19 @@ static int LuaTMainMenu(lua_State *L) { (void)L; g_tWantMenu = true; return 0; }
 patch("U7LuaFuncs.cpp", """    g_ScriptingSystem->RegisterScriptFunction( "clear_barks", LuaClearBarks);""",
 """    g_ScriptingSystem->RegisterScriptFunction( "clear_barks", LuaClearBarks);
     g_ScriptingSystem->RegisterScriptFunction( "t_main_menu", LuaTMainMenu);""")
+
+# --- Conversations: T_CLICK=n reads on by itself, a line every n frames -------
+patch("ConversationState.cpp", """void ConversationState::Update()
+{""", """void ConversationState::Update()
+{
+\tif (const char* click = getenv("T_CLICK"))
+\t{
+\t\tstatic int f = 0;
+\t\tif (++f % atoi(click) == 0 && !m_steps.empty() && m_steps[0].type == ConversationStepType::STEP_ADD_DIALOGUE)
+\t\t{
+\t\t\tfprintf(stderr, "TSTATE said by %d: %s\\n", m_npcId, m_steps[0].dialog.c_str());
+\t\t\tEraseTopStep();
+\t\t}
+\t}""")
 
 print("test hooks applied to", SRC)

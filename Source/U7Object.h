@@ -1277,6 +1277,9 @@ public:
 // others for creatures), as the original's usecode looks for remains. -1 if alive.
 int GetRemainsShapeForDeadObject(const U7Object* obj);
 
+// The Lua script for a schedule activity (0-31). It runs as "<name>_<npc id>".
+std::string GetActivityScriptName(int activityId);
+
 // Bodies don't shimmer: their blood and gore use the high palette colours that
 // make gems glint, so palette animation is switched off on every frame drawn
 // for a downed or dead creature (its lying frames 13 and 29, and the remains).
