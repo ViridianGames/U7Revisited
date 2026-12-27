@@ -816,6 +816,14 @@ function jump_camera_angle(angle) end
 ---@param seconds number|nil How long the move takes; 0 or omit jumps there
 function camera_fly_to(x, z, zoom, angle, seconds) end
 
+---Moves the camera while swinging it around from its current angle. Returns at once.
+---@param x number World X
+---@param z number World Z
+---@param zoom number Camera distance, 8 (close) to 80 (far)
+---@param turn number Degrees to turn: 360 is once all the way round, -360 the other way
+---@param seconds number How long the move takes
+function camera_orbit(x, z, zoom, turn, seconds) end
+
 ---Moves the camera to an NPC, then stays with them until the next camera move
 ---@param npc_id integer The NPC to follow
 ---@param zoom number Camera distance, 8 (close) to 80 (far)
@@ -875,9 +883,84 @@ function tour_first_person(on, yaw, pitch) end
 ---@param height? number eye height to rise or fall to (default 3.5, up to 20)
 function tour_first_person_look(yaw, pitch, seconds, height) end
 
+---Release tour: get a recorded line of narration ready. Do this before the camera
+---moves, as reading the file takes a moment. The lines are freed when the tour ends.
+---@param path string wav, ogg or mp3, e.g. "Audio/Trailer/01_intro.wav"
+---@return number seconds how long it is, or 0 if there is no such file
+function tour_load_voice(path) end
+
+---Release tour: play a line loaded with tour_load_voice, turning the music down
+---under it. It returns at once, and cuts off a line still playing.
+---@param path string
+---@return boolean played
+function tour_play_voice(path) end
+
+---Release tour: fade out whatever music is playing, then loop another track.
+---A track already playing just plays on. It returns at once.
+---@param track integer NN of Audio/Music/NNbg.ogg, or 0 for silence
+---@param fade_seconds? number how long the old music takes to fade (default 1)
+function tour_music(track, fade_seconds) end
+
 ---Release tour: how many enemies are still standing
 ---@return integer
 function tour_enemies_left() end
+
+---Release tour: show the tour's own mouse pointer at (x, y), in interface
+---coordinates (640 x 360), or hide it with no arguments. The real mouse does
+---nothing to a conversation or the prop backpack while the tour runs.
+---@param x? number
+---@param y? number
+function tour_pointer(x, y) end
+
+---Release tour: glide the pointer to one of the answers on screen ("job"), or,
+---with no conversation on, to the prop backpack's Sort button ("sort"). It
+---returns at once.
+---@param what string
+---@param seconds? number how long it takes (default 1)
+---@return boolean found false if there is no such thing on screen
+function tour_point_at(what, seconds) end
+
+---Release tour: a left click where the pointer is: the next line of a
+---conversation, an answer, or the prop backpack's Sort button.
+function tour_click() end
+
+---Release tour: leave the conversation on screen, wherever it has got to
+function tour_end_talk() end
+
+---Release tour: set a game flag that is put back as it was when the tour ends,
+---whatever the scripts do to it meanwhile
+---@param flag integer
+---@param value boolean
+function tour_set_flag(flag, value) end
+
+---Release tour: open a prop backpack on screen at (x, y), in interface
+---coordinates. It belongs to nobody, and is gone when closed or when the tour ends.
+---@param x number
+---@param y number
+---@param items integer[][] { shape, frame, x, y } each, x and y inside the pack
+function tour_open_pack(x, y, items) end
+
+---Release tour: close the prop backpack
+function tour_close_pack() end
+
+---Release tour: get a title ready. Do this while the screen is black, as
+---it takes a moment. It goes away by itself when the tour ends.
+---@param picture string Image file, shown near the top of the screen
+---@param text string Shown at the bottom
+function tour_load_title(picture, text) end
+
+---Release tour: fade in the title that tour_load_title got ready
+---@param seconds number|nil How long the fade takes (default 1)
+function tour_show_title(seconds) end
+
+---Release tour: fade the title out again
+---@param seconds number|nil How long the fade takes (default 1)
+function tour_hide_title(seconds) end
+
+---Release tour: how many of the spells given to tour_fight the Avatar has yet to
+---cast. It drops as each one is begun.
+---@return integer
+function tour_spells_left() end
 
 ---Release tour: cast a spell outside a fight, using mana and reagents.
 ---tour_cast(npc, spell), tour_cast(npc, spell, target_object_id) or tour_cast(npc, spell, x, z)

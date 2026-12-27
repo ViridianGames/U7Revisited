@@ -1911,7 +1911,8 @@ struct CameraFlight
 	float fromDistance = 0.f;
 	float toDistance = 0.f;
 	float fromRotation = 0.f;
-	float rotationDelta = 0.f;  // Shortest way around
+	float rotationDelta = 0.f;  // Shortest way around, except in an orbit
+	bool orbit = false;         // Even speed: most of a long turn would rush by otherwise
 	int followObjectId = -1;    // Keeps toTarget on this object
 	double followTime = 0.0;
 	// StartCameraPath: views along the way, sampled evenly by ground distance.
@@ -1922,6 +1923,30 @@ static CameraFlight g_cameraFlight;
 
 static void ApplyCameraFlight();
 static void UndoEarthquakeOffset();
+
+// The time camera moves go by: one value for the whole frame, moving on evenly
+// from frame to frame. GetTime() depends on how much work the frame has done so
+// far, and those few milliseconds are enough to make a turning view stutter.
+static double CameraClock()
+{
+	static double clock = 0.0;
+	static double frameSeconds = 1.0 / 60.0;
+	static int frame = -1;
+
+	if (frame == g_Engine->m_GameUpdates)
+		return clock;
+	frame = g_Engine->m_GameUpdates;
+
+	const double now = GetTime();
+	frameSeconds += 0.05 * (std::clamp(static_cast<double>(GetFrameTime()), 0.002, 0.05) - frameSeconds);
+	clock += frameSeconds;
+	// Drift gently towards the real time, or catch up at once after a long frame.
+	if (fabs(now - clock) > 0.05)
+		clock = now;
+	else
+		clock += 0.05 * (now - clock);
+	return clock;
+}
 
 void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds)
 {
@@ -1934,9 +1959,10 @@ void StartCameraFlight(Vector3 target, float distance, float rotation, float sec
 
 	g_cameraFlight.active = true;
 	g_cameraFlight.followObjectId = -1;
+	g_cameraFlight.orbit = false;
 	g_cameraFlight.pathSamples.clear();
 	g_cameraFlight.pathLengths.clear();
-	g_cameraFlight.startTime = GetTime();
+	g_cameraFlight.startTime = CameraClock();
 	g_cameraFlight.seconds = std::max(0.f, seconds);
 	g_cameraFlight.fromTarget = g_camera.target;
 	g_cameraFlight.toTarget = target;
@@ -1951,6 +1977,13 @@ void StartCameraFlight(Vector3 target, float distance, float rotation, float sec
 		ApplyCameraFlight();
 }
 
+void StartCameraOrbit(Vector3 target, float distance, float turn, float seconds)
+{
+	StartCameraFlight(target, distance, g_cameraRotation + turn, seconds);
+	g_cameraFlight.rotationDelta = turn;
+	g_cameraFlight.orbit = true;
+}
+
 void StartCameraFollow(int objectId, float distance, float rotation, float seconds)
 {
 	const U7Object* object = GetObjectFromID(objectId);
@@ -1960,7 +1993,7 @@ void StartCameraFollow(int objectId, float distance, float rotation, float secon
 	StartCameraFlight({ object->m_Pos.x, 0.f, object->m_Pos.z }, distance, rotation, seconds);
 	g_cameraFlight.active = true;  // Stays on after the move itself is done
 	g_cameraFlight.followObjectId = objectId;
-	g_cameraFlight.followTime = GetTime();
+	g_cameraFlight.followTime = CameraClock();
 }
 
 void StartCameraPath(const std::vector<CameraPathKey>& keys, float seconds)
@@ -2041,7 +2074,7 @@ static void ApplyCameraFlight()
 	{
 		// Trail a little behind, so short steps back and forth don't jerk the view.
 		constexpr float kFollowRate = 2.5f;
-		const double now = GetTime();
+		const double now = CameraClock();
 		const float blend = 1.f - expf(-kFollowRate * static_cast<float>(now - g_cameraFlight.followTime));
 		g_cameraFlight.followTime = now;
 		if (const U7Object* object = GetObjectFromID(g_cameraFlight.followObjectId))
@@ -2050,8 +2083,20 @@ static void ApplyCameraFlight()
 
 	float t = 1.f;
 	if (g_cameraFlight.seconds > 0.0)
-		t = std::clamp(static_cast<float>((GetTime() - g_cameraFlight.startTime) / g_cameraFlight.seconds), 0.f, 1.f);
-	const float eased = t * t * (3.f - 2.f * t);
+		t = std::clamp(static_cast<float>((CameraClock() - g_cameraFlight.startTime) / g_cameraFlight.seconds), 0.f, 1.f);
+	float eased = t * t * (3.f - 2.f * t);
+	if (g_cameraFlight.orbit)
+	{
+		// Gets up to speed in the first fifth, slows down in the last.
+		constexpr float kEase = 0.2f;
+		if (t < kEase)
+			eased = t * t / (2.f * kEase);
+		else if (t > 1.f - kEase)
+			eased = 1.f - kEase - (1.f - t) * (1.f - t) / (2.f * kEase);
+		else
+			eased = t - kEase / 2.f;
+		eased /= 1.f - kEase;
+	}
 
 	if (!g_cameraFlight.pathSamples.empty())
 	{

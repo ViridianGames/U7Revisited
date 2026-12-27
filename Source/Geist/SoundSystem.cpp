@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Engine.h"
+#include "Logging.h"
 #include "ResourceManager.h"
 #include "raymath.h"
 
@@ -24,7 +25,128 @@ void SoundSystem::Shutdown()
    ClearOneShotAliases();
    ClearAllInstruments();
    ClearAllLoopingSfx();
+   UnloadVoices();
    m_hooks = {};
+}
+
+float SoundSystem::LoadVoice(const std::string& path)
+{
+   auto it = m_voices.find(path);
+   if (it != m_voices.end())
+   {
+      if (m_currentVoice == path)
+         m_currentVoice.clear();
+      ::StopSound(it->second);
+      UnloadSound(it->second);
+      m_voices.erase(it);
+   }
+
+   if (!FileExists(path.c_str()))
+      return 0.0f;
+
+   Sound sound = LoadSound(path.c_str());
+   if (sound.frameCount == 0 || sound.stream.sampleRate == 0)
+   {
+      Log("Could not load voice " + path);
+      return 0.0f;
+   }
+   m_voices[path] = sound;
+   return static_cast<float>(sound.frameCount) / static_cast<float>(sound.stream.sampleRate);
+}
+
+bool SoundSystem::PlayVoice(const std::string& path)
+{
+   auto it = m_voices.find(path);
+   if (it == m_voices.end())
+      return false;
+
+   if (!m_currentVoice.empty())
+      ::StopSound(m_voices[m_currentVoice]);
+   m_currentVoice = path;
+   SetSoundVolume(it->second, 1.0f);
+   ::PlaySound(it->second);
+   return true;
+}
+
+void SoundSystem::UnloadVoices()
+{
+   for (auto& voice : m_voices)
+   {
+      ::StopSound(voice.second);
+      UnloadSound(voice.second);
+   }
+   m_voices.clear();
+   m_currentVoice.clear();   // UpdateMusicLevel brings the music back up
+}
+
+// Eases the music down under a voice and back up after it, and runs the fades
+// ChangeMusic asks for.
+void SoundSystem::UpdateMusicLevel(float dt)
+{
+   if (!m_currentVoice.empty() && !IsSoundPlaying(m_voices[m_currentVoice]))
+      m_currentVoice.clear();
+
+   constexpr float kMusicUnderVoice = 0.35f;
+   const bool speaking = !m_currentVoice.empty();
+   if (!speaking && m_voiceDuck >= 1.0f && m_musicFadeRate <= 0.0f)
+      return;
+
+   // Down in about a third of a second, back up in about a second, so short
+   // gaps between lines don't make the music jump about.
+   if (speaking)
+      m_voiceDuck = std::max(kMusicUnderVoice, m_voiceDuck - dt * 2.0f);
+   else
+      m_voiceDuck = std::min(1.0f, m_voiceDuck + dt * 0.7f);
+
+   if (m_musicFadeRate > 0.0f)
+   {
+      m_musicFade -= m_musicFadeRate * dt;
+      if (m_musicFade <= 0.0f)
+      {
+         const std::string next = m_nextMusic;   // StopMusic clears it
+         if (!m_currentMusicName.empty())
+            StopMusic(m_currentMusicName);
+         CancelMusicFade();
+         if (!next.empty())
+            PlayMusic(next, -1, true);
+      }
+   }
+
+   if (m_currentMusicName.empty())
+      return;
+   if (Music* music = g_ResourceManager->GetMusic(m_currentMusicName))
+   {
+      // An instrument being played has already turned the music down further.
+      const float level = m_isDuckingBgm ? std::min(m_instrumentDuckFactor, m_voiceDuck) : m_voiceDuck;
+      SetMusicVolume(*music, float(m_GlobalMusicVolume) / 100.0f * level * m_musicFade);
+   }
+}
+
+void SoundSystem::ChangeMusic(const std::string& musicName, float fadeSeconds)
+{
+   std::string next = musicName;
+   if (!next.empty() && !FileExists(next.c_str()))
+   {
+      Log("No music file " + next);
+      next.clear();
+   }
+
+   // Playing already and not on its way out: nothing to do.
+   if (next == m_currentMusicName && m_musicFadeRate <= 0.0f)
+      return;
+
+   m_nextMusic = next;
+   // With nothing to fade out, or no time to do it in, change on the next update.
+   if (m_currentMusicName.empty() || fadeSeconds <= 0.0f)
+      m_musicFade = 0.0f;
+   m_musicFadeRate = fadeSeconds > 0.0f ? 1.0f / fadeSeconds : 1.0f;
+}
+
+void SoundSystem::CancelMusicFade()
+{
+   m_musicFade = 1.0f;
+   m_musicFadeRate = 0.0f;
+   m_nextMusic.clear();
 }
 
 void SoundSystem::ClearAllLoopingSfx()
@@ -223,6 +345,7 @@ void SoundSystem::PlayMusic(std::string musicName, float volume, bool loop)
 
       m_currentMusicName = musicName;
       m_musicLoops = loop;
+      CancelMusicFade();
    }
 }
 
@@ -251,6 +374,7 @@ void SoundSystem::StopMusic(std::string musicName)
       StopMusicStream(*music);
       m_currentMusicName.clear();
       m_musicLoops = false;
+      CancelMusicFade();
       ClearAllInstruments();
    }
 }
@@ -449,6 +573,8 @@ void SoundSystem::Update()
          }
       }
    }
+
+   UpdateMusicLevel(dt);
 
    std::vector<int> instrumentsOutOfRange;
 

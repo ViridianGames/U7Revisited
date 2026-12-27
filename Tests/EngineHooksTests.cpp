@@ -76,6 +76,9 @@ void DebugPrint(std::string) {}
 double GetTime() { return 1.0; }
 void InitAudioDevice() {}
 Sound LoadSoundAlias(Sound) { return NewSound(); }
+bool FileExists(const char* path) { return std::string(path) == "music" || std::string(path) == "other"; }
+Sound LoadSound(const char*) { return {}; }
+void UnloadSound(Sound) {}
 void UnloadSoundAlias(Sound sound)
 {
     Expect(!sound.stream.buffer->released, "alias is released exactly once");
@@ -259,6 +262,47 @@ static void TestMusicPlaysOnce()
     Expect(sound.GetCurrentMusicName().empty(), "a track that was set to play once stops after the stream ends");
 }
 
+static void TestMusicFadesIntoTheNext()
+{
+    g_Engine->m_lastFrameInSecs = 0.25;
+    SoundSystem sound;
+    sound.SetGlobalMusicVolume(100.0f);
+    sound.ChangeMusic("music", 1.0f);
+    sound.Update();
+    Expect(sound.GetCurrentMusicName() == "music", "with nothing to fade out, music starts at once");
+    Expect(sound.IsMusicLooping() && Near(musicVolume, 1.0f), "it loops at full volume");
+
+    sound.ChangeMusic("music", 1.0f);
+    sound.Update();
+    Expect(Near(musicVolume, 1.0f), "asking for the track already playing leaves it alone");
+
+    sound.ChangeMusic("other", 1.0f);
+    sound.Update();
+    sound.Update();
+    Expect(sound.GetCurrentMusicName() == "music" && Near(musicVolume, 0.5f), "the old track fades");
+    sound.Update();
+    sound.Update();
+    Expect(sound.GetCurrentMusicName() == "other" && Near(musicVolume, 1.0f), "then the next takes over");
+
+    sound.ChangeMusic("music", 1.0f);
+    sound.Update();
+    sound.PlayMusic("other");
+    sound.Update();
+    sound.Update();
+    sound.Update();
+    sound.Update();
+    Expect(sound.GetCurrentMusicName() == "other" && Near(musicVolume, 1.0f), "music started mid-fade cancels it");
+
+    sound.ChangeMusic("", 0.5f);
+    sound.Update();
+    sound.Update();
+    Expect(sound.GetCurrentMusicName().empty() && !musicPlaying, "no track means silence");
+    sound.ChangeMusic("missing", 0.0f);
+    sound.Update();
+    Expect(sound.GetCurrentMusicName().empty(), "a missing file is silence too");
+    g_Engine->m_lastFrameInSecs = 0.1;
+}
+
 static void AddYieldingScript(ScriptingSystem& scripts, const std::string& key)
 {
     lua_State* co = lua_newthread(scripts.m_luaState);
@@ -332,11 +376,13 @@ int main()
     g_ResourceManager = std::make_unique<ResourceManager>();
     g_ResourceManager->m_SoundList["sound"] = std::make_unique<Sound>(NewSound());
     g_ResourceManager->m_MusicList["music"] = std::make_unique<Music>();
+    g_ResourceManager->m_MusicList["other"] = std::make_unique<Music>();
     TestNoHooks();
     TestPartialHooks();
     TestWorldAudio();
     TestInstrumentNotifications();
     TestMusicPlaysOnce();
+    TestMusicFadesIntoTheNext();
     TestNpcResume();
     if (failures == 0)
         std::cout << "All engine hook contract tests passed.\n";

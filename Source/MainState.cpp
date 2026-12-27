@@ -38,6 +38,7 @@
 #include <fstream>
 #include <cctype>
 #include <optional>
+#include <utility>
 
 namespace
 {
@@ -1562,6 +1563,23 @@ namespace
 		float rotation = 0.0f;
 		int weather = 0;
 		std::vector<OpenBuilding> openBuildings;
+		std::string music;           // empty if none was playing
+		bool musicLoops = false;
+		std::map<int, bool> flags;   // game flags changed by TourSetFlag
+		// The pointer glides from pointerFrom to pointerTo.
+		bool pointerShown = false;
+		Vector2 pointerFrom = { 0.0f, 0.0f }, pointerTo = { 0.0f, 0.0f };
+		double pointerStart = 0.0, pointerSeconds = 0.0;
+		bool clickPending = false;
+		// The prop backpack: its window, and it and its items by object id.
+		std::shared_ptr<Gump> pack;
+		std::vector<int> packObjects;
+		// The title, fading in or out from titleStart on.
+		Texture titlePicture = {};
+		Texture titleText = {};
+		bool titleShown = false;
+		bool titleLeaving = false;
+		double titleStart = 0.0, titleSeconds = 0.0;
 	};
 	ReleaseTour g_releaseTour;
 }
@@ -1728,6 +1746,242 @@ static void UpdateTourFirstPersonLook()
 		t.fpLooking = false;
 }
 
+// The pointer is worked out from the clock, not moved each frame: MainState
+// doesn't update while a conversation is on screen.
+Vector2 TourPointerPosition()
+{
+	const auto& t = g_releaseTour;
+	const double u = t.pointerSeconds > 0.0 ? std::clamp((GetTime() - t.pointerStart) / t.pointerSeconds, 0.0, 1.0) : 1.0;
+	const float e = static_cast<float>(u * u * (3.0 - 2.0 * u));
+	return Vector2Lerp(t.pointerFrom, t.pointerTo, e);
+}
+
+void TourShowPointer(bool show, Vector2 at)
+{
+	auto& t = g_releaseTour;
+	t.pointerShown = show;
+	t.pointerFrom = t.pointerTo = at;
+	t.pointerSeconds = 0.0;
+	t.clickPending = false;
+}
+
+void TourPointAt(Vector2 to, float seconds)
+{
+	auto& t = g_releaseTour;
+	t.pointerFrom = TourPointerPosition();
+	t.pointerTo = to;
+	t.pointerStart = GetTime();
+	t.pointerSeconds = seconds;
+}
+
+void DrawTourPointer()
+{
+	if (!g_releaseTourRunning || !g_releaseTour.pointerShown || !g_defaultCursor)
+		return;
+	DrawTextureEx(*g_defaultCursor, Vector2Scale(TourPointerPosition(), g_DrawScale), 0, g_DrawScale, WHITE);
+}
+
+void TourClick()
+{
+	if (g_StateMachine->GetCurrentState() == STATE_CONVERSATIONSTATE)
+	{
+		g_releaseTour.clickPending = true;
+		return;
+	}
+	// On the prop backpack only its Sort button does anything.
+	const auto& pack = g_releaseTour.pack;
+	const auto button = pack ? pack->m_gui.GetElement(1006) : nullptr;
+	if (!button)
+		return;
+	Rectangle rect = button->GetBounds();
+	rect.x += pack->m_gui.m_Pos.x;
+	rect.y += pack->m_gui.m_Pos.y;
+	if (CheckCollisionPointRec(TourPointerPosition(), rect))
+		pack->SortContainer();
+}
+
+bool TakeTourClick()
+{
+	return std::exchange(g_releaseTour.clickPending, false);
+}
+
+void TourEndTalk()
+{
+	if (g_StateMachine->GetCurrentState() != STATE_CONVERSATIONSTATE)
+		return;
+	// Its script is waiting for an answer that will never come.
+	if (!g_ConversationState->m_luaFunction.empty())
+		g_ScriptingSystem->CleanupCoroutine(g_ConversationState->m_luaFunction);
+	g_StateMachine->PopState();
+}
+
+void TourSetFlag(int flag, bool value)
+{
+	g_releaseTour.flags.emplace(flag, g_ScriptingSystem->GetFlag(flag));   // the first change counts
+	g_ScriptingSystem->SetFlag(flag, value);
+}
+
+void TourOpenPack(Vector2 at, const std::vector<TourPackItem>& items)
+{
+	TourClosePack();
+	constexpr int kBackpackShape = 801;
+	auto make = [](int shape, int frame) -> U7Object*
+	{
+		const int id = static_cast<int>(GetNextID());
+		U7Object* object = AddObject(shape, frame, id, -1000.0f, 0.0f, -1000.0f);   // nowhere on the map
+		if (!object)
+			return nullptr;
+		UnassignObjectChunk(object);
+		object->m_Visible = false;
+		g_releaseTour.packObjects.push_back(id);
+		return object;
+	};
+	U7Object* pack = make(kBackpackShape, 0);
+	if (!pack)
+		return;
+	pack->m_shouldBeSorted = false;   // opening it would tidy it up
+	for (const TourPackItem& item : items)
+	{
+		U7Object* object = make(item.shape, item.frame);
+		if (object && pack->AddObjectToInventory(object->m_ID))
+			object->m_InventoryPos = item.pos;
+	}
+
+	// Kept out of the GumpManager, which would show it to the real mouse.
+	auto gump = std::make_shared<Gump>();
+	gump->SetContainerId(pack->m_ID);
+	gump->OnEnter();
+	gump->m_gui.m_Pos = at;
+	g_releaseTour.pack = gump;
+	g_SoundSystem->PlaySound(BuildU7SfxPath(14));   // as any container opening
+}
+
+bool TourPackSortButton(Vector2& spot)
+{
+	const auto& pack = g_releaseTour.pack;
+	const auto button = pack ? pack->m_gui.GetElement(1006) : nullptr;
+	if (!button)
+		return false;
+	const Rectangle rect = button->GetBounds();
+	spot = { pack->m_gui.m_Pos.x + rect.x + rect.width * 0.5f, pack->m_gui.m_Pos.y + rect.y + rect.height * 0.8f };   // low, so the hand leaves the label readable
+	return true;
+}
+
+void TourClosePack()
+{
+	g_releaseTour.pack.reset();
+	for (int id : g_releaseTour.packObjects)
+	{
+		if (U7Object* object = GetObjectFromID(id))
+		{
+			object->SetIsDead(true);
+			object->m_Visible = false;
+		}
+	}
+	g_releaseTour.packObjects.clear();
+}
+
+void DrawTourPack()
+{
+	if (g_releaseTourRunning && g_releaseTour.pack)
+		g_releaseTour.pack->Draw();
+}
+
+void TourLoadTitle(const std::string& picture, const std::string& text)
+{
+	TourClearTitle();
+	auto& t = g_releaseTour;
+	t.titlePicture = LoadTexture(picture.c_str());
+	SetTextureFilter(t.titlePicture, TEXTURE_FILTER_BILINEAR);
+
+	// The text with a dark outline and a soft shadow, to stand out against
+	// anything. Made as one picture, so it all fades in together.
+	const int size = GetScreenHeight() / 11;
+	const int outline = std::max(2, size / 24);
+	const int margin = outline * 6;
+	Font font = LoadFontEx("Data/Fonts/lantern.ttf", size, nullptr, 0);
+	Image fill = ImageTextEx(font, text.c_str(), static_cast<float>(size), size / 18.0f, Color{ 255, 236, 170, 255 });
+	Image black = ImageTextEx(font, text.c_str(), static_cast<float>(size), size / 18.0f, BLACK);
+	UnloadFont(font);
+
+	Image image = GenImageColor(fill.width + margin * 2, fill.height + margin * 2, BLANK);
+	const Rectangle all = { 0.0f, 0.0f, static_cast<float>(fill.width), static_cast<float>(fill.height) };
+	auto stamp = [&](const Image& what, int dx, int dy)
+	{
+		ImageDraw(&image, what, all, { static_cast<float>(margin + dx), static_cast<float>(margin + dy), all.width, all.height }, WHITE);
+	};
+	auto stampOutline = [&](int radius)
+	{
+		for (int dy = -radius; dy <= radius; ++dy)
+		{
+			for (int dx = -radius; dx <= radius; ++dx)
+			{
+				if (dx * dx + dy * dy <= radius * radius)
+					stamp(black, dx, dy);
+			}
+		}
+	};
+	stampOutline(outline * 2);
+	ImageBlurGaussian(&image, outline * 2);
+	stampOutline(outline);
+	stamp(fill, 0, 0);
+
+	t.titleText = LoadTextureFromImage(image);
+	UnloadImage(image);
+	UnloadImage(black);
+	UnloadImage(fill);
+}
+
+void TourShowTitle(float fadeSeconds)
+{
+	g_releaseTour.titleShown = true;
+	g_releaseTour.titleLeaving = false;
+	g_releaseTour.titleStart = GetTime();
+	g_releaseTour.titleSeconds = fadeSeconds;
+}
+
+void TourHideTitle(float fadeSeconds)
+{
+	g_releaseTour.titleLeaving = true;
+	g_releaseTour.titleStart = GetTime();
+	g_releaseTour.titleSeconds = fadeSeconds;
+}
+
+void TourClearTitle()
+{
+	auto& t = g_releaseTour;
+	t.titleShown = false;
+	if (t.titlePicture.id != 0)
+		UnloadTexture(t.titlePicture);
+	if (t.titleText.id != 0)
+		UnloadTexture(t.titleText);
+	t.titlePicture = {};
+	t.titleText = {};
+}
+
+void DrawTourTitle()
+{
+	const auto& t = g_releaseTour;
+	if (!g_releaseTourRunning || !t.titleShown)
+		return;
+
+	float shown = t.titleSeconds > 0.0
+		? std::clamp(static_cast<float>((GetTime() - t.titleStart) / t.titleSeconds), 0.0f, 1.0f) : 1.0f;
+	if (t.titleLeaving)
+		shown = 1.0f - shown;
+	const Color tint = Fade(WHITE, shown * shown * (3.0f - 2.0f * shown));
+	const float width = static_cast<float>(GetScreenWidth());
+	const float height = static_cast<float>(GetScreenHeight());
+
+	if (t.titlePicture.id != 0)
+	{
+		const float scale = height * 0.36f / t.titlePicture.height;
+		DrawTextureEx(t.titlePicture, { (width - t.titlePicture.width * scale) / 2.0f, height * 0.05f }, 0.0f, scale, tint);
+	}
+	if (t.titleText.id != 0)
+		DrawTextureV(t.titleText, { floorf((width - t.titleText.width) / 2.0f), floorf(height * 0.96f - t.titleText.height) }, tint);
+}
+
 int TourEnemiesLeft()
 {
 	int count = 0;
@@ -1795,6 +2049,10 @@ namespace
 		g_releaseTour.weather = g_WeatherSystem ? g_WeatherSystem->GetWeather() : 0;
 		g_releaseTour.openBuildings = std::move(g_openBuildings);
 		g_openBuildings.clear();
+		g_releaseTour.flags.clear();
+		TourShowPointer(false);
+		g_releaseTour.music = g_SoundSystem->GetCurrentMusicName();
+		g_releaseTour.musicLoops = g_SoundSystem->IsMusicLooping();
 
 		g_mainState->m_paused = false;
 		g_mainState->m_showUIElements = false;
@@ -1858,6 +2116,13 @@ namespace
 
 	void EndReleaseTour()
 	{
+		TourEndTalk();
+		TourClosePack();
+		TourClearTitle();
+		TourShowPointer(false);
+		for (const auto& [flag, value] : g_releaseTour.flags)
+			g_ScriptingSystem->SetFlag(flag, value);
+		g_releaseTour.flags.clear();
 		TourStopFight();
 		for (const auto& object : g_objectList)  // Whatever the Avatar summoned
 		{
@@ -1869,6 +2134,7 @@ namespace
 		g_releaseTour.monsters.clear();
 		g_releaseTourRunning = false;
 		g_releaseTourSpells.clear();
+		g_SoundSystem->UnloadVoices();
 		RestoreTourParty();
 		g_mainState->m_heightCutoff = g_releaseTour.heightCutoff;
 		g_firstPersonEnabled = false;
@@ -1905,6 +2171,15 @@ namespace
 		g_lastTime = static_cast<float>(GetTime());
 		if (g_WeatherSystem && g_WeatherSystem->GetWeather() != g_releaseTour.weather)
 			g_WeatherSystem->SetWeather(g_releaseTour.weather);
+
+		// The music that was playing before, once the weather has had its say.
+		if (g_SoundSystem->GetCurrentMusicName() != g_releaseTour.music)
+		{
+			if (!g_SoundSystem->GetCurrentMusicName().empty())
+				g_SoundSystem->StopMusic(g_SoundSystem->GetCurrentMusicName());
+			if (!g_releaseTour.music.empty())
+				g_SoundSystem->PlayMusic(g_releaseTour.music, -1, g_releaseTour.musicLoops);
+		}
 
 		g_cameraDistance = g_releaseTour.zoom;
 		g_cameraRotation = g_releaseTour.rotation;
@@ -1987,6 +2262,18 @@ namespace
 		else if (IsKeyPressed(KEY_B) && g_allowInput)
 			ToggleRoofUnderMouse();
 	}
+}
+
+bool TourStopKeyPressed()
+{
+	return (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))
+		&& (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) && IsKeyPressed(KEY_V);
+}
+
+void TourStop()
+{
+	if (g_releaseTourRunning)
+		EndReleaseTour();
 }
 
 void MainState::HandleDebugKeys()
@@ -5602,6 +5889,7 @@ void MainState::Draw()
 	{
 		g_gumpManager->Draw();
 	}
+	DrawTourPack();
 
 	// The release tour films combat without the banner across the top.
 	if (g_isCombatMode && m_combatMode && !g_releaseTourRunning)
@@ -5733,6 +6021,9 @@ void MainState::Draw()
 		DrawLineEx({ cx - arm, cy }, { cx + arm, cy }, 2.0f, Fade(WHITE, 0.7f));
 		DrawLineEx({ cx, cy - arm }, { cx, cy + arm }, 2.0f, Fade(WHITE, 0.7f));
 	}
+
+	DrawTourTitle();
+	DrawTourPointer();
 
 	if (g_WeatherSystem && g_WeatherSystem->IsUsecodeLightningActive())
 	{

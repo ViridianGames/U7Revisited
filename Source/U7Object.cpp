@@ -6474,7 +6474,8 @@ static void JukeboxRelease(int track, bool continuous)
 
 void U7Object::HandleJukeboxEgg()
 {
-	if (GetIsDead() || !g_Player)
+	// The release tour picks its own music, and moves the party about.
+	if (GetIsDead() || !g_Player || g_releaseTourRunning)
 		return;
 	U7Object* avatar = g_Player->GetAvatarObject();
 	if (!avatar)

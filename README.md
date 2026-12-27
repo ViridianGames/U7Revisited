@@ -9,10 +9,10 @@ https://ko-fi.com/viridiangames
 
 https://www.patreon.com/c/viridiangames
 
-<a href="https://www.youtube.com/watch?v=iDK5f3IkmrQ">
-  <img width="1280" height="720" alt="image" src="https://github.com/user-attachments/assets/c85f4858-9468-4a19-8698-f62361a0df4a" />
+<a href="https://www.youtube.com/watch?v=sOe2bqjdzos">
+  <img width="1280" height="720" alt="Ultima VII: Revisited trailer" src="https://img.youtube.com/vi/sOe2bqjdzos/maxresdefault.jpg" />
 </a>
-(Click for a preview of coming attractions.)
+(Click to watch the trailer.)
 
 ## Installation and Running the Engine
 

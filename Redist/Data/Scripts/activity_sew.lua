@@ -25,6 +25,10 @@ local SHEARS = 698
 local CLOTHES_A = 738 -- pants
 local CLOTHES_B = 249 -- top / garment
 
+-- What the next garment will be, for a staged scene: { shape =, frame =, cloth = }
+-- (cloth is the frame of the bolt it's cut from). Used once, then back to random.
+sew_next_garment = nil
+
 local QUAL_OURS = 60 -- mark items we created so cleanup is safe
 
 -- walk_to_pos / walk_to_object come from activity_common.lua (stand beside targets).
@@ -315,7 +319,8 @@ function activity_sew(npc_id)
                 sx, sy, sz = spot_near(loom)
             end
             if sx then
-                cloth = place_object_at(CLOTH, math.random(0, 4), sx, sy, sz, QUAL_OURS)
+                local bolt = sew_next_garment and sew_next_garment.cloth or math.random(0, 4)
+                cloth = place_object_at(CLOTH, bolt, sx, sy, sz, QUAL_OURS)
             end
             if valid_id(cloth) and object_exists(cloth) then
                 walk_to_object(npc_id, cloth, 1.2)
@@ -426,10 +431,16 @@ function activity_sew(npc_id)
                 -- Morph cloth → random garment (Exult Change_actor_action).
                 local pos = get_object_position(cloth)
                 local shnum = (math.random(2) == 1) and CLOTHES_A or CLOTHES_B
+                -- Any of the shape's frames: 738 has six, 249 has three.
+                local frame = math.random(0, shnum == CLOTHES_A and 5 or 2)
+                if sew_next_garment then
+                    shnum, frame = sew_next_garment.shape, sew_next_garment.frame
+                    sew_next_garment = nil
+                end
                 destroy_object(cloth)
                 cloth = nil
                 if pos then
-                    clothes = place_object_at(shnum, math.random(0, 3), pos.x, pos.y, pos.z, QUAL_OURS)
+                    clothes = place_object_at(shnum, frame, pos.x, pos.y, pos.z, QUAL_OURS)
                     cloth = clothes -- track as the item we're sewing
                 end
                 state = "drop_remnants"

@@ -641,7 +641,10 @@ void JumpCameraTo(Vector3 position);
 // Runs on real time, so it takes the same number of seconds at any frame rate.
 // 0 seconds jumps straight there.
 void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds);
-// The same, but keeps following an object until the next flight or StopCameraFlight.
+// The same, but swinging around by turn radians on the way, however far that is
+// (2 PI is once all the way round), at an even speed between a soft start and stop.
+void StartCameraOrbit(Vector3 target, float distance, float turn, float seconds);
+// Like StartCameraFlight, but keeps following an object until the next flight or StopCameraFlight.
 void StartCameraFollow(int objectId, float distance, float rotation, float seconds);
 void StopCameraFlight();
 // One smooth flight through several views (target, zoom, rotation in radians):

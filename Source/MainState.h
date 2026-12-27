@@ -656,4 +656,41 @@ int TourEnemiesLeft();
 void TourFirstPerson(bool on, float yawDegrees, float pitchDegrees);
 void TourFirstPersonLook(float yawDegrees, float pitchDegrees, float seconds, float height = -1.0f);
 
+// The tour's own mouse pointer, in interface coordinates (640 x 360). The real
+// mouse does nothing to a conversation or the prop backpack while the tour runs.
+void TourShowPointer(bool show, Vector2 at = { 0.0f, 0.0f });
+void TourPointAt(Vector2 to, float seconds);   // glide there
+Vector2 TourPointerPosition();
+void TourClick();        // a left click where the pointer is
+bool TakeTourClick();    // true once for each click meant for a conversation
+void DrawTourPointer();
+
+// Leave the conversation on screen, wherever it has got to.
+void TourEndTalk();
+bool TourStopKeyPressed();   // Ctrl+Shift+V
+void TourStop();
+
+// Set a game flag that goes back to what it was when the tour ends.
+void TourSetFlag(int flag, bool value);
+
+// A prop backpack, open on screen with its items where they are put. It belongs
+// to nobody, and is gone when closed or when the tour ends.
+struct TourPackItem
+{
+	int shape;
+	int frame;
+	Vector2 pos;   // inside the pack
+};
+void TourOpenPack(Vector2 at, const std::vector<TourPackItem>& items);
+bool TourPackSortButton(Vector2& spot);   // where to point; false if no pack is open
+void TourClosePack();
+void DrawTourPack();
+// The title: a picture near the top of the screen and a line of text at
+// the bottom. Load it ahead of time, as that takes a moment.
+void TourLoadTitle(const std::string& picture, const std::string& text);
+void TourShowTitle(float fadeSeconds);
+void TourHideTitle(float fadeSeconds);
+void TourClearTitle();
+void DrawTourTitle();
+
 #endif

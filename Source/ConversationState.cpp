@@ -10,6 +10,7 @@
 #include "U7Globals.h"
 #include "U7Object.h"
 #include "ConversationState.h"
+#include "MainState.h"
 #include "U7Localization.h"
 #include <string>
 #include <iomanip>
@@ -629,6 +630,9 @@ void ConversationState::OnEnter()
 	m_waitingForAnswer = false;
 	m_scriptFinished = false;
 	m_conversationActive = true;
+	// The release tour has its own pointer, and its own clicks.
+	m_DrawCursor = !g_releaseTourRunning;
+	TakeTourClick();
 	// FP mouselook locks the cursor; free it for dialogue answers.
 	SetFirstPersonMouseLook(false);
 }
@@ -680,6 +684,14 @@ void ConversationState::PopSavedAnswers()
 
 void ConversationState::Update()
 {
+	if (g_releaseTourRunning && TourStopKeyPressed())
+	{
+		TourStop();
+		return;
+	}
+
+	const bool clicked = g_releaseTourRunning ? TakeTourClick() : g_InputSystem->WasLButtonClicked();
+
 	if (m_scriptEnded)
 	{
 		// The script is gone: show what it said before it ended, then close.
@@ -690,7 +702,7 @@ void ConversationState::Update()
 			return;
 		}
 		m_currentDialogue = m_steps[0].dialog;
-		if (g_InputSystem->WasLButtonClicked())
+		if (clicked)
 			EraseTopStep();
 		return;
 	}
@@ -723,7 +735,7 @@ void ConversationState::Update()
 				{
 					m_waitingForAnswer = false; // Can't ask for an answer until dialogue is finished.
 				}
-				if (!m_waitingForAnswer && g_InputSystem->WasLButtonClicked())
+				if (!m_waitingForAnswer && clicked)
 				{
 					EraseTopStep();
 				}
@@ -787,7 +799,7 @@ void ConversationState::Update()
 
 	if (m_secondSpeakerActive)
 	{
-		if (g_InputSystem->WasLButtonClicked())
+		if (clicked)
 		{
 			EraseTopStep();
 			m_secondSpeakerActive = false;
@@ -809,12 +821,13 @@ void ConversationState::Update()
 					ReturnAmountFromNumberBar(m_GumpNumberBar->m_currentAmount);
 				}
 			}
-			else if (g_InputSystem->WasLButtonClicked())
+			else if (clicked)
 			{
 				std::vector<AnswerDrawInfo> answerItems;
 				BuildAnswerLayout(m_answers, answerItems);
 
-				const Vector2 mousePosition = GetMousePosition();
+				const Vector2 mousePosition = g_releaseTourRunning
+					? Vector2Scale(TourPointerPosition(), g_DrawScale) : GetMousePosition();
 				for (int i = 0; i < static_cast<int>(answerItems.size()); i++)
 				{
 					const Rectangle& guiRect = answerItems[i].hitRect;
@@ -866,7 +879,7 @@ void ConversationState::Update()
 			}
 		}
 	}
-	else if (m_scriptFinished && g_InputSystem->WasLButtonClicked())
+	else if (m_scriptFinished && clicked)
 	{
 		// if (m_steps.empty())
 		// {
@@ -978,9 +991,11 @@ void ConversationState::Draw()
 		}
 	}
 
-	DrawConsole();
-
-	DrawOutlinedText(g_ConversationFont, g_version.c_str(), Vector2{600, 340}, g_ConversationFont->baseSize, 1, WHITE);
+	if (!g_releaseTourRunning)
+	{
+		DrawConsole();
+		DrawOutlinedText(g_ConversationFont, g_version.c_str(), Vector2{600, 340}, g_ConversationFont->baseSize, 1, WHITE);
+	}
 
 	EndTextureMode();
 	DrawTexturePro(g_guiRenderTarget.texture,
@@ -990,6 +1005,22 @@ void ConversationState::Draw()
 		               -float(g_Engine->m_ScreenHeight)
 	               },
 	               {0, 0}, 0, WHITE);
+	DrawTourPointer();
+}
+
+bool ConversationState::GetAnswerSpot(const std::string& answer, Vector2& spot) const
+{
+	const auto it = std::find(m_answers.begin(), m_answers.end(), answer);
+	if (!m_waitingForAnswer || it == m_answers.end())
+		return false;
+
+	std::vector<AnswerDrawInfo> items;
+	BuildAnswerLayout(m_answers, items);
+	if (items.empty())
+		return false;
+	const Rectangle& rect = items[it - m_answers.begin()].hitRect;
+	spot = {rect.x + rect.width * 0.5f, rect.y + rect.height * 0.8f};   // low, so the hand leaves it readable
+	return true;
 }
 
 void ConversationState::AddAnswers(std::vector<std::string> answers)

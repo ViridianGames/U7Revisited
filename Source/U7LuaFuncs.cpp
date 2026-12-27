@@ -2751,6 +2751,20 @@ static int LuaCameraFlyTo(lua_State *L)
     return 0;
 }
 
+// camera_orbit(x, z, zoom, turn, seconds)
+// Moves like camera_fly_to while swinging around by turn degrees from the current
+// angle: 360 goes once all the way round, -360 the other way. Returns at once.
+static int LuaCameraOrbit(lua_State *L)
+{
+    const float x = std::clamp((float)luaL_checknumber(L, 1), 0.0f, 3071.0f);
+    const float z = std::clamp((float)luaL_checknumber(L, 2), 0.0f, 3071.0f);
+    const float zoom = std::clamp((float)luaL_checknumber(L, 3), 8.0f, 80.0f);
+    const float turn = (float)luaL_checknumber(L, 4);
+    const float seconds = (float)luaL_checknumber(L, 5);
+    StartCameraOrbit(Vector3{ x, 0.0f, z }, zoom, turn * DEG2RAD, seconds);
+    return 0;
+}
+
 // camera_fly_path(seconds, x, z, zoom, angle, x, z, zoom, angle, ...)
 // One flight through each view in turn: eases out of the current view and into
 // the last, at an even speed in between, without stopping on the way. Returns
@@ -2875,6 +2889,141 @@ static int LuaTourStopFight(lua_State *L)
 {
     TourStopFight();
     return 0;
+}
+
+// tour_load_voice(path) -> seconds: get a recorded line ready; 0 if there is no such file
+static int LuaTourLoadVoice(lua_State *L)
+{
+    lua_pushnumber(L, g_SoundSystem ? g_SoundSystem->LoadVoice(luaL_checkstring(L, 1)) : 0.0f);
+    return 1;
+}
+
+// tour_play_voice(path) -> bool: play a line loaded with tour_load_voice
+static int LuaTourPlayVoice(lua_State *L)
+{
+    lua_pushboolean(L, g_SoundSystem && g_SoundSystem->PlayVoice(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+// tour_music(track, fade_seconds): fade out the music, then loop this track; 0 for silence
+static int LuaTourMusic(lua_State *L)
+{
+    const int track = static_cast<int>(luaL_checkinteger(L, 1));
+    const float fadeSeconds = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    if (g_SoundSystem)
+        g_SoundSystem->ChangeMusic(track > 0 ? BuildU7MusicPath(track) : "", fadeSeconds);
+    return 0;
+}
+
+// tour_pointer(x, y) shows the tour's own mouse pointer there; tour_pointer() hides it
+static int LuaTourPointer(lua_State *L)
+{
+    if (lua_gettop(L) < 2)
+        TourShowPointer(false);
+    else
+        TourShowPointer(true, { (float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2) });
+    return 0;
+}
+
+// tour_point_at(what, seconds) -> bool: glide the pointer to an answer on screen
+// ("job"), or to the prop backpack's Sort button ("sort" with no conversation on)
+static int LuaTourPointAt(lua_State *L)
+{
+    const std::string what = luaL_checkstring(L, 1);
+    const float seconds = (float)luaL_optnumber(L, 2, 1.0);
+    Vector2 spot = { 0.0f, 0.0f };
+    const bool talking = g_StateMachine->GetCurrentState() == STATE_CONVERSATIONSTATE;
+    const bool found = talking ? g_ConversationState->GetAnswerSpot(what, spot)
+                               : (what == "sort" && TourPackSortButton(spot));
+    if (found)
+        TourPointAt(spot, seconds);
+    lua_pushboolean(L, found);
+    return 1;
+}
+
+// tour_click(): a left click where the tour's pointer is
+static int LuaTourClick(lua_State *L)
+{
+    (void)L;
+    TourClick();
+    return 0;
+}
+
+// tour_end_talk(): leave the conversation on screen, wherever it has got to
+static int LuaTourEndTalk(lua_State *L)
+{
+    (void)L;
+    TourEndTalk();
+    return 0;
+}
+
+// tour_set_flag(flag, value): set a game flag that is put back when the tour ends
+static int LuaTourSetFlag(lua_State *L)
+{
+    TourSetFlag((int)luaL_checkinteger(L, 1), lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+// tour_open_pack(x, y, { { shape, frame, x, y }, ... }): open a prop backpack
+static int LuaTourOpenPack(lua_State *L)
+{
+    const Vector2 at = { (float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2) };
+    luaL_checktype(L, 3, LUA_TTABLE);
+    std::vector<TourPackItem> items;
+    const lua_Integer count = luaL_len(L, 3);
+    for (lua_Integer i = 1; i <= count; ++i)
+    {
+        lua_rawgeti(L, 3, i);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        int value[4] = { 0, 0, 0, 0 };
+        for (int k = 0; k < 4; ++k)
+        {
+            lua_rawgeti(L, -1, k + 1);
+            value[k] = (int)lua_tointeger(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        items.push_back({ value[0], value[1], { (float)value[2], (float)value[3] } });
+    }
+    TourOpenPack(at, items);
+    return 0;
+}
+
+// tour_close_pack(): close the prop backpack and do away with it
+static int LuaTourClosePack(lua_State *L)
+{
+    (void)L;
+    TourClosePack();
+    return 0;
+}
+
+// tour_load_title(picture, text): get a title ready, a picture near the
+// top of the screen and a line of text at the bottom
+static int LuaTourLoadTitle(lua_State *L)
+{
+    TourLoadTitle(luaL_checkstring(L, 1), luaL_checkstring(L, 2));
+    return 0;
+}
+
+// tour_show_title(seconds): fade in the title that tour_load_title got ready
+static int LuaTourShowTitle(lua_State *L)
+{
+    TourShowTitle((float)luaL_optnumber(L, 1, 1.0));
+    return 0;
+}
+
+// tour_hide_title(seconds): fade the title out again
+static int LuaTourHideTitle(lua_State *L)
+{
+    TourHideTitle((float)luaL_optnumber(L, 1, 1.0));
+    return 0;
+}
+
+// tour_spells_left() -> int: how many of tour_fight's spells the Avatar has yet to cast
+static int LuaTourSpellsLeft(lua_State *L)
+{
+    lua_pushinteger(L, static_cast<lua_Integer>(g_releaseTourSpells.size()));
+    return 1;
 }
 
 static int LuaTourEnemiesLeft(lua_State *L)
@@ -8622,6 +8771,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "set_camera_destination_angle", LuaSetCameraDestinationAngle);
     g_ScriptingSystem->RegisterScriptFunction( "jump_camera_angle", LuaJumpCameraAngle);
     g_ScriptingSystem->RegisterScriptFunction( "camera_fly_to", LuaCameraFlyTo);
+    g_ScriptingSystem->RegisterScriptFunction( "camera_orbit", LuaCameraOrbit);
     g_ScriptingSystem->RegisterScriptFunction( "camera_follow_npc", LuaCameraFollowNpc);
     g_ScriptingSystem->RegisterScriptFunction( "set_time_of_day", LuaSetTimeOfDay);
     g_ScriptingSystem->RegisterScriptFunction( "set_off_firework", LuaSetOffFirework);
@@ -8634,7 +8784,21 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction( "tour_first_person_look", LuaTourFirstPersonLook);
     g_ScriptingSystem->RegisterScriptFunction( "tour_shooting_star", LuaTourShootingStar);
     g_ScriptingSystem->RegisterScriptFunction( "tour_enemies_left", LuaTourEnemiesLeft);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_spells_left", LuaTourSpellsLeft);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_load_voice", LuaTourLoadVoice);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_play_voice", LuaTourPlayVoice);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_music", LuaTourMusic);
     g_ScriptingSystem->RegisterScriptFunction( "tour_cast", LuaTourCast);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_pointer", LuaTourPointer);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_point_at", LuaTourPointAt);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_click", LuaTourClick);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_end_talk", LuaTourEndTalk);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_set_flag", LuaTourSetFlag);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_open_pack", LuaTourOpenPack);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_close_pack", LuaTourClosePack);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_load_title", LuaTourLoadTitle);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_show_title", LuaTourShowTitle);
+    g_ScriptingSystem->RegisterScriptFunction( "tour_hide_title", LuaTourHideTitle);
     g_ScriptingSystem->RegisterScriptFunction( "open_roof", LuaOpenRoof);
     g_ScriptingSystem->RegisterScriptFunction( "close_roof", LuaCloseRoof);
     g_ScriptingSystem->RegisterScriptFunction( "close_all_roofs", LuaCloseAllRoofs);

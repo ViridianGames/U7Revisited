@@ -60,6 +60,8 @@ work the same way.
 | `T_MAKESAVE=1` | save to slot 0 ten seconds in (in the run folder's own `Saves`) |
 | `T_DUMP=1` | write `objects.csv` and `walkable.bin` (3072x3072 bytes) to the out dir and quit |
 | `T_CLICK=n` | click through conversations, a line every n frames (each line is also written to `run.log`) |
+| `T_JITTER=1` | make the clock slightly uneven, as in the real game, to catch jerky movement |
+| `T_CAMLOG=1` | write a `CAM` line to `run.log` for every frame: its number, the angle seen, the angle the game believes, target x and z, zoom |
 | `T_FROM_BOOT=1` | take stills from the first frame, not from the scene's start |
 
 Lua `t_main_menu()` opens Options, flips its tabs and presses Back to Main Menu;

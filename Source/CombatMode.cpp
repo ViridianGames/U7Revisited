@@ -1152,7 +1152,7 @@ void TurnBasedCombatMode::BeginInterTurnPause()
 	m_phase = Phase::Planning;
 	m_activeUnitId = -1;
 	ClearReachableTiles();
-	m_interTurnPauseRemaining = kInterTurnPauseSeconds;
+	m_interTurnPauseRemaining = g_releaseTourRunning ? kTourInterTurnPauseSeconds : kInterTurnPauseSeconds;
 	// Drop enemy camera lock between turns; next StartUnitTurn re-centers/locks.
 	g_cameraLockObjectId = -1;
 }

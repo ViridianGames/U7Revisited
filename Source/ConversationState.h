@@ -88,6 +88,8 @@ public:
 	void ClearAnswers() { m_answers.clear(); }
 	void GetAnswers(const std::string& func_name);
 	void SetAnswer(const std::string& func_name, const std::string& answer);
+	// Where to point to pick an answer, in interface coordinates. False if it isn't.
+	bool GetAnswerSpot(const std::string& answer, Vector2& spot) const;
 	// Usecode push_answers / pop_answers: a stack, so a question asked inside
 	// another (an examination inside a conversation) gets back the right list.
 	void SaveAnswers();

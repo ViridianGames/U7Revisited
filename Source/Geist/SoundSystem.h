@@ -80,6 +80,9 @@ public:
    void PlayMusic(std::string fName, float volume = -1, bool loop = false);
    void StopMusic(std::string fName);
    void SetMusicLooping(bool loop);
+   // Fades out whatever is playing, then loops fName, or leaves silence if it
+   // is empty. Asking for the music already playing just lets it play on.
+   void ChangeMusic(const std::string& fName, float fadeSeconds);
 
    // One-shot instrument clip (Audio/Music/NNbg.ogg) via PlaySound; ducks BGM while any play.
    // Returns true if playback started; false if toggled off (same object was already playing).
@@ -93,6 +96,15 @@ public:
    // One-shot at a world position that can overlap copies of itself (several
    // fireworks bursting at once). pitch 1.0 is the recorded pitch.
    void PlaySoundAtPosition(const std::string& soundPath, Vector3 worldPos, float maxRange = -1.0f, float pitch = 1.0f);
+   // Recorded narration, one line at a time, played at its recorded level
+   // whatever the sound volume is. The music drops while a line plays.
+   // Load lines ahead of time, so reading the file doesn't cause a hitch.
+   // LoadVoice always reads the file again (it may have been re-recorded) and
+   // returns the line's length in seconds, or 0 if it can't be loaded.
+   float LoadVoice(const std::string& path);
+   bool PlayVoice(const std::string& path);  // Cuts off a line still playing
+   void UnloadVoices();                      // Stops the line and frees them all
+
    // Everything the game world is playing: music, instruments, looping effects.
    void StopWorldSounds();
 
@@ -102,6 +114,7 @@ public:
    float GetGlobalSoundVolume() { return m_GlobalSoundVolume; }
    float GetGlobalMusicVolume() { return m_GlobalMusicVolume; }
    const std::string& GetCurrentMusicName() const { return m_currentMusicName; }
+   bool IsMusicLooping() const { return m_musicLoops; }
    float GetSpatialDefaultRange() const { return m_defaultSpatialRange; }
 
    // Call Shutdown() while hook targets are still alive; it clears the hooks.
@@ -128,6 +141,16 @@ private:
    // Aliases from PlaySoundAtPosition, freed once they finish.
    std::vector<Sound> m_oneShotAliases;
 
+   std::unordered_map<std::string, Sound> m_voices;
+   std::string m_currentVoice;       // Empty when nobody is speaking
+   float m_voiceDuck = 1.0f;         // Music level: 1 is normal, less while a voice plays
+
+   float m_musicFade = 1.0f;         // Falls to 0 while ChangeMusic fades out
+   float m_musicFadeRate = 0.0f;     // Per second; 0 when not fading
+   std::string m_nextMusic;          // Plays once the fade is over
+
+   void UpdateMusicLevel(float dt);
+   void CancelMusicFade();
    void ClearOneShotAliases();
 
    void ClearAllInstruments();

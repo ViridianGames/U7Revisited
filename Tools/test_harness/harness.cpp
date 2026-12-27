@@ -14,6 +14,8 @@
 #include "U7Object.h"
 #include "U7Player.h"
 #include "PathfindingSystem.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -35,9 +37,23 @@ static std::string OutDir()
 	return s ? s : "shots";
 }
 
+// T_JITTER=1: the clock also moves on within a frame, by a different amount each
+// frame, as it does in the real game. Shows up anything that moves unevenly.
 extern "C" double __wrap_GetTime()
 {
-	return g_frame / 60.0;
+	static const bool jitter = EnvInt("T_JITTER", 0) != 0;
+	if (!jitter)
+		return g_frame / 60.0;
+
+	static long frame = -1;
+	static double spent = 0.0;
+	if (frame != g_frame)
+	{
+		frame = g_frame;
+		spent = (rand() % 1000) / 1000000.0;   // the frame starts up to 1 ms late
+	}
+	spent = std::min(spent + (rand() % 100) / 10000000.0, 0.008);
+	return g_frame / 60.0 + spent;
 }
 
 extern "C" float __wrap_GetFrameTime()
@@ -128,12 +144,26 @@ void T_Tick(bool running, void (*start)())
 	}
 }
 
+// T_CAMLOG=1: the camera as drawn, every frame: the angle it is really looking
+// from, the angle the game believes, and where it looks (degrees and tiles).
+static void LogCamera()
+{
+	const float dx = g_camera.position.x - g_camera.target.x;
+	const float dz = g_camera.position.z - g_camera.target.z;
+	fprintf(stderr, "CAM %ld %.4f %.4f %.4f %.4f %.4f\n", g_frame, atan2f(dx, dz) * RAD2DEG - 45.f,
+		g_cameraRotation * RAD2DEG, g_camera.target.x, g_camera.target.z, g_camera.fovy);
+}
+
 // Every drawn frame: take a still every T_EVERY frames, or feed a video, between
 // T_FROM and T_TO seconds after the scene starts. Quit after T_TO.
 extern "C" void __wrap_EndDrawing()
 {
 	if (g_started < 0 && getenv("T_FROM_BOOT") && g_frame > 0)
 		g_started = g_frame;
+
+	static const bool logCamera = EnvInt("T_CAMLOG", 0) != 0;
+	if (logCamera && g_started >= 0)
+		LogCamera();
 
 	if (g_started >= 0)
 	{

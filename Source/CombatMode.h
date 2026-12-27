@@ -308,6 +308,7 @@ private:
 	int m_resolveNoProgressFrames = 0; // frames with no meaningful pos change
 	float m_interTurnPauseRemaining = 0.0f; // delay before next StartUnitTurn
 	static constexpr float kInterTurnPauseSeconds = 0.5f;
+	static constexpr float kTourInterTurnPauseSeconds = 0.1f; // the release tour keeps things moving
 	static constexpr float kTourPlanSeconds = 1.0f;
 	static constexpr float kTourSpellPauseSeconds = 2.0f; // let the spell play out
 	static constexpr int kResolveStuckFrames = 180; // ~3s at 60fps
