@@ -219,8 +219,9 @@ private:
 	static constexpr float kApEpsilon = 0.001f;
 	static constexpr float kEngageRangeSlack = 0.85f;
 
-	/// Soft-center on the active unit without locking; Avatar must stay on-screen.
+	/// Center or follow the active unit according to camera mode.
 	void CenterCameraOnActiveUnit();
+	void EnsureFirstPersonCameraTracksParty();
 	void RebuildInitiative(MainState& main);
 	// Mid-fight: EnrollNearby adds hostiles to participants but initiative was
 	// only snapshotted on enter. Sync inserts/drops without resetting the

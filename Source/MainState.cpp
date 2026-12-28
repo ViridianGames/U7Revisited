@@ -2448,8 +2448,125 @@ void MainState::HandleDebugKeys()
 	}
 }
 
+void MainState::HandlePartyPaperdollAndTargetKeys()
+{
+	if (g_releaseTourRunning)
+		return;
+
+	if (IsKeyPressed(KEY_I) && g_Player && g_gumpManager)
+	{
+		std::vector<int> partyMembers;
+		auto addPartyMember = [&](int npcId)
+		{
+			const auto npcIt = g_NPCData.find(npcId);
+			if (npcIt != g_NPCData.end() && npcIt->second
+				&& npcIt->second->m_objectID >= 0
+				&& std::find(partyMembers.begin(), partyMembers.end(), npcId) == partyMembers.end())
+			{
+				partyMembers.push_back(npcId);
+			}
+		};
+
+		addPartyMember(0);
+		for (int npcId : g_Player->GetPartyMemberIds())
+			addPartyMember(npcId);
+
+		if (partyMembers.empty())
+		{
+			if (g_isCombatMode)
+				AddCombatConsoleString("No party character screens are available.", YELLOW);
+			else
+				AddConsoleString("No party character screens are available.", YELLOW);
+		}
+		else
+		{
+			int lastOpenIndex = -1;
+			for (auto gumpIt = g_gumpManager->m_GumpList.rbegin();
+				gumpIt != g_gumpManager->m_GumpList.rend() && lastOpenIndex < 0; ++gumpIt)
+			{
+				GumpPaperdoll* paperdoll = dynamic_cast<GumpPaperdoll*>(gumpIt->get());
+				if (!paperdoll)
+					continue;
+
+				auto memberIt = std::find(partyMembers.begin(), partyMembers.end(), paperdoll->GetNpcId());
+				if (memberIt != partyMembers.end())
+					lastOpenIndex = static_cast<int>(memberIt - partyMembers.begin());
+			}
+
+			const int nextIndex = (lastOpenIndex + 1) % static_cast<int>(partyMembers.size());
+			const int nextNpcId = partyMembers[static_cast<size_t>(nextIndex)];
+			GumpPaperdoll* existing = FindPaperdollByNpcId(nextNpcId);
+			if (existing)
+			{
+				auto gumpIt = std::find_if(g_gumpManager->m_GumpList.begin(),
+					g_gumpManager->m_GumpList.end(), [existing](const std::shared_ptr<Gump>& gump) {
+						return gump.get() == existing;
+					});
+				if (gumpIt != g_gumpManager->m_GumpList.end()
+					&& gumpIt != g_gumpManager->m_GumpList.end() - 1)
+				{
+					std::shared_ptr<Gump> paperdoll = *gumpIt;
+					g_gumpManager->m_GumpList.erase(gumpIt);
+					g_gumpManager->m_GumpList.push_back(std::move(paperdoll));
+				}
+			}
+			else
+			{
+				auto paperdoll = std::make_shared<GumpPaperdoll>();
+				paperdoll->Setup(nextNpcId);
+				paperdoll->OnEnter();
+				g_gumpManager->AddGump(paperdoll);
+			}
+		}
+	}
+
+	if (!IsKeyPressed(KEY_B) || (g_gumpManager && g_gumpManager->m_draggingObject))
+		return;
+
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar)
+		return;
+
+	if (IsCombatSpellTargeting())
+	{
+		SpellData* spell = GetSpellData(m_combatSpellTargetingSpellId);
+		U7Object* caster = GetObjectFromID(m_combatSpellTargetingCasterId);
+		if (!spell || !caster)
+		{
+			if (g_isCombatMode)
+				AddCombatConsoleString("Could not select the Avatar as the spell target.", RED);
+			else
+				AddConsoleString("Could not select the Avatar as the spell target.", RED);
+			CancelCombatSpellTargeting();
+		}
+		else if (spell->groundTarget)
+		{
+			IssueCombatGroundSpellOrder(caster, m_combatSpellTargetingSpellId,
+				static_cast<int>(std::floor(avatar->m_Pos.x)),
+				static_cast<int>(std::floor(avatar->m_Pos.z)), avatar->m_Pos.y);
+			CancelCombatSpellTargeting();
+		}
+		else
+		{
+			IssueCombatSpellOrder(caster, m_combatSpellTargetingSpellId, avatar);
+			CancelCombatSpellTargeting();
+		}
+		return;
+	}
+
+	if (m_objectSelectionMode)
+	{
+		if (m_selectingGroundTile)
+			CommitTileSelection(avatar);
+		else
+			CommitUseCursorTarget(static_cast<int>(avatar->m_ID));
+	}
+}
+
 void MainState::HandleGameKeys()
 {
+	HandlePartyPaperdollAndTargetKeys();
+
 	if (IsKeyPressed(KEY_KP_ENTER))
 	{
 		AdvanceGameHour();
@@ -3104,6 +3221,18 @@ static bool GroundSpellTileFrom(U7Object* selected, float preferredY, int& objId
 	if (tx < 0 || tz < 0 || tx >= 3072 || tz >= 3072)
 		return false;
 	return true;
+}
+
+void MainState::StartObjectSelectionMode()
+{
+	m_objectSelectionMode = true;
+	m_doingObjectSelection = true;
+	m_pendingUseTargetId = -1;
+	m_selectingGroundTile = false;
+	// Inventory and paperdoll double-clicks run before ResolveUseCursorTarget
+	// in the same frame. That click must not also become the target.
+	m_deferGroundTileClick = true;
+	AddConsoleString("Select a target or tile. Press B to select the Avatar (or its tile), or Esc to cancel.", SKYBLUE);
 }
 
 void MainState::StartTileSelectionMode(float preferredY)
@@ -4275,11 +4404,11 @@ void MainState::ApplyNpcPathResults()
 			if (g_pathfindingSystem && g_pathfindingSystem->GetFrozenSearchObjectId() == npc->m_ID)
 				g_pathfindingSystem->ClearFrozenSearchGraph();
 
-			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
-				std::to_string(res.npcID) + " walking to (" +
-				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
-				") waypoints=" + std::to_string(npc->m_pathWaypoints.size()) +
-				(npc->m_pathIsPartial ? " (leg " + std::to_string(npc->m_pathLegs) + ")" : ""));
+			//NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+			//	std::to_string(res.npcID) + " walking to (" +
+			//	std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) +
+			//	") waypoints=" + std::to_string(npc->m_pathWaypoints.size()) +
+			//	(npc->m_pathIsPartial ? " (leg " + std::to_string(npc->m_pathLegs) + ")" : ""));
 		}
 		else
 		{
@@ -4288,10 +4417,10 @@ void MainState::ApplyNpcPathResults()
 			if (!res.activity)
 				++npc->m_schedulePathFailures;
 			npc->StopNpcWalk(false);
-			NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
-				std::to_string(res.npcID) + " has no path to (" +
-				std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) + ")" +
-				(res.failReason.empty() ? "" : (" | " + res.failReason)));
+			//NPCDebugPrint(std::string(res.activity ? "Activity" : "Schedule") + ": NPC " +
+			//	std::to_string(res.npcID) + " has no path to (" +
+			//	std::to_string((int)res.dest.x) + "," + std::to_string((int)res.dest.z) + ")" +
+			//	(res.failReason.empty() ? "" : (" | " + res.failReason)));
 		}
 	}
 }
@@ -5960,13 +6089,20 @@ void MainState::Draw()
 		m_npcListWindow->Draw();
 	}
 
-	// Draw cursor AFTER dialog so it appears on top (skip while FP mouselook owns the mouse).
-	if (!m_paused && m_showUIElements && !g_firstPersonMouseLookActive)
+	// Draw the selector cursor at the crosshair in mouse-look, otherwise at the mouse.
+	if (!m_paused && m_showUIElements
+		&& (!g_firstPersonMouseLookActive || m_objectSelectionMode))
 	{
+		const float cursorX = g_firstPersonMouseLookActive
+			? static_cast<float>(GetScreenWidth()) * 0.5f
+			: static_cast<float>(GetMouseX());
+		const float cursorY = g_firstPersonMouseLookActive
+			? static_cast<float>(GetScreenHeight()) * 0.5f
+			: static_cast<float>(GetMouseY());
 		if (m_errorCursorFramesRemaining > 0 && m_errorCursor != nullptr)
 		{
 			// Show error cursor for 5 frames after drag/drop error
-			DrawTextureEx(*m_errorCursor, { float(GetMouseX()), float(GetMouseY()) }, 0, g_DrawScale, WHITE);
+			DrawTextureEx(*m_errorCursor, { cursorX, cursorY }, 0, g_DrawScale, WHITE);
 		}
 		else if (m_objectSelectionMode && g_objectSelectCursor)
 		{
@@ -5974,7 +6110,7 @@ void MainState::Draw()
 			const float halfW = g_objectSelectCursor->width * g_DrawScale * 0.5f;
 			const float halfH = g_objectSelectCursor->height * g_DrawScale * 0.5f;
 			DrawTextureEx(*g_objectSelectCursor,
-				{ float(GetMouseX()) - halfW, float(GetMouseY()) - halfH },
+				{ cursorX - halfW, cursorY - halfH },
 				0, g_DrawScale, WHITE);
 		}
 		else
@@ -6637,9 +6773,9 @@ void MainState::HandlePathfindButton()
 			npcObj->m_isSchedulePath = false;
 			npcObj->m_pathfindingPending = false;
 
-			NPCDebugPrint("Schedule: NPC " + std::to_string(npcData->m_objectID) +
-				" far (" + std::to_string((int)dist) + " tiles), teleported to (" +
-				std::to_string((int)npcObj->m_Dest.x) + "," + std::to_string((int)npcObj->m_Dest.z) + ")");
+			//NPCDebugPrint("Schedule: NPC " + std::to_string(npcData->m_objectID) +
+			//	" far (" + std::to_string((int)dist) + " tiles), teleported to (" +
+			//	std::to_string((int)npcObj->m_Dest.x) + "," + std::to_string((int)npcObj->m_Dest.z) + ")");
 		}
 	}
 
@@ -7556,12 +7692,18 @@ void MainState::HandleCombatOrderKeys()
 	if (g_gumpManager && !g_gumpManager->m_GumpList.empty())
 		return;
 
-	if (!IsKeyPressed(KEY_H) && !IsKeyPressed(KEY_A))
+	const bool firstPersonCombatCamera = g_firstPersonEnabled && m_combatMode
+		&& m_combatMode->GetStyle() != CombatStyle::TurnBased;
+	const bool autoOrderPressed = IsKeyPressed(KEY_A)
+		&& (!firstPersonCombatCamera || IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+	if (!IsKeyPressed(KEY_H) && !autoOrderPressed)
 		return;
 
 	if (m_combatSelectedPartyMemberObjectId < 0)
 	{
-		AddCombatConsoleString("Select a party member first (click them), then press H (Hold) or A (Automatic).", YELLOW);
+		AddCombatConsoleString(firstPersonCombatCamera
+			? "Select a party member first, then press H (Hold) or Ctrl+A (Automatic)."
+			: "Select a party member first (click them), then press H (Hold) or A (Automatic).", YELLOW);
 		return;
 	}
 
@@ -7571,7 +7713,7 @@ void MainState::HandleCombatOrderKeys()
 
 	if (IsKeyPressed(KEY_H))
 		IssueCombatHoldOrder(member);
-	else if (IsKeyPressed(KEY_A))
+	else if (autoOrderPressed)
 		IssueCombatAutomaticOrder(member);
 }
 
@@ -8093,7 +8235,11 @@ void MainState::PauseCombatForOrders()
 	}
 	AddCombatConsoleString("Combat paused.", YELLOW);
 	AddCombatConsoleString("Click a party member, then click an enemy or the ground to assign orders.", WHITE);
-	AddCombatConsoleString("H: Hold   A: Automatic   Spellbook: cast on any target.", WHITE);
+	const bool firstPersonCombatCamera = g_firstPersonEnabled && m_combatMode
+		&& m_combatMode->GetStyle() != CombatStyle::TurnBased;
+	AddCombatConsoleString(firstPersonCombatCamera
+		? "H: Hold   Ctrl+A: Automatic   Spellbook: cast on any target."
+		: "H: Hold   A: Automatic   Spellbook: cast on any target.", WHITE);
 	AddCombatConsoleString("Press Space when ready to resume.", WHITE);
 }
 
@@ -8111,9 +8257,9 @@ bool MainState::BeginCombatSpellTargeting(int spellId, int casterObjectId)
 		? spell->name
 		: (spell->name + " (" + spell->words + ")");
 	if (spell->groundTarget)
-		AddCombatConsoleString("Select a tile for " + label + ".", SKYBLUE);
+		AddCombatConsoleString("Select a tile for " + label + " (B: Avatar tile, Esc: cancel).", SKYBLUE);
 	else
-		AddCombatConsoleString("Select a target for " + label + ".", SKYBLUE);
+		AddCombatConsoleString("Select a target for " + label + " (B: Avatar, Esc: cancel).", SKYBLUE);
 	return true;
 }
 
@@ -8545,9 +8691,13 @@ void MainState::HandleCombatOrdersClick()
 		}
 		else
 		{
+			const bool firstPersonCombatCamera = g_firstPersonEnabled && m_combatMode
+				&& m_combatMode->GetStyle() != CombatStyle::TurnBased;
 			AddCombatConsoleString(
 				"Selected " + clicked->m_name + " (" + DescribeCombatOrder(clicked)
-				+ ") — enemy/ground, or H Hold / A Automatic.",
+				+ (firstPersonCombatCamera
+					? ") — enemy/ground, or H Hold / Ctrl+A Automatic."
+					: ") — enemy/ground, or H Hold / A Automatic."),
 				SKYBLUE);
 		}
 		return;

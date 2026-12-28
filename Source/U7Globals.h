@@ -624,6 +624,9 @@ extern int g_cameraLockObjectId;
 
 bool IsCameraLocked();
 bool IsCameraLockedToAvatar();
+bool IsFirstPersonCombatPartyMember(const U7Object* object);
+// True for a party member directly obstructing the locked first-person combat view.
+bool IsFirstPersonCombatPartyBlocker(const U7Object* object);
 
 void LockCameraToObject(int objectId);
 void LockCameraToAvatar();
