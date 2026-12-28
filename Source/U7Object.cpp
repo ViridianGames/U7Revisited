@@ -8367,7 +8367,10 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		const int frameCount = int(walkTextures[finalAngle].size());
 		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
 		// Flyers keep beating their wings while they hover.
-		if ((!m_isMoving && !m_isFlying) || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
+		// Dialogue freezes the world but still draws it, so a walker caught mid-step stands.
+		const bool talking = g_StateMachine && g_StateMachine->GetCurrentState() == STATE_CONVERSATIONSTATE;
+		if ((!m_isFlying && (!m_isMoving || talking)) || (g_mainState && g_mainState->m_paused))
+			legacyPhase = 0;
 
 		finalTexture = walkTextures[finalAngle][legacyPhase];
 		if (uprightSheet)
