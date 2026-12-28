@@ -209,10 +209,13 @@ void U7Player::LoadFromJson(const json& j)
 
 	if (m_AvatarObject)
 	{
+		// These also set the default name for the gender, so put the saved name back after.
+		const std::string savedName = m_PlayerName;
 		if (m_isMale)
 			SetAvatarMale();
 		else
 			SetAvatarFemale();
+		m_PlayerName = savedName;
 
 		// Prefer position already restored on the object via objects[] + SetPos.
 		// Player JSON may override if present (use SetPos so bbox/chunk stay valid).
