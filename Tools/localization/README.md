@@ -10,7 +10,14 @@ The engine side (`Source/U7Localization.*`) works like this:
 * Any file below `Data/Lang/<lang>/` overrides the file at the same path below `Data/`
   (`Scripts/*.lua`, `Fonts/*.ttf`). Other relative paths work too: `Data/Lang/<lang>/Images/GUI/gumps.png`
   overrides `Images/GUI/gumps.png`.
-* `Data/Lang/<lang>/strings.txt` translates engine UI words, e.g. `Yes=Ja` and `No=Nein`.
+* `Data/Lang/<lang>/strings.txt` translates engine UI text: menu and option labels, GUI widgets
+  (through `SetGuiTextTranslator` in Geist), HUD, stats panel tabs, item tooltips, console messages
+  and words the engine hands to scripts (`him`/`her`, `Milord`/`Milady`). One `English=Translation`
+  per line; text without an entry stays as written.
+* `Data/Lang/<lang>/names.txt` translates shown item names. Each line is a raw `STATIC/TEXT.FLX`
+  entry, a tab and its translation (same `article/name//plural` format). Engine logic keeps using
+  the original names.
+* GUI fonts and sprite sheets from `.ghost` files load through the language pack too.
 * TTF fonts are loaded with printable ASCII plus Latin-1 (umlauts, accents) instead of ASCII only.
 
 ## Building a language pack
@@ -29,17 +36,26 @@ done
 python3 Tools/localization/localize_gumps.py /path/to/english/STATIC /path/to/translated/STATIC \
     Redist/Images/GUI/gumps.png Redist/GUI Redist/Data/Lang/de/Images/GUI/gumps.png
 
-# 4. UI words
-printf 'Yes=Ja\nNo=Nein\n' > Redist/Data/Lang/de/strings.txt
+# 4. UI text (German example in Tools/localization/de/strings.txt)
+cp Tools/localization/de/strings.txt Redist/Data/Lang/de/strings.txt
+
+# 5. Item names from the English and the translated TEXT.FLX
+python3 Tools/localization/item_names.py /path/to/english/STATIC/TEXT.FLX \
+    /path/to/translated/STATIC/TEXT.FLX Redist/Data/Lang/de/names.txt
 ```
+
+For German, step 1 can take `--extra Tools/localization/de/extra_dialogue.txt`: translations of
+texts that U7Revisited added itself (barks, shop lists, new books), which no usecode file contains.
 
 `translate.py` pairs every usecode function in `Data/usecode.dis` with the same function in
 the translated `USECODE` binary, and maps their strings in code order. Long strings are also
 split at paragraph (`~~`) and page (`*`) breaks, as the Lua scripts usually do. It then replaces the
 string literals of each Lua script and writes the result to `Data/Lang/<lang>/Scripts`. Single-word
 literals are only translated when the script uses them as answers, and literals used for logic, such
-as `type(v) == "number"`, are left alone. Strings the scripts rewrote by hand are reported as missing
-and stay English.
+as `type(v) == "number"`, are left alone. A literal that is only part of a usecode string gets the
+matching sentences of the translation, and a lightly edited one (typo fixed, shortened with "...")
+is matched by similarity. Anything else is reported as missing and stays English; `--extra` covers it.
+Scripts in `KEEP_ORIGINAL` (the sign word lists) are left untranslated.
 
 `ucmap.py` holds the byte to character table of the translation (`DE_CHARS` covers the
 German fan translation's umlaut codes). Add a table for other languages.

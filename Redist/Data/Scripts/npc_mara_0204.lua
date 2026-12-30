@@ -22,7 +22,7 @@ function npc_mara_0204(eventid, objectref)
             add_dialogue("You see a well-muscled woman who lifts her head in acknowledgement of your presence.")
             set_flag(649, true)
         else
-            add_dialogue("\"Yes, \" .. var_0000 .. \"?\"")
+            add_dialogue("\"Yes, " .. var_0000 .. "?\"")
         end
         while true do
             local answer = get_answer()

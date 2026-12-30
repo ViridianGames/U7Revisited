@@ -13,12 +13,12 @@ function npc_menion_0192(eventid, objectref)
             add_dialogue("The large, muscle-bound man smiles pleasantly at you.")
             set_flag(617, true)
         else
-            add_dialogue("\"Greetings, \" .. var_0000 .. \",\" says Menion.")
+            add_dialogue("\"Greetings, " .. var_0000 .. ",\" says Menion.")
         end
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am Menion, \" .. var_0000 .. \".\" He shakes your hand.")
+                add_dialogue("\"I am Menion, " .. var_0000 .. ".\" He shakes your hand.")
                 remove_answer("name")
             elseif answer == "job" then
                 add_dialogue("\"I am a trainer. I help warriors become bigger and stronger and better fighters. I also forge swords to match the strength in my students' arms.\"")
@@ -28,7 +28,7 @@ function npc_menion_0192(eventid, objectref)
                 remove_answer("students")
                 add_answer("force")
             elseif answer == "force" then
-                add_dialogue("\"Yes, \" .. var_0000 .. \". The key to effective fighting is striking hard and accurately at one's foe.\"")
+                add_dialogue("\"Yes, " .. var_0000 .. ". The key to effective fighting is striking hard and accurately at one's foe.\"")
                 remove_answer("force")
                 add_answer({"accurately", "hard"})
             elseif answer == "hard" then

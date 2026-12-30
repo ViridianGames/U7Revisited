@@ -1,0 +1,144 @@
+# Eigene Übersetzungen für Texte, die nicht aus dem Original-Usecode stammen.
+# Format: englischer Text<TAB>deutscher Text (wie im Lua-Skript, @ = Anführungszeichen)
+"I know not...'"	"Ich weiß nicht..."
+I would have words with thee.	Ich möchte mit Euch sprechen.
+@Nothing happens.@	@Nichts geschieht.@
+Mmmm, tasty!	Mmmm, lecker!
+Who made this slop?	Wer hat diesen Fraß gekocht?
+Mmmm...	Mmmm...
+Burp!	Rülps!
+@You fill the bucket.@	@Du füllst den Eimer.@
+@You need a bucket.@	@Du brauchst einen Eimer.@
+It appears that thou dost not have enough gold to train.	Es scheint, Ihr habt nicht genug Gold für die Ausbildung.
+It appears that thou hast not the capacity to learn more at this time.	Es scheint, Ihr könnt im Moment nicht mehr dazulernen.
+@Fresh bread!@	@Frisches Brot!@
+@Another loaf for the shoppe.@	@Noch ein Laib für den Laden.@
+More food!	Mehr Essen!
+Ouch - cut myself!	Autsch - geschnitten!
+These crops are tough!	Diese Ernte ist zäh!
+Still no gold!	Immer noch kein Gold!
+Am I not worthy?	Bin ich nicht würdig?
+I am rich!	Ich bin reich!
+I must be worthy!	Ich muss würdig sein!
+Heed thine inner voice!	Hört auf Eure innere Stimme!
+You are all individuals!	Ihr seid alle Individuen!
+Say it with me, brother!	Sprich es mit mir, Bruder!
+Art thou with us, brother?	Bist du mit uns, Bruder?
+Let me shake thine hand!	Lasst mich Eure Hand schütteln!
+Thou must believe!	Ihr müsst glauben!
+I am worthy!	Ich bin würdig!
+I believe!	Ich glaube!
+Yea, verily!	Ja, wahrlich!
+Can I help thee?	Kann ich Euch helfen?
+What wilt thou have?	Was darf es sein?
+The vegetables are good.	Das Gemüse ist gut.
+Hast thou decided yet?	Habt Ihr Euch entschieden?
+Try the ale.	Probiert das Ale.
+Here thou art!	Bitte sehr!
+Enjoy thy meal!	Guten Appetit!
+Coming right up!	Kommt sofort!
+Hello, Avatar! Want to sail?	Hallo, Avatar! Wollt Ihr segeln?
+@I cannot carry that.@	@Das kann ich nicht tragen.@
+@That is not an oven.@	@Das ist kein Ofen.@
+@The portcullis is down.@	@Das Fallgitter ist unten.@
+@The golem must be centered in the pentacle of stones.@	@Der Golem muss in der Mitte des Steinpentagramms stehen.@
+@The House of Games is closed.@	@Das Haus der Spiele ist geschlossen.@
+@Must be arrows or bolts@	@Es müssen Pfeile oder Bolzen sein@
+@(No betting table found nearby.)@	@(Kein Wetttisch in der Nähe.)@
+@No bets on the board.@	@Keine Wetten auf dem Tisch.@
+@The rats are not ready.@	@Die Ratten sind noch nicht bereit.@
+@They're off!@	@Sie laufen!@
+@Thou hast won on lane 	@Ihr habt gewonnen auf Bahn 
+The wheel stops on 	Das Rad hält auf 
+@I discovered poor Christopher and the Gargoyle Inamo early this morning.@	@Ich habe den armen Christopher und den Gargoyle Inamo heute früh gefunden.@
+ gold. Is that acceptable?"	 Gold. Ist das annehmbar?"
+leather armour - 40 G	Lederrüstung - 40 G
+chain leggings - 70 G	Kettenbeinlinge - 70 G
+leather leggings - 25 G	Lederbeinlinge - 25 G
+wooden shield - 15 G	Holzschild - 15 G
+leather helm - 25 G	Lederhelm - 25 G
+A wooden shield	Ein Holzschild
+A leather helm	Einen Lederhelm
+ale, 2 gold per bottle	Ale, 2 Gold pro Flasche
+wine, 3 gold per bottle	Wein, 3 Gold pro Flasche
+cake, 2 gold for one portion	Kuchen, 2 Gold für eine Portion
+Silverleaf, 30 gold for one portion	Silberblatt, 30 Gold für eine Portion
+flounder, 3 gold for one portion	Flunder, 3 Gold für eine Portion
+mead, 7 gold for one bottle	Met, 7 Gold für eine Flasche
+bread, 2 gold for one loaf	Brot, 2 Gold für einen Laib
+mutton, 3 gold for one portion	Hammel, 3 Gold für eine Portion
+bedroll - 15 G	Schlafsack - 15 G
+swamp boots - 40 G	Sumpfstiefel - 40 G
+bucket - 2 G	Eimer - 2 G
+lockpicks - 8 G	Dietriche - 8 G
+backpack - 12 G	Rucksack - 12 G
+torch - 4 G	Fackel - 4 G
+A bedroll	Einen Schlafsack
+A pair of swamp boots	Ein Paar Sumpfstiefel
+Some lockpicks	Einige Dietriche
+A backpack	Einen Rucksack
+A torch	Eine Fackel
+pairs of swamp boots	Paar Sumpfstiefel
+bolts - 15 G/dozen	Bolzen - 15 G/Dutzend
+arrows - 10 G/dozen	Pfeile - 10 G/Dutzend
+bow - 30 G	Bogen - 30 G
+sling - 10 G	Schleuder - 10 G
+club - 15 G	Keule - 15 G
+2-handed sword - 80 G	Zweihandschwert - 80 G
+2-handed hammer - 60 G	Zweihandhammer - 60 G
+sword - 50 G	Schwert - 50 G
+mace - 15 G	Streitkolben - 15 G
+dagger - 10 G	Dolch - 10 G
+A dozen 	Ein Dutzend 
+You gather your gold and find thou hast only 	Du zählst dein Gold und stellst fest, dass du nur 
+ dozen 	 Dutzend 
+ gold altogether.	 Gold.
+"Iolecules called Kelly, 	"Man nennt mich Kelly, 
+he was going to take the herd and chase after this bevy of really fine fillies."	Und das waren wirklich prächtige Stuten, das sage ich Euch!"
+or recreation, if thou dost prefer."	Oder mit dem Vergnügen, wenn Euch das lieber ist."
+To take good measure of thy power, Forged in fire of virtue's heart, To ring the bell this very hour, Do test thy strength 'til thy muscles smart."	Zu messen Eurer Arme Kraft, geschmiedet in der Tugend Glut, schlagt die Glocke, wer es schafft, prüft die Muskeln und den Mut!"
+"Yummmmmmmmmmmm!"	"Mmmmmmmmmmmm, lecker!"
+"Mine old hourglass! I believe I sold it to an antique dealer in Paws. I might be able to re-enchant it if thou wouldst bring it to me."	"Mein altes Stundenglas! Ich glaube, ich habe es einem Antiquitätenhändler in Paws verkauft. Wenn Ihr es mir bringt, könnte ich es vielleicht neu verzaubern."
+@That appears to be fine cloth, no doubt it would fetch a fair price in Minoc. Or, perhaps, thou couldst cut it into bandages with shears.@	@Das scheint feines Tuch zu sein. In Minoc brächte es sicher einen guten Preis. Oder Ihr schneidet es mit einer Schere zu Verbänden.@
+@I believe those are for the trainers to use.* If thou art in need of practice, why not seek out a trainer?@	@Ich glaube, die sind für die Ausbilder bestimmt.* Wenn Ihr Übung braucht, sucht doch einen Ausbilder auf!@
+by Ian Fleming*	von Ian Fleming*
+    This wonderful childrens's story of a car that could fly has been pleasing youths and adults alike for many generations.	    Diese wunderschöne Kindergeschichte über ein Auto, das fliegen konnte, erfreut seit Generationen die Herzen von Jung und Alt.
+By proclamation of Lord British this is an official document denoting ownership of the heretofore mentioned sailing vessel. Forgery of this title is prohibited under law no. 1989832.A5, section 809.~~     DEED~~SHIP NAME:~~COMPLETION DATE:~~INSPECTION DATE:~~ SHIPWRIGHT:	Auf Erlass von Lord British ist dies ein amtliches Dokument, das den Besitz des oben genannten Segelschiffs bescheinigt. Die Fälschung dieser Urkunde ist nach Gesetz Nr. 1989832.A5, Absatz 809, verboten.~~     URKUNDE~~SCHIFFSNAME:~~FERTIGGESTELLT AM:~~GEPRÜFT AM:~~ SCHIFFBAUER:
+@Ahh...@	@Ahh...@
+@Yuck!@	@Igitt!@
+Service!	Bedienung!
+Barkeeper!	Wirt!
+Ale!	Bier!
+Whew!	Puh!
+Eureka!	Heureka!
+Yes!	Ja!
+@Paralyzed!@	@Gelähmt!@
+@Zzz...@	@Zzz...@
+@Enchanted!@	@Verzaubert!@
+@Cursed!@	@Verflucht!@
+@Protected!@	@Geschützt!@
+Day 7: Tower.	Tag 7: Turm.
+Day 12: Tower.	Tag 12: Turm.
+     The absence of the three principles is Chaos, Disharmony, and Idleness. Thus, the absence of Control is Chaos, the absence of Passion is Disharmony, and the absence of Diligence is Idleness.	     Das Fehlen der drei Prinzipien ist Chaos, Disharmonie und Müßiggang. So ist das Fehlen der Beherrschung das Chaos, das Fehlen der Leidenschaft die Disharmonie und das Fehlen des Fleißes der Müßiggang.
+     The three principles also provide the way to resist the force of their absence. Through Control, thou wilt overcome Chaos. Through Passion, thou wilt cast out Disharmony. Through Diligence, thou wilt banish Idleness.	     Die drei Prinzipien zeigen auch den Weg, der Macht ihres Fehlens zu widerstehen. Durch Beherrschung überwindest du das Chaos. Durch Leidenschaft vertreibst du die Disharmonie. Durch Fleiß bannst du den Müßiggang.
+     A circle has no end and no beginning. It is the perfect symbol of the way of the principles, for it embodies the constant striving for perfection.	     Ein Kreis hat weder Ende noch Anfang. Er ist das vollkommene Sinnbild für den Weg der Prinzipien, denn er verkörpert das stete Streben nach Vollkommenheit.
+     Our society is built upon the Circle of Life, which encompasses the three principles and their applications. We strive for Balance, Achievement, and Precision, and we resist Chaos, Disharmony, and Idleness.	     Unsere Gemeinschaft ruht auf dem Kreis des Lebens, der die drei Prinzipien und ihre Anwendung umfasst. Wir streben nach Ausgewogenheit, Leistung und Genauigkeit und widerstehen Chaos, Disharmonie und Müßiggang.
+~~ ~~CHICKEN RAISING FOR FUN AND PROFIT~~ ~~by Lady Leigh*	~~ ~~HÜHNERZUCHT ZU VERGNÜGEN UND GEWINN~~ ~~von Lady Leigh*
+     While handling chickens can be a messy business, the rewards more than make up for the effort.	     Der Umgang mit Hühnern mag eine schmutzige Angelegenheit sein, doch der Lohn wiegt die Mühe mehr als auf.
+     In addition, there is nothing like fresh eggs for breakfast, lunch, or dinner, and a good, healthy chicken will provide eggs almost every day.	     Zudem geht nichts über frische Eier zum Frühstück, Mittag- oder Abendessen, und ein gutes, gesundes Huhn legt fast jeden Tag ein Ei.
+~~ ~~THE ART OF FIELD DRESSING~~ ~~by Lady Leigh*	~~ ~~DIE KUNST DES AUFBRECHENS~~ ~~von Lady Leigh*
+     Though I personally prefer raising chickens, one cannot deny that the taste of venison or wild boar is a treat to the palate.	     Auch wenn ich selbst die Hühnerzucht vorziehe, lässt sich nicht leugnen, dass Hirsch oder Wildschwein ein Gaumenschmaus sind.
+     As long as one has a sharp knife, a beast can be skinned and cleaned in less than an hour. Naturally, one must take care not to damage the hide, for then it is useless for leather or trade.	     Mit einem scharfen Messer lässt sich ein Tier in weniger als einer Stunde häuten und ausnehmen. Natürlich muss man darauf achten, das Fell nicht zu beschädigen, denn sonst taugt es weder für Leder noch für den Handel.
+~~ ~~WATER ON THE MOVE~~ ~~by Sentri*	~~ ~~WASSER IN BEWEGUNG~~ ~~von Sentri*
+     (This text is primarily concerned with the proper methods of irrigation, and the many ways to bring water to the fields and orchards.)	     (Dieser Text befasst sich vor allem mit der richtigen Bewässerung und den vielen Wegen, Wasser auf Felder und in Obstgärten zu bringen.)
+     The using of buckets and other containers to bring water from the rivers and lakes is the most basic method. However, it is also the most time-consuming...	     Wasser mit Eimern und anderen Behältern aus Flüssen und Seen zu holen, ist die einfachste Methode. Sie ist jedoch auch die zeitraubendste...
+~~ ~~A SHORT TREATISE ON THE HIERARCHY OF THE FELLOWSHIP~~ ~~by Batlin*	~~ ~~KURZE ABHANDLUNG ÜBER DIE RANGORDNUNG DER GEMEINSCHAFT~~ ~~von Batlin*
+     The hierarchy of our organization is quite simple, really. At the top is myself, as leader and teacher.	     Die Rangordnung unserer Vereinigung ist eigentlich ganz einfach. An der Spitze stehe ich selbst, als Anführer und Lehrer.
+     All citizens of Britannia are welcome to join the Fellowship, provided they are willing to accept our philosophies and abide by our rules.	     Alle Bürger Britannias sind in der Gemeinschaft willkommen, sofern sie bereit sind, unsere Lehren anzunehmen und unsere Regeln zu befolgen.
+     Members of the Fellowship are divided into two groups: the Brothers and Sisters, and the Companions. The former are the general membership, while the latter are those who have proven their loyalty and dedication to our cause.	     Die Mitglieder der Gemeinschaft teilen sich in zwei Gruppen: die Brüder und Schwestern sowie die Gefährten. Erstere bilden die allgemeine Mitgliedschaft, letztere haben ihre Treue und Hingabe an unsere Sache bewiesen.
+     Just below the Companions are the Stewards, who are responsible for the day-to-day operations of our various branches.	     Gleich unter den Gefährten stehen die Verwalter, die für die täglichen Geschäfte unserer Zweigstellen verantwortlich sind.
+     Much of the administration is handled by the Stewards, who report to the Companions, who, in turn, report to me.	     Ein Großteil der Verwaltung liegt bei den Verwaltern. Sie berichten den Gefährten, und diese wiederum berichten mir.
+~~ ~~A BAKER'S HANDBOOK~~ ~~by F. Frederickson*	~~ ~~HANDBUCH FÜR BÄCKER~~ ~~von F. Frederickson*
+     The fundamental secret to baking fine bread is in the quality of the ingredients.	     Das Grundgeheimnis feinen Brotes liegt in der Güte der Zutaten.
+     It is important to use only the freshest flour, yeast, and water. The flour must be ground from the finest wheat, and the yeast must be active and lively.	     Es ist wichtig, nur frischestes Mehl, Hefe und Wasser zu verwenden. Das Mehl muss aus feinstem Weizen gemahlen und die Hefe kräftig und lebendig sein.
+     To the four, one may add sugar, salt, or milk to enhance the flavor. However, these are merely suggestions, for the true art lies in the kneading and the baking.	     Dem Mehl kann man Zucker, Salz oder Milch zufügen, um den Geschmack zu verfeinern. Dies sind jedoch nur Anregungen, denn die wahre Kunst liegt im Kneten und Backen.

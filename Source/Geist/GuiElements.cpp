@@ -11,6 +11,30 @@
 
 #include "InputSystem.h"
 
+static std::function<std::string(const std::string&)> s_GuiTextTranslator;
+
+void SetGuiTextTranslator(std::function<std::string(const std::string&)> translator)
+{
+	s_GuiTextTranslator = std::move(translator);
+}
+
+std::string TranslateGuiText(const std::string& text)
+{
+	return s_GuiTextTranslator ? s_GuiTextTranslator(text) : text;
+}
+
+static std::function<Font(const std::string&, int)> s_GuiFontLoader;
+
+void SetGuiFontLoader(std::function<Font(const std::string& path, int size)> loader)
+{
+	s_GuiFontLoader = std::move(loader);
+}
+
+Font LoadGuiFont(const std::string& path, int size)
+{
+	return s_GuiFontLoader ? s_GuiFontLoader(path, size) : LoadFontEx(path.c_str(), size, NULL, 0);
+}
+
 using namespace std;
 
 
@@ -47,7 +71,7 @@ void GuiTextButton::Init(int ID, int posx, int posy, int width, int height,
 	m_BackgroundColor = backgroundcolor;
 	m_BorderColor = bordercolor;
 
-	m_String = text;
+	m_String = TranslateGuiText(text);
 
 	Vector2 textDims = MeasureTextEx(*font, text.c_str(), font->baseSize, 1);
 
@@ -187,7 +211,7 @@ void GuiIconButton::Init(int ID, int posx, int posy, shared_ptr<Sprite> upbutton
 	m_DownTexture = downbutton;
 	m_InactiveTexture = inactivebutton;
 
-	m_String = text;
+	m_String = TranslateGuiText(text);
 	m_Font = font;
 	m_FontColor = fontcolor;
 
@@ -1090,7 +1114,7 @@ void GuiTextArea::Init(int ID, Font* font, std::string text, int posx, int posy,
 	m_Group = group;
 	m_Pos.x = float(posx) * 1;
 	m_Pos.y = float(posy) * 1;
-	m_String = text;
+	m_String = TranslateGuiText(text);
 	m_Justified = justified;
 	m_Color = color;
 	m_Width = width;  // Now directly in pixels (no longer multiplied by baseSize)
@@ -1455,7 +1479,19 @@ void GuiStretchButton::Init(int ID, int posx, int posy, int width, string label,
 	m_InactiveRight = inactiveRight;
 	m_InactiveCenter = inactiveCenter;
 	m_Indent = indent;
-	m_String = label;
+	m_String = TranslateGuiText(label);
+	// A translated label can be longer: widen the button around its centre so the text fits.
+	if (m_String != label && m_Gui != nullptr && m_Gui->m_Font)
+	{
+		const float fontSize = float(m_Gui->m_Font->baseSize);
+		const float delta = MeasureTextEx(*m_Gui->m_Font.get(), m_String.c_str(), fontSize, 1).x
+			- MeasureTextEx(*m_Gui->m_Font.get(), label.c_str(), fontSize, 1).x;
+		if (delta > 0)
+		{
+			m_Width += int(delta + 0.5f);
+			m_Pos.x -= float(int(delta / 2.0f));
+		}
+	}
 }
 
 void GuiStretchButton::Draw()

@@ -17,7 +17,7 @@ function npc_auston_0209(eventid, objectref)
             add_dialogue("You see a middle-aged man with a furrowed brow, as if he is constantly worried.")
             set_flag(654, true)
         else
-            add_dialogue("\"How may I help thee, \" .. var_0001 .. \"?\"")
+            add_dialogue("\"How may I help thee, " .. var_0001 .. "?\"")
         end
         while true do
             local answer = get_answer()
@@ -28,7 +28,7 @@ function npc_auston_0209(eventid, objectref)
                 add_dialogue("He sighs before responding. \"I am the Mayor of Vesper.\"")
                 add_answer("Vesper")
             elseif answer == "Vesper" then
-                add_dialogue("\"It was a pleasant place in days past. But now, \" .. var_0001 .. \", the turmoil between our people and those gargoyles has caused many problems.\"")
+                add_dialogue("\"It was a pleasant place in days past. But now, " .. var_0001 .. ", the turmoil between our people and those gargoyles has caused many problems.\"")
                 add_answer({"people", "problems"})
                 remove_answer("Vesper")
             elseif answer == "problems" then
@@ -42,7 +42,7 @@ function npc_auston_0209(eventid, objectref)
                 end
                 remove_answer("problems")
             elseif answer == "gargoyles" then
-                add_dialogue("\"I don't trust them any more than thou dost, \" .. var_0000 .. \", but, officially, they are citizens, too. I am afraid they may try to forcefully gain control of the town someday.\"")
+                add_dialogue("\"I don't trust them any more than thou dost, " .. var_0000 .. ", but, officially, they are citizens, too. I am afraid they may try to forcefully gain control of the town someday.\"")
                 remove_answer("gargoyles")
             elseif answer == "Liana" then
                 add_dialogue("\"She is my clerk. She is very efficient. I couldn't govern Vesper without her.\"")
@@ -55,7 +55,7 @@ function npc_auston_0209(eventid, objectref)
                 else
                     var_0005 = " "
                 end
-                add_dialogue("\"I try to stay in touch with as many of the citizens as I can, but I do not know all of them that well. I know Cador\" .. var_0005 .. \"has been in charge of the local branch of the Britannian Mining Company ever since it opened. He is married to Yvella. I believe they are members of that Fellowship organization.\"")
+                add_dialogue("\"I try to stay in touch with as many of the citizens as I can, but I do not know all of them that well. I know Cador" .. var_0005 .. "has been in charge of the local branch of the Britannian Mining Company ever since it opened. He is married to Yvella. I believe they are members of that Fellowship organization.\"")
                 add_dialogue("\"Of course, there's Eldroth, and a trainer, and also, Yongi. And,\" he scowls as he adds the last one, \"Blorn. Also, thou shouldst speak with Liana. She knows a few of the people that I do not. I am afraid that I do not know everyone as well as I should.\"")
                 add_answer({"Liana", "Yongi", "trainer"})
                 if not var_0003 then
@@ -92,7 +92,7 @@ function npc_auston_0209(eventid, objectref)
                 end
                 remove_answer("Elizabeth and Abraham")
             elseif answer == "bye" then
-                add_dialogue("\"Goodbye, \" .. var_0001 .. \".\"")
+                add_dialogue("\"Goodbye, " .. var_0001 .. ".\"")
                 break
             end
         end

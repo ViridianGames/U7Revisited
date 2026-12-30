@@ -45,8 +45,20 @@
 #include "Object.h"
 #include "Primitives.h"
 #include "BaseUnits.h"
+#include <functional>
 #include <list>
+#include <string>
 #include <vector>
+
+// Optional hook that translates GUI labels (text buttons, icon buttons, text areas, stretch buttons)
+// when they are created. Unset by default, so labels stay as written.
+void SetGuiTextTranslator(std::function<std::string(const std::string&)> translator);
+std::string TranslateGuiText(const std::string& text);
+
+// Optional hook for loading GUI fonts from .ghost files (e.g. a translated font with more glyphs).
+// Unset by default: LoadFontEx(path, size, NULL, 0).
+void SetGuiFontLoader(std::function<Font(const std::string& path, int size)> loader);
+Font LoadGuiFont(const std::string& path, int size);
 
 class Gui;
 

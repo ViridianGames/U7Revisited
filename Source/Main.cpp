@@ -20,6 +20,7 @@
 #include "U7Globals.h"
 #include "U7LuaFuncs.h"
 #include "U7Localization.h"
+#include "U7Voice.h"
 #include "MainState.h"
 #include "TitleState.h"
 #include "OptionsState.h"
@@ -346,13 +347,16 @@ int main(int argv, char** argc)
       g_DrawScale = g_Engine->m_ScreenHeight / g_Engine->m_RenderHeight;
 
       U7Localization::Init();
+      U7Voice::Init();
       g_ResourceManager->m_TexturePathResolver = U7Localization::LocalizedPath;
+      SetGuiTextTranslator(U7Localization::Tr);
       const std::vector<int>& fontCodepoints = U7Localization::FontCodepoints();
-      auto loadUiFont = [&fontCodepoints](const char* path, int size)
+      auto loadUiFont = [&fontCodepoints](const std::string& path, int size)
       {
          const std::string localized = U7Localization::LocalizedPath(path);
          return LoadFontEx(localized.c_str(), size, const_cast<int*>(fontCodepoints.data()), int(fontCodepoints.size()));
       };
+      SetGuiFontLoader(loadUiFont);
 
       float baseFontSize = 9;
       const char* fontPath = "Data/Fonts/softsquare.ttf";
@@ -630,6 +634,7 @@ int main(int argv, char** argc)
       while (!g_Engine->m_Done)
       {
          g_Engine->Update();
+         U7Voice::Update();
          g_Engine->Draw();
          SettlePlasmaMoongate();
       }
@@ -643,6 +648,7 @@ int main(int argv, char** argc)
 
    // Release aliases and notify game effects while hook targets and resources
    // are still alive, rather than relying on global destruction order.
+   U7Voice::Shutdown();
    if (g_SoundSystem)
       g_SoundSystem->Shutdown();
    ShutdownPlasmaMoongate();

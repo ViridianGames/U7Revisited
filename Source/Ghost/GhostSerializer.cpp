@@ -9,7 +9,17 @@
 
 using namespace std;
 
+// Language packs can replace sprite sheets (e.g. Data/Lang/de/Images/GUI/gumps.png):
+// load them through the resource manager's resolver, like other textures.
 extern std::unique_ptr<ResourceManager> g_ResourceManager;
+
+static string ResolveSpritePath(const string& path)
+{
+	if (g_ResourceManager && g_ResourceManager->m_TexturePathResolver)
+		return g_ResourceManager->m_TexturePathResolver(path);
+	return path;
+}
+
 
 // Initialize static members
 std::string GhostSerializer::s_baseFontPath = "Fonts/";
@@ -506,7 +516,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 				// Load and apply font to panel
 				string fontPath = s_baseFontPath + fontName;
 				int fontSize = element.value("fontSize", 20);  // Default if not specified
-				auto fontPtr = make_shared<Font>(LoadFontEx(fontPath.c_str(), fontSize, 0, 0));
+				auto fontPtr = make_shared<Font>(LoadGuiFont(fontPath, fontSize));
 				m_loadedFonts.push_back(fontPtr);
 				panel->m_Font = fontPtr.get();
 			}
@@ -711,7 +721,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 					string spriteName = element["sprite"].get<string>();
 					// Load full texture and store definition
 					string spritePath = spriteName.empty() ? "" : s_baseSpritePath + spriteName;
-					Texture loadedTexture = LoadTexture(spritePath.c_str());
+					Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 					spriteDef.spritesheet = spriteName;
 					spriteDef.x = 0;
 					spriteDef.y = 0;
@@ -761,7 +771,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 
 			// Load the sprite texture with the specified rectangle
 			string spritePath = spriteDef.spritesheet.empty() ? "" : s_baseSpritePath + spriteDef.spritesheet;
-			Texture loadedTexture = LoadTexture(spritePath.c_str());
+			Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 
 			shared_ptr<Sprite> sprite;
 			if (loadedTexture.id == 0)
@@ -800,7 +810,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 					string spriteName = element["sprite"].get<string>();
 					// Load full texture and store definition
 					string spritePath = spriteName.empty() ? "" : s_baseSpritePath + spriteName;
-					Texture loadedTexture = LoadTexture(spritePath.c_str());
+					Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 					spriteDef.spritesheet = spriteName;
 					spriteDef.x = 0;
 					spriteDef.y = 0;
@@ -853,7 +863,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 
 			// Load the sprite texture with the specified rectangle
 			string spritePath = spriteDef.spritesheet.empty() ? "" : s_baseSpritePath + spriteDef.spritesheet;
-			Texture loadedTexture = LoadTexture(spritePath.c_str());
+			Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 
 			// Create frames using helper function
 			vector<shared_ptr<Sprite>> frames;
@@ -1334,7 +1344,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 					string spriteName = element["sprite"].get<string>();
 					// Load full texture and store definition
 					string spritePath = spriteName.empty() ? "" : s_baseSpritePath + spriteName;
-					Texture loadedTexture = LoadTexture(spritePath.c_str());
+					Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 					spriteDef.spritesheet = spriteName;
 					spriteDef.x = 0;
 					spriteDef.y = 0;
@@ -1397,7 +1407,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 			if (!spriteDef.spritesheet.empty())
 			{
 				string spritePath = s_baseSpritePath + spriteDef.spritesheet;
-				Texture loadedTexture = LoadTexture(spritePath.c_str());
+				Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 
 				upSprite = make_shared<Sprite>();
 				if (loadedTexture.id == 0)
@@ -1552,7 +1562,7 @@ void GhostSerializer::ParseElements(const ghost_json& elementsArray, Gui* gui, c
 
 					// Load sprite using same pattern as other sprite loading
 					string spritePath = s_baseSpritePath + spriteName;
-					Texture loadedTexture = LoadTexture(spritePath.c_str());
+					Texture loadedTexture = LoadTexture(ResolveSpritePath(spritePath).c_str());
 
 					shared_ptr<Sprite> sprite;
 				if (loadedTexture.id == 0)
@@ -2955,7 +2965,7 @@ Font* GhostSerializer::LoadFontWithInheritance(const ghost_json& element, const 
 	if (!outFontName.empty())
 	{
 		std::string fontPath = s_baseFontPath + outFontName;
-		font = LoadFontEx(fontPath.c_str(), outFontSize, 0, 0);
+		font = LoadGuiFont(fontPath, outFontSize);
 		if (font.texture.id == 0)
 		{
 			Log("GhostSerializer::LoadFontWithInheritance - Failed to load font: " + fontPath + ", using default");

@@ -23,25 +23,25 @@ function npc_yvella_0212(eventid, objectref)
         end
         if not get_flag(657) then
             add_dialogue("The matronly woman you see has a look of concern on her face.")
-            add_dialogue("\"Good day, \" .. var_0001 .. \". I am Yvella.\" She curtseys. \"Might I know thy name?\"")
+            add_dialogue("\"Good day, " .. var_0001 .. ". I am Yvella.\" She curtseys. \"Might I know thy name?\"")
             var_0006 = utility_select_option_string_1035({var_0004, var_0000})
             if var_0006 == var_0000 then
-                add_dialogue("\"Pleased to meet thee, \" .. var_0000 .. \".\"")
+                add_dialogue("\"Pleased to meet thee, " .. var_0000 .. ".\"")
                 set_flag(646, true)
                 var_0005 = var_0000
             elseif var_0006 == var_0004 then
-                add_dialogue("\"Now, now, \" .. var_0001 .. \", thou shouldst not lie like that.\"")
+                add_dialogue("\"Now, now, " .. var_0001 .. ", thou shouldst not lie like that.\"")
                 set_flag(647, true)
                 var_0005 = var_0001
             end
             set_flag(657, true)
         else
-            add_dialogue("\"Good day, \" .. var_0005 .. \".\"")
+            add_dialogue("\"Good day, " .. var_0005 .. ".\"")
         end
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am Yvella, \" .. var_0001 .. \".\"")
+                add_dialogue("\"I am Yvella, " .. var_0001 .. ".\"")
                 remove_answer("name")
             elseif answer == "job" then
                 add_dialogue("\"I take care of my daughter, Catherine, while Cador is at work.\"")
@@ -78,7 +78,7 @@ function npc_yvella_0212(eventid, objectref)
                 add_answer({"gargoyles", "Auston"})
                 remove_answer("Vesper")
             elseif answer == "Auston" then
-                add_dialogue("\"He is our mayor. Eldroth recommended that we elect him, so, of course, we did. However, between the two of us, I think we ought to have someone new if Auston does not do something quickly. As a matter of fact, thou shouldst run for mayor, \" .. var_0001 .. \". What dost thou think? Wouldst thou like to run for mayor?\"")
+                add_dialogue("\"He is our mayor. Eldroth recommended that we elect him, so, of course, we did. However, between the two of us, I think we ought to have someone new if Auston does not do something quickly. As a matter of fact, thou shouldst run for mayor, " .. var_0001 .. ". What dost thou think? Wouldst thou like to run for mayor?\"")
                 var_0008 = ask_yes_no()
                 if var_0008 then
                     add_dialogue("\"I agree, thou ought to consider it.\"")
@@ -116,14 +116,14 @@ function npc_yvella_0212(eventid, objectref)
                                 add_dialogue("\"Just wait until I tell her father about this! He and Mara will certainly take care of the situation.!\"")
                                 remove_npc(214)
                             end
-                            add_dialogue("\"I thank thee, \" .. var_0005 .. \". I will put a stop to this right away!\"")
+                            add_dialogue("\"I thank thee, " .. var_0005 .. ". I will put a stop to this right away!\"")
                             set_flag(645, true)
                             return
                         else
-                            add_dialogue("After you tell her, she responds, \"I doubt that is true, \" .. var_0001 .. \", but I will look into the matter. I thank thee for thy concern.\"")
+                            add_dialogue("After you tell her, she responds, \"I doubt that is true, " .. var_0001 .. ", but I will look into the matter. I thank thee for thy concern.\"")
                         end
                     else
-                        add_dialogue("\"Get thee away and cease taunting me! Thou art cruel, \" .. var_0005 .. \"!\"")
+                        add_dialogue("\"Get thee away and cease taunting me! Thou art cruel, " .. var_0005 .. "!\"")
                         return
                     end
                 else
@@ -131,7 +131,7 @@ function npc_yvella_0212(eventid, objectref)
                 end
                 remove_answer("Catherine at noon")
             elseif answer == "bye" then
-                add_dialogue("\"Pleasant journey, \" .. var_0001 .. \".\"")
+                add_dialogue("\"Pleasant journey, " .. var_0001 .. ".\"")
                 break
             end
         end

@@ -13,7 +13,7 @@ function npc_lady_jehanne_0194(eventid, objectref)
             add_dialogue("The woman greets you with a curtsey.")
             set_flag(619, true)
         else
-            add_dialogue("\"Good day, \" .. var_0001 .. \",\" says Lady Jehanne.")
+            add_dialogue("\"Good day, " .. var_0001 .. ",\" says Lady Jehanne.")
         end
         if get_flag(636) and get_flag(604) and not get_flag(605) then
             add_answer("commons")
@@ -22,7 +22,7 @@ function npc_lady_jehanne_0194(eventid, objectref)
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"I am the Lady Jehanne, \" .. var_0001 .. \".\"")
+                add_dialogue("\"I am the Lady Jehanne, " .. var_0001 .. ".\"")
                 set_flag(636, true)
                 remove_answer("name")
                 if get_flag(604) and not get_flag(605) and not var_0002 then
@@ -47,13 +47,13 @@ function npc_lady_jehanne_0194(eventid, objectref)
                             var_0006 = remove_party_items(true, 359, 359, 644, 600)
                             set_flag(628, true)
                         else
-                            add_dialogue("\"Sadly, \" .. var_0001 .. \", thou hast not the room for this deed.\"")
+                            add_dialogue("\"Sadly, " .. var_0001 .. ", thou hast not the room for this deed.\"")
                         end
                     else
-                        add_dialogue("\"I understand, \" .. var_0001 .. \", thou hast not the funds at this time.\"")
+                        add_dialogue("\"I understand, " .. var_0001 .. ", thou hast not the funds at this time.\"")
                     end
                 else
-                    add_dialogue("\"Perhaps sometime in the future, \" .. var_0001 .. \".\"")
+                    add_dialogue("\"Perhaps sometime in the future, " .. var_0001 .. ".\"")
                 end
                 remove_answer("ship")
             elseif answer == "Serpent's Hold" then
@@ -66,7 +66,7 @@ function npc_lady_jehanne_0194(eventid, objectref)
                 remove_answer("Sir Pendaran")
                 add_answer({"Fellowship", "fight"})
             elseif answer == "fight" then
-                add_dialogue("\"He and Menion used to spar together, after their exercises. 'Twas a beautiful... sight, \" .. var_0001 .. \",\" she says, blushing.")
+                add_dialogue("\"He and Menion used to spar together, after their exercises. 'Twas a beautiful... sight, " .. var_0001 .. ",\" she says, blushing.")
                 remove_answer("fight")
                 add_answer("used to")
             elseif answer == "used to" then
@@ -91,7 +91,7 @@ function npc_lady_jehanne_0194(eventid, objectref)
                     if var_0009 then
                         utility_shop_0929()
                     else
-                        add_dialogue("\"Well, perhaps next time, \" .. var_0001 .. \".\"")
+                        add_dialogue("\"Well, perhaps next time, " .. var_0001 .. ".\"")
                     end
                 else
                     add_dialogue("\"A better time to buy would be when my shop is open.\"")
@@ -108,10 +108,10 @@ function npc_lady_jehanne_0194(eventid, objectref)
                 remove_answer("commons")
                 add_answer("another")
             elseif answer == "another" then
-                add_dialogue("\"I know not who, \" .. var_0001 .. \", and Pendaran would not say!\"")
+                add_dialogue("\"I know not who, " .. var_0001 .. ", and Pendaran would not say!\"")
                 remove_answer("another")
             elseif answer == "bye" then
-                add_dialogue("\"May fortune follow thee, \" .. var_0001 .. \".\"")
+                add_dialogue("\"May fortune follow thee, " .. var_0001 .. ".\"")
                 return
             end
         end

@@ -77,13 +77,13 @@ function npc_ansikart_0215(eventid, objectref)
                     var_0003 = "be"
                 end
                 add_dialogue("\"To have worked the mines with Lap-Lem, but to have left just recently.\" He shakes his head.")
-                add_dialogue("\"To hate the humans who work there, and who live on the other side of the oasis. To be too violent. To \" .. var_0003 .. \" no longer permitted on the other side.\"")
+                add_dialogue("\"To hate the humans who work there, and who live on the other side of the oasis. To be too violent. To " .. var_0003 .. " no longer permitted on the other side.\"")
                 add_answer("Lap-Lem")
                 remove_answer("Anmanivas")
             elseif answer == "Foranamo" then
                 var_0004 = is_dead(get_npc_name(218))
                 var_0005 = var_0004 and "have been" or "be"
-                add_dialogue("\"To be brother to Anmanivas and to have been raised by the same parent. To hate humans as much as Anmanivas, and,\" he sighs, \"to \" .. var_0005 .. \" allowed no longer to visit the human side.\"")
+                add_dialogue("\"To be brother to Anmanivas and to have been raised by the same parent. To hate humans as much as Anmanivas, and,\" he sighs, \"to " .. var_0005 .. " allowed no longer to visit the human side.\"")
                 remove_answer("Foranamo")
             elseif answer == "bye" then
                 add_dialogue("\"To hope you will bring peace again to our people, Avatar.\"")

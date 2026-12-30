@@ -19,7 +19,7 @@ function npc_sir_jordan_0198(eventid, objectref)
             add_dialogue("\"I am Jordan. Sir Jordan. And thou art?\"")
             var_0006 = utility_select_option_string_1035({var_0002, var_0001})
             if var_0006 == var_0001 then
-                add_dialogue("\"My pleasure, \" .. var_0001 .. \".\" He shakes your hand.")
+                add_dialogue("\"My pleasure, " .. var_0001 .. ".\" He shakes your hand.")
                 var_0005 = var_0001
                 set_flag(602, true)
             else
@@ -39,7 +39,7 @@ function npc_sir_jordan_0198(eventid, objectref)
             end
             set_flag(623, true)
         else
-            add_dialogue("\"Greetings, \" .. var_0005 .. \".\"")
+            add_dialogue("\"Greetings, " .. var_0005 .. ".\"")
         end
         add_answer({"bye", "job", "name"})
         if get_flag(602) then
@@ -60,7 +60,7 @@ function npc_sir_jordan_0198(eventid, objectref)
                 remove_answer("Iolo's South")
                 add_answer({"Hold", "original branch"})
             elseif answer == "Hold" then
-                add_dialogue("\"Serpent's Hold, \" .. var_0000 .. \". I have sold many quality bows to the knights here.\"")
+                add_dialogue("\"Serpent's Hold, " .. var_0000 .. ". I have sold many quality bows to the knights here.\"")
                 remove_answer("Hold")
                 add_answer("knights")
             elseif answer == "original branch" then
@@ -83,7 +83,7 @@ function npc_sir_jordan_0198(eventid, objectref)
                     save_answers()
                     add_answer({"missiles", "weapons"})
                 else
-                    add_dialogue("\"I am sorry, \" .. var_0000 .. \", but I can only sell things during my shop hours -- from 6 in the morning 'til 6 at night.\"")
+                    add_dialogue("\"I am sorry, " .. var_0000 .. ", but I can only sell things during my shop hours -- from 6 in the morning 'til 6 at night.\"")
                 end
                 remove_answer("sell")
             elseif answer == "weapons" then
@@ -97,10 +97,10 @@ function npc_sir_jordan_0198(eventid, objectref)
                 remove_answer("statue")
                 set_flag(604, true)
             elseif answer == "woman" then
-                add_dialogue("\"I am not positive, \" .. var_0005 .. \", but I believe the voice was that of Lady Jehanne.\" He nods his head knowingly. \"Someone has lost their sense of unity.\"")
+                add_dialogue("\"I am not positive, " .. var_0005 .. ", but I believe the voice was that of Lady Jehanne.\" He nods his head knowingly. \"Someone has lost their sense of unity.\"")
                 remove_answer("woman")
             elseif answer == "bye" then
-                add_dialogue("\"I hope to see thee again, \" .. var_0005 .. \".\"")
+                add_dialogue("\"I hope to see thee again, " .. var_0005 .. ".\"")
                 break
             end
         end

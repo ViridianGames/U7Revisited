@@ -43,9 +43,9 @@ function npc_foranamo_0218(eventid, objectref)
                         if not var_000E then
                             add_dialogue("setting a hand on the shoulder of the gargoyle next to him.")
                             second_speaker(217, 0, "The other gargoyle also stands. Anger flashes across his face as he points a finger at you.")
-                            second_speaker(217, 0, "\"To be the cause for our unhappiness, \" .. var_000D .. \"!\"")
+                            second_speaker(217, 0, "\"To be the cause for our unhappiness, " .. var_000D .. "!\"")
                         end
-                        add_dialogue("\"To be the reason for our poverty. To die, \" .. var_000D .. \", to die!\"")
+                        add_dialogue("\"To be the reason for our poverty. To die, " .. var_000D .. ", to die!\"")
                         set_schedule_type(0, var_0000)
                         set_schedule_type(0, var_0001)
                         set_alignment(2, var_0001)

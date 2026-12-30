@@ -12,6 +12,7 @@ namespace
 {
 	std::string g_language = "en";
 	std::unordered_map<std::string, std::string> g_strings;
+	std::unordered_map<std::string, std::string> g_itemNames;
 
 	std::string Trim(const std::string& s)
 	{
@@ -24,7 +25,7 @@ namespace
 		return s.substr(first, last - first + 1);
 	}
 
-	void LoadStrings(const std::string& path)
+	void LoadStrings(const std::string& path, std::unordered_map<std::string, std::string>& table, char separator)
 	{
 		std::ifstream in(path);
 		if (!in.is_open())
@@ -44,14 +45,14 @@ namespace
 			{
 				continue;
 			}
-			const size_t eq = line.find('=');
+			const size_t eq = line.find(separator);
 			if (eq == std::string::npos)
 			{
 				continue;
 			}
-			g_strings[Trim(line.substr(0, eq))] = Trim(line.substr(eq + 1));
+			table[Trim(line.substr(0, eq))] = Trim(line.substr(eq + 1));
 		}
-		Log("Localization: loaded " + std::to_string(g_strings.size()) + " UI strings from " + path);
+		Log("Localization: loaded " + std::to_string(table.size()) + " entries from " + path);
 	}
 }
 
@@ -60,12 +61,15 @@ namespace U7Localization
 	void Init()
 	{
 		g_strings.clear();
+		g_itemNames.clear();
 		std::string language = Trim(g_Engine->m_EngineConfig.GetString("language"));
 		g_language = language.empty() ? "en" : language;
 		Log("Localization: language is '" + g_language + "'");
 		if (g_language != "en")
 		{
-			LoadStrings("Data/Lang/" + g_language + "/strings.txt");
+			LoadStrings("Data/Lang/" + g_language + "/strings.txt", g_strings, '=');
+			// Item names: one "english raw TEXT.FLX entry<TAB>translated entry" per line.
+			LoadStrings("Data/Lang/" + g_language + "/names.txt", g_itemNames, '\t');
 		}
 	}
 
@@ -123,6 +127,12 @@ namespace U7Localization
 	{
 		const auto it = g_strings.find(key);
 		return it != g_strings.end() ? it->second : key;
+	}
+
+	std::string ItemName(const std::string& raw)
+	{
+		const auto it = g_itemNames.find(raw);
+		return it != g_itemNames.end() ? it->second : raw;
 	}
 
 	const std::vector<int>& FontCodepoints()

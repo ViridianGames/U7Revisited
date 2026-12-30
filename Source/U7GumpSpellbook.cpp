@@ -342,7 +342,7 @@ void GumpSpellbook::UpdateCircleDisplay()
 		std::shared_ptr<GuiElement> levelElement = m_gui.GetElement(m_levelTextId);
 		if (levelElement && levelElement->m_Type == GUI_TEXTAREA)
 		{
-			levelElement->m_String = GetCircleName(m_currentCircle);
+			levelElement->m_String = U7Localization::Tr(GetCircleName(m_currentCircle));
 		}
 	}
 }

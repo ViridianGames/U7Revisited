@@ -12,15 +12,15 @@ function npc_eldroth_0206(eventid, objectref)
             add_dialogue("A very neat, well-groomed, kindly man stands before you.")
             set_flag(651, true)
         else
-            add_dialogue("\"Greetings, \" .. var_0000 .. \". How may I help thee?\"")
+            add_dialogue("\"Greetings, " .. var_0000 .. ". How may I help thee?\"")
         end
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("He smiles at you. \"Ah, excellent. Thou art not afraid to ask question. Remember, there are no stupid questions, only dumb ones. My name is Eldroth, \" .. var_0000 .. \".\"")
+                add_dialogue("He smiles at you. \"Ah, excellent. Thou art not afraid to ask question. Remember, there are no stupid questions, only dumb ones. My name is Eldroth, " .. var_0000 .. ".\"")
                 remove_answer("name")
             elseif answer == "job" then
-                add_dialogue("\"I, my friend, am the provisioner. And, if I may be immodest, also a counselor for Vesper. Perhaps I can someday give thee advice, \" .. var_0000 .. \". For remember, that which does not kill us, makes us wounded.\"")
+                add_dialogue("\"I, my friend, am the provisioner. And, if I may be immodest, also a counselor for Vesper. Perhaps I can someday give thee advice, " .. var_0000 .. ". For remember, that which does not kill us, makes us wounded.\"")
                 add_answer({"buy", "Vesper"})
             elseif answer == "buy" then
                 remove_answer("buy")
@@ -28,10 +28,10 @@ function npc_eldroth_0206(eventid, objectref)
                     add_dialogue("\"Thou wishest to make a purchase. Excellent. But remember, a gold piece saved is a gold piece not spent.\"")
                     utility_merchant_transaction_0890()
                 else
-                    add_dialogue("\"Perhaps thou couldst wait until my shop is open, \" .. var_0000 .. \".\"")
+                    add_dialogue("\"Perhaps thou couldst wait until my shop is open, " .. var_0000 .. ".\"")
                 end
             elseif answer == "Vesper" then
-                add_dialogue("\"Yes, \" .. var_0000 .. \", this town is full of wonderful people to whom I have given advice.\"")
+                add_dialogue("\"Yes, " .. var_0000 .. ", this town is full of wonderful people to whom I have given advice.\"")
                 add_answer({"advice", "people"})
                 remove_answer("Vesper")
             elseif answer == "advice" then
@@ -52,16 +52,16 @@ function npc_eldroth_0206(eventid, objectref)
                 add_dialogue("\"Cador oversees the mines. He and his wife, Yvella, have a lovely daughter named Catherine.\"")
                 remove_answer("Cador")
             elseif answer == "Auston" then
-                add_dialogue("\"The mayor? I would have thought thou wouldst have met him by now, \" .. var_0000 .. \". He is performing an excellent job. Thou mayest not realize this,\" he blushes, \"but 'tis I who suggested he run for the office.\"")
+                add_dialogue("\"The mayor? I would have thought thou wouldst have met him by now, " .. var_0000 .. ". He is performing an excellent job. Thou mayest not realize this,\" he blushes, \"but 'tis I who suggested he run for the office.\"")
                 remove_answer("Auston")
             elseif answer == "gargoyles" then
-                add_dialogue("\"I fear they will stage an uprising. I know Auston holds the same thoughts, for very recently he approached me and asked for my guidance to prepare for just such an incident. I will warn thee just as I warned him. Always remember, \" .. var_0000 .. \", the best defense is a good defense!\"")
+                add_dialogue("\"I fear they will stage an uprising. I know Auston holds the same thoughts, for very recently he approached me and asked for my guidance to prepare for just such an incident. I will warn thee just as I warned him. Always remember, " .. var_0000 .. ", the best defense is a good defense!\"")
                 remove_answer("gargoyles")
             elseif answer == "no one" then
                 restore_answers()
                 remove_answer("people")
             elseif answer == "bye" then
-                add_dialogue("\"Farewell, \" .. var_0000 .. \". Never forget, the grass is always greener when it rains.\"")
+                add_dialogue("\"Farewell, " .. var_0000 .. ". Never forget, the grass is always greener when it rains.\"")
                 break
             end
         end

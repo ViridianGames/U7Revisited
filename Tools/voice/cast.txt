@@ -1,0 +1,265 @@
+# Voice cast for Ultima VII: The Black Gate (NPC number from npc_<name>_<number>.lua).
+# speaker  gender  age  pitch  name / role
+# gender: m f   age: child teen young middle old   pitch: - (moderate) low vlow high vhigh
+# Special speakers: narrator, avatar_m, avatar_f, default_m, default_f
+narrator  m middle low   Erzähler: ruhig, warm, tief
+avatar_m  m young  -     Avatar (Spieler, männlich)
+avatar_f  f young  -     Avatar (Spielerin, weiblich)
+default_m m middle -     unbekannter Mann
+default_f f middle -     unbekannte Frau
+1   m old    -     Iolo, Barde, alter Freund
+2   m teen   -     Spark, Junge aus Trinsic
+3   m middle -     Shamino, Waldläufer
+4   m middle low   Dupre, Ritter
+5   f middle -     Jaana, Heilerin
+6   m young  high  Trellek, Emp
+7   m young  -     Sentri, Kämpfer
+8   f middle low   Julia, Tüftlerin
+9   f old    -     Katrina, Schäferin
+10  m middle -     Tseramed, Waldläufer
+11  m middle -     Petre, Stallknecht
+12  m middle low   Finnigan, Bürgermeister
+13  m middle -     Gilberto, Wache
+14  m middle -     Johnson, Wache
+15  f young  -     Eiko, Kriegerin
+16  m middle -     Klog, Gemeinschaft
+17  m old    -     Chantu, Heiler
+18  m middle low   Dell, Händler
+19  f middle -     Apollonia, Wirtin
+20  m middle -     Markus, Ausbilder
+21  m middle -     Gargan, Schiffbauer
+22  f young  -     Caroline
+23  m middle low   Lord British
+24  m old    -     Nystul, Magier
+25  m middle high  Chuckles, Narr
+26  m old    low   Batlin, Gemeinschaft
+27  m middle -     Raymundo, Regisseur
+28  m young  high  Jesse, Schauspieler
+29  m middle low   Stuart, Schauspieler
+30  f young  -     Amber, Schauspielerin
+31  f child  vhigh Kristy, Kleinkind
+32  m child  vhigh Max, Kleinkind
+33  m child  high  Nicholas, Kind
+34  f old    -     Nanna, Kindermädchen
+35  m middle -     Csil, Heiler
+36  f middle -     Zella, Ausbilderin
+37  f young  -     Lucy, Schankmaid
+38  m middle -     Greg, Händler
+39  m middle -     Neno, Musiker
+40  f middle -     Judith, Musikerin
+41  f young  -     Candice, Museum
+42  f young  -     Cynthia, Münze
+43  m middle -     Patterson, Bürgermeister
+44  m middle -     Carrocio, Puppenspieler
+45  m old    -     Figg, Gärtner
+46  m young  -     James, Wirt
+47  f young  -     Jeanette, Schankmaid
+48  f middle -     Amanda, Kriegerin
+49  m young  -     Denby
+50  m middle -     Fred, Fleischer
+51  f young  -     Kelly, Schankmaid
+52  m middle -     Willy, Bäcker
+53  f middle -     Gaye, Schneiderin
+54  m middle -     Coop
+55  m middle -     Grayson, Waffenschmied
+56  f middle -     Diane
+57  m old    low   Clint, alter Seemann
+58  m middle -     Gordon, Fischhändler
+59  m middle -     Sean, Juwelier
+60  m middle -     Brownie, Bauer
+61  m middle -     Mack, Bauer
+62  m teen   -     Snaz, Bettlerjunge
+63  f middle -     Millie
+64  m middle low   Geoffrey, Hauptmann
+65  m middle low   Wislem, Gargoyle
+66  f child  vhigh Sherry, Maus
+67  f old    -     Boots, Großmutter
+68  m old    -     Bennie, Diener
+69  m young  -     Weston
+70  f middle -     Miranda
+71  m middle low   Inwisloklem, Gargoyle
+72  f young  -     Nell, Küchenmagd
+73  m middle -     Charles, Diener
+74  m old    -     Rudyom, Magier
+75  f young  -     Nastassia
+76  m middle -     Rayburt
+77  m middle -     Lord Heather, Bürgermeister
+78  f middle -     Pamela, Wirtin
+79  f middle -     Zinaida
+80  m middle -     De Maria, Barde
+81  f middle -     Elynor
+82  m middle low   Gregor
+83  f old    -     Margareta, Wahrsagerin
+84  m young  -     Sasha
+85  m old    -     Gladstone
+86  f middle -     Xanthia
+87  m middle low   Zorn, Schmied
+88  f middle -     Seara
+89  m old    -     Karl, Einsiedler
+90  m middle -     Owen, Schiffbauer
+91  m middle -     Burnside
+92  m middle -     Rutherford, Wirt
+93  m middle -     William
+94  f middle -     Karenna, Ausbilderin
+95  m middle -     Jakher
+96  m middle -     Jergi
+97  m middle -     Mikos
+98  f young  high  Saralek, Emp
+99  m middle low   Fodus
+100 m middle high  Tavenor, Emp
+101 f old    -     Salamon, Emp
+102 m old    -     Nicodemus, Magier
+103 m middle -     Thad
+104 m middle -     Bradman, Bogenschütze
+105 m middle low   Sir Jeff, Richter
+106 m middle -     Tiery
+107 m middle low   Iskander
+108 f young  -     Reyna, Heilerin
+109 m middle -     Bruder Wayne, Mönch
+110 m middle low   Garok Al-Mat
+111 m middle vlow  Gharl, Troll
+112 m middle -     unbekannt
+113 m middle low   Smith, Pferd
+114 f young  -     Aimi, Mönch
+115 f middle -     Penni, Ausbilderin
+116 m middle low   Ben, Holzfäller
+117 m middle -     Goth, Kerkermeister
+118 f middle -     Carlyn
+119 m middle -     Meister De Snel
+120 m middle -     Joseph
+121 m old    -     Kliftin
+122 f young  -     Ophelia, Schankmaid
+123 f young  -     Daphne
+124 m middle -     Sprellic
+125 m middle -     Vokes
+126 f middle -     Syria
+127 m young  -     Timmons
+128 f middle -     Iriale Silvermist
+129 m middle -     Russell, Schiffbauer
+130 m middle -     Boris, Wirt
+131 f middle -     Magenta, Bürgermeisterin
+132 m young  -     Henry
+133 f young  -     Constance
+134 m middle -     Robin
+135 m middle low   Battles
+136 m young  -     Leavell
+137 m middle -     Sam
+138 m middle vlow  Gorn, Barbar
+140 m middle low   Markham, Geist
+141 m old    vlow  Horance, Lich
+142 m middle low   Trent, Geist
+143 f old    -     Mordra, Geist
+144 f young  -     Rowena, Geist
+145 f young  -     Paulette, Geist
+146 m middle -     Quenton, Geist
+147 m old    high  Forsythe, Bürgermeister
+149 m middle -     Wache
+150 f middle -     Penumbra, Magierin
+151 f young  vhigh Kissme, Fee
+152 f middle -     Zelda
+153 f middle -     Mariah, Magierin
+154 m old    -     Erethian, Magier
+155 m middle -     Cubolt
+156 f middle -     Balayna
+157 m young  -     Tolemac
+158 m young  -     Morz
+159 f middle -     Jillian
+160 m middle -     Effrem
+161 m middle -     Chad
+162 m middle -     Elad
+163 m middle -     Phearcy
+164 m middle -     Addom
+165 m middle -     Frank
+166 m middle -     Thurston
+167 m middle -     Feridwyn
+168 f middle -     Brita
+169 f young  -     Alina
+170 m middle -     Merrick
+171 m teen   -     Garritt
+172 m middle -     Morfin
+173 f old    -     Beverlea
+174 m middle -     Komor
+175 m middle -     Fenn
+176 m young  -     Andrew
+177 f old    -     Camille
+178 m teen   -     Tobias
+179 f middle -     Polly
+180 m old    vlow  Draxinusom, Gargoyle
+181 m middle low   Inforlem, Gargoyle
+182 m middle low   Inmanilem, Gargoyle
+183 m middle low   Teregus, Gargoyle
+184 m middle vlow  Runeb, Gargoyle
+185 m middle low   Quan, Gargoyle
+186 m middle low   Quaeven, Gargoyle
+187 m middle low   Silamo, Gargoyle
+188 m middle low   Sarpling, Gargoyle
+189 m middle low   Forbrak, Gargoyle
+190 m middle low   Betra, Gargoyle
+191 m middle -     Martingo
+192 m middle low   Menion
+193 m middle -     Sir Pendaran
+194 f middle -     Lady Jehanne
+195 m middle low   Lord John-Paul
+196 m middle -     Sir Richter
+197 m middle vlow  Sir Horffe, Gargoyle
+198 m old    -     Sir Jordan
+199 m middle -     Sir Denton
+200 f middle -     Lady Tory
+201 f middle -     Lady Leigh
+202 m middle -     Ian
+203 m middle -     Cador
+204 f middle -     Mara
+205 m middle low   Zaksam
+206 m old    -     Eldroth
+207 m middle -     Yongi
+208 m middle low   Blorn
+209 m middle -     Auston
+210 f young  -     Liana
+211 m middle low   Lap-Lem, Gargoyle
+212 f middle -     Yvella
+213 f teen   -     Catherine
+214 m middle low   Forlem, Gargoyle
+215 m middle low   Ansikart, Gargoyle
+216 m middle low   Wis-Sur, Gargoyle
+217 m middle vlow  Anmanivas, Gargoyle
+218 m middle vlow  Foranamo, Gargoyle
+219 m middle low   Aurvidlem, Gargoyle
+220 m middle -     Sullivan
+221 f young  -     Schankmaid
+222 m middle -     Glenno
+223 f young  -     Martine
+224 m middle -     Roberto
+225 m middle -     Sintag
+226 m middle low   Blacktooth, Pirat
+227 m middle -     Mole, Pirat
+228 m middle -     Lucky
+229 m middle -     Budo
+230 m middle -     Gordy
+231 f middle -     Mandy
+232 m middle -     Smithy
+233 m middle -     Paul
+234 f old    -     Meryl
+235 m middle -     unbekannt
+236 f middle -     Ellen
+237 m middle -     Kessler
+238 m old    -     Perrin
+239 m middle -     Owings
+240 m middle -     Anton
+241 m middle -     Murray
+242 m middle -     Taylor
+243 m middle -     Malloy
+244 m middle low   Cairbre
+245 m middle -     Kreg
+246 m old    low   Alagner
+247 m middle -     Caine, Geist
+248 m middle -     Brion
+249 m middle -     Nelson
+250 m middle -     Rankin
+251 m middle -     Danag
+252 m middle low   Kallibrus
+253 m teen   -     Cosmo
+254 m middle high  Lasher, Einhorn
+255 f old    -     Myrtle
+256 m middle high  Irrlicht
+257 m middle low   Bob, Wache
+258 m middle -     Doug

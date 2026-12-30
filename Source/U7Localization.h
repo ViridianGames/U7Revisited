@@ -30,6 +30,10 @@ namespace U7Localization
 	// Translates an engine UI string; returns the key itself when there is no translation.
 	std::string Tr(const std::string& key);
 
+	// Display name for a raw TEXT.FLX entry (shape or misc name), from Data/Lang/<lang>/names.txt.
+	// Only for showing names: engine logic keeps comparing the original entries.
+	std::string ItemName(const std::string& raw);
+
 	// Code points to load for TTF fonts: printable ASCII plus Latin-1 (umlauts, accents).
 	const std::vector<int>& FontCodepoints();
 }

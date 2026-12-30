@@ -18,7 +18,7 @@ function npc_martingo_0191(eventid, objectref)
             if var_0002 == var_0001 then
                 add_dialogue("Martingo shakes your hand but acts thoroughly disinterested. \"I'm thrilled.\"")
                 add_dialogue("He turns to his right and speaks to no one.")
-                add_dialogue("\"What? Oh, really! I do not think \" .. var_0001 .. \" looks particularly brainless. We shall have to see, shall we not?\"")
+                add_dialogue("\"What? Oh, really! I do not think " .. var_0001 .. " looks particularly brainless. We shall have to see, shall we not?\"")
                 add_dialogue("He turns back to you and grins.")
             else
                 add_dialogue("\"Of course thou art! And I am the evil spirit of Mondain, come back to wreak havoc over all Britannia. Funny, thou dost not look like an Avatar -- thou dost look like a fool.\"")

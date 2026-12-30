@@ -15,7 +15,7 @@ function npc_lady_leigh_0201(eventid, objectref)
             add_dialogue("This attractive woman gives you an approving look.")
             set_flag(626, true)
         else
-            add_dialogue("\"Greetings, \" .. var_0000 .. \".\" Leigh smiles at you.")
+            add_dialogue("\"Greetings, " .. var_0000 .. ".\" Leigh smiles at you.")
         end
         while true do
             local answer = get_answer()
@@ -74,10 +74,10 @@ function npc_lady_leigh_0201(eventid, objectref)
                 remove_answer("examine chips")
             elseif answer == "gargoyle blood" then
                 add_dialogue("She appears thoughtful.")
-                add_dialogue("\"What is odd, \" .. var_0000 .. \", is that there is only one gargoyle in Serpent's Hold. But I cannot imagine Sir Horffe would have had anything to do with this wanton destruction.\"")
+                add_dialogue("\"What is odd, " .. var_0000 .. ", is that there is only one gargoyle in Serpent's Hold. But I cannot imagine Sir Horffe would have had anything to do with this wanton destruction.\"")
                 remove_answer("gargoyle blood")
             elseif answer == "bye" then
-                add_dialogue("\"Farewell, \" .. var_0000 .. \".\"")
+                add_dialogue("\"Farewell, " .. var_0000 .. ".\"")
                 break
             end
         end

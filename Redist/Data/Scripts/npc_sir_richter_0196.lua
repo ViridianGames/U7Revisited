@@ -20,7 +20,7 @@ function npc_sir_richter_0196(eventid, objectref)
             add_dialogue("\"I am Richter, a knight of the Hold. Who wouldst thou be?\"")
             var_0005 = utility_select_option_string_1035({var_0002, var_0001})
             if var_0005 == var_0001 then
-                add_dialogue("\"I am happy to meet thee, \" .. var_0001 .. \".\"")
+                add_dialogue("\"I am happy to meet thee, " .. var_0001 .. ".\"")
                 var_0004 = var_0001
                 set_flag(614, true)
             else
@@ -31,7 +31,7 @@ function npc_sir_richter_0196(eventid, objectref)
             end
             set_flag(621, true)
         else
-            add_dialogue("\"Hello, \" .. var_0004 .. \",\" says Richter.")
+            add_dialogue("\"Hello, " .. var_0004 .. ",\" says Richter.")
         end
         if get_flag(606) and not get_flag(609) then
             add_answer("statue")
@@ -50,7 +50,7 @@ function npc_sir_richter_0196(eventid, objectref)
                 end
             elseif answer == "more" then
                 add_dialogue("He clears his throat and examines you more closely.")
-                add_dialogue("\"Ah, thou shouldst not mind my mumblings, \" .. var_0004 .. \".\"")
+                add_dialogue("\"Ah, thou shouldst not mind my mumblings, " .. var_0004 .. ".\"")
                 add_answer("I mind")
                 remove_answer("more")
             elseif answer == "job" then

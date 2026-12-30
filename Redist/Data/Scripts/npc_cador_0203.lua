@@ -25,7 +25,7 @@ function npc_cador_0203(eventid, objectref)
             add_dialogue("You see a broad-shouldered man with a solemn look about him.")
             set_flag(648, true)
         else
-            add_dialogue("\"Yes, \" .. var_0000 .. \"?\" says Cador.")
+            add_dialogue("\"Yes, " .. var_0000 .. "?\" says Cador.")
         end
         while true do
             local answer = get_answer()
@@ -43,7 +43,7 @@ function npc_cador_0203(eventid, objectref)
                         set_alignment(2, var_0005)
                         return
                     else
-                        add_dialogue("\"I am happy to make thine acquaintance, \" .. var_0000 .. \".\"")
+                        add_dialogue("\"I am happy to make thine acquaintance, " .. var_0000 .. ".\"")
                     end
                 end
                 remove_answer("name")
@@ -87,7 +87,7 @@ function npc_cador_0203(eventid, objectref)
                 add_dialogue("\"Yes, my wife, Yvella, and my daughter, Catherine.\"")
                 remove_answer("family")
             elseif answer == "bye" then
-                add_dialogue("\"It has been a pleasure, \" .. var_0000 .. \".\"")
+                add_dialogue("\"It has been a pleasure, " .. var_0000 .. ".\"")
                 break
             end
         end

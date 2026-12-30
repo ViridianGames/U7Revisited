@@ -56,10 +56,10 @@ function npc_zaksam_0205(eventid, objectref)
                     if ask_yes_no() then
                         utility_combat_training_1103(40, 4, 0)
                     else
-                        add_dialogue("\"Perhaps next time, \" .. var_0001 .. \".\"")
+                        add_dialogue("\"Perhaps next time, " .. var_0001 .. ".\"")
                     end
                 else
-                    add_dialogue("\"I can train thee when I am at my training hall, \" .. var_0001 .. \". Please feel free to see me when it is open.\"")
+                    add_dialogue("\"I can train thee when I am at my training hall, " .. var_0001 .. ". Please feel free to see me when it is open.\"")
                 end
             elseif answer == "bye" then
                 add_dialogue("\"May thy strength be thy guide.\"")

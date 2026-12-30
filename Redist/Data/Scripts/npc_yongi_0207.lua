@@ -27,17 +27,17 @@ function npc_yongi_0207(eventid, objectref)
         while true do
             local answer = get_answer()
             if answer == "name" then
-                add_dialogue("\"Me name is Yongi, \" .. var_0001 .. \".\"")
+                add_dialogue("\"Me name is Yongi, " .. var_0001 .. ".\"")
                 remove_answer("name")
                 if not var_0006 then
                     add_dialogue("\"And ye are?\"")
                     var_0007 = utility_select_option_string_1035({var_0001, var_0002, var_0000})
                     if var_0007 == var_0002 then
-                        add_dialogue("\"Aye, \" .. var_0001 .. \". Right ye are. If ye dinna care ta tell me, I don't mind a bit.\" He winks.")
+                        add_dialogue("\"Aye, " .. var_0001 .. ". Right ye are. If ye dinna care ta tell me, I don't mind a bit.\" He winks.")
                     elseif var_0007 == var_0000 then
-                        add_dialogue("\"Welcome ta me tavern, \" .. var_0000 .. \".\"")
+                        add_dialogue("\"Welcome ta me tavern, " .. var_0000 .. ".\"")
                     elseif var_0007 == var_0001 then
-                        add_dialogue("\"Right ye are, \" .. var_0001 .. \". There's no need ta tell anyone yer name.\"")
+                        add_dialogue("\"Right ye are, " .. var_0001 .. ". There's no need ta tell anyone yer name.\"")
                     end
                 end
             elseif answer == "job" then
