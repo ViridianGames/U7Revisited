@@ -85,6 +85,7 @@ int main()
 	makeNpc(5, 11, 102.5f, "Iolo");
 	g_Player = std::make_unique<U7Player>();
 	g_Player->SetAvatarObject(avatar);
+	g_Player->SetPlayerName("Tester");
 
 	AddObject(900, 0, 20, 110, 0, 110);   // scenery A (will change frame)
 	AddObject(900, 0, 21, 111, 0, 110);   // scenery B (will be removed)
@@ -112,6 +113,7 @@ int main()
 	Expect(text.find("\"scenery\"") != std::string::npos, "save has a scenery section");
 
 	// More play after the save.
+	g_Player->SetPlayerName("Someone Else");
 	iolo->str = 99; iolo->xp = 9999; iolo->status &= ~kNpcDatStatusDead;
 	Obj(20)->SetAbsoluteFrame(5);
 	Obj(22)->SetAbsoluteFrame(7);
@@ -122,6 +124,7 @@ int main()
 	std::istringstream in(text);
 	Expect(GameSerializer::LoadFromStream(in), "load succeeds");
 	RebuildChunks();
+	Expect(g_Player->GetPlayerName() == "Tester", "the Avatar's name comes back from the save");
 	Expect(iolo->str == 30 && iolo->xp == 500 && iolo->training == 3, "NPC record stats come back from the save");
 	Expect((iolo->status & kNpcDatStatusDead) != 0, "a dead NPC is still dead after loading");
 	Expect(Obj(20) && Obj(20)->m_Frame == 2, "changed scenery has its saved frame");
