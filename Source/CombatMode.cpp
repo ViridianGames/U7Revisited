@@ -392,8 +392,13 @@ void RealTimePauseCombatMode::OnEnter(MainState& main)
 	ClampCombatCameraKeepAvatarOnScreen();
 
 	AddCombatConsoleString("Combat! Game is paused - issue orders, then press Space to fight.", YELLOW);
-	AddCombatConsoleString("Click a party member, then an enemy or the ground. H: Hold  A: Automatic.", WHITE);
-	AddCombatConsoleString("Camera unlocked between you and the nearest threat. Press C or Escape to leave.", WHITE);
+	AddCombatConsoleString(g_firstPersonEnabled
+		? "Click a party member, then an enemy or the ground. H: Hold  Ctrl+A: Automatic."
+		: "Click a party member, then an enemy or the ground. H: Hold  A: Automatic.", WHITE);
+	if (g_firstPersonEnabled)
+		AddCombatConsoleString("WASD moves the view; walls and a 20-tile Avatar leash limit the camera.", WHITE);
+	else
+		AddCombatConsoleString("Camera unlocked between you and the nearest threat. Press C or Escape to leave.", WHITE);
 	Log("RealTimePauseCombatMode::OnEnter");
 }
 
@@ -445,8 +450,11 @@ void RealTimePauseCombatMode::DrawHud(MainState& main)
 
 	const bool paused = main.m_combatPaused;
 	const std::string title = paused ? "PAUSED - Issue Orders" : "FIGHTING";
+	const bool firstPersonCombatCamera = g_firstPersonEnabled;
 	const std::string hint = paused
-		? "Space: fight   H: Hold   A: Auto   C/Esc: leave"
+		? (firstPersonCombatCamera
+			? "Space: fight   H: Hold   Ctrl+A: Auto   C/Esc: leave"
+			: "Space: fight   H: Hold   A: Auto   C/Esc: leave")
 		: "Space: pause   C/Esc: leave";
 
 	const float fontSize = static_cast<float>(font->baseSize);
@@ -641,21 +649,75 @@ void TurnBasedCombatMode::CenterCameraOnActiveUnit()
 		g_cameraDistance = prefer;
 	}
 
-	// Enemy turns: lock the camera to the acting foe so their move/attack is clear.
-	// Quiet lock (no console spam) — LockCameraToObject would chat every turn.
 	if (!IsPartyUnit(unit))
 	{
+		if (g_firstPersonEnabled)
+		{
+			EnsureFirstPersonCameraTracksParty();
+			return;
+		}
+
+		// Third-person locks the camera to the acting foe so their move/attack is clear.
 		g_cameraLockObjectId = static_cast<int>(unit->m_ID);
 		g_camera.target = unit->m_Pos;
 		g_CameraMoved = true;
 		return;
 	}
 
-	// Party turns: freecam soft-center with Avatar-on-screen leash.
+	// First-person follows the active party unit; third-person keeps the tactical freecam.
+	if (g_firstPersonEnabled)
+	{
+		g_cameraLockObjectId = static_cast<int>(unit->m_ID);
+		return;
+	}
+
 	g_cameraLockObjectId = -1;
 	g_camera.target = unit->m_Pos;
 	g_CameraMoved = true;
 	ClampCombatCameraKeepAvatarOnScreen();
+}
+
+void TurnBasedCombatMode::EnsureFirstPersonCameraTracksParty()
+{
+	if (!g_firstPersonEnabled || g_releaseTourRunning)
+		return;
+
+	U7Object* cameraTarget = GetObjectFromID(g_cameraLockObjectId);
+	if (IsPartyUnit(cameraTarget) && IsLivingCombatant(cameraTarget))
+		return;
+
+	U7Object* activeUnit = GetActiveUnit();
+	if (IsPartyUnit(activeUnit) && IsLivingCombatant(activeUnit))
+	{
+		g_cameraLockObjectId = static_cast<int>(activeUnit->m_ID);
+		return;
+	}
+
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (IsPartyUnit(avatar) && IsLivingCombatant(avatar))
+	{
+		g_cameraLockObjectId = static_cast<int>(avatar->m_ID);
+		return;
+	}
+
+	if (g_Player)
+	{
+		for (int npcId : g_Player->GetPartyMemberIds())
+		{
+			auto npcIt = g_NPCData.find(npcId);
+			if (npcIt == g_NPCData.end() || !npcIt->second)
+				continue;
+
+			U7Object* member = GetObjectFromID(npcIt->second->m_objectID);
+			if (IsPartyUnit(member) && IsLivingCombatant(member))
+			{
+				g_cameraLockObjectId = static_cast<int>(member->m_ID);
+				return;
+			}
+		}
+	}
+
+	g_cameraLockObjectId = -1;
 }
 
 void TurnBasedCombatMode::ClearReachableTiles()
@@ -1153,8 +1215,11 @@ void TurnBasedCombatMode::BeginInterTurnPause()
 	m_activeUnitId = -1;
 	ClearReachableTiles();
 	m_interTurnPauseRemaining = g_releaseTourRunning ? kTourInterTurnPauseSeconds : kInterTurnPauseSeconds;
-	// Drop enemy camera lock between turns; next StartUnitTurn re-centers/locks.
-	g_cameraLockObjectId = -1;
+	// First-person stays with the last party member through enemy turns.
+	if (g_firstPersonEnabled)
+		EnsureFirstPersonCameraTracksParty();
+	else
+		g_cameraLockObjectId = -1;
 }
 
 void TurnBasedCombatMode::EndActiveTurn()
@@ -1291,6 +1356,8 @@ void OriginalCombatMode::OnEnter(MainState& main)
 		AddCombatConsoleString("Everyone fights on their own, including the Avatar.", WHITE);
 		AddCombatConsoleString("Set the Avatar to manual to give orders. Press C or Escape to leave.", WHITE);
 	}
+	if (g_firstPersonEnabled)
+		AddCombatConsoleString("WASD moves the view; walls and a 20-tile Avatar leash limit the camera.", WHITE);
 	Log("OriginalCombatMode::OnEnter");
 }
 
@@ -2103,10 +2170,6 @@ void TurnBasedCombatMode::UpdateResolvingAttack(MainState& main, U7Object* unit)
 	if (unit->m_cooldownTimer > 0.0f || unit->IsNpcAttackAnimPlaying())
 		m_attackSwingStarted = true;
 
-	// No baked attack clip: hit applies immediately (hitPhase < 0); do not wait on playing.
-	if (!m_attackSwingStarted && unit->GetNpcActionTextures() == nullptr && m_resolveFrames >= 1)
-		m_attackSwingStarted = true;
-
 	// Ammo/out-of-range failure: never started a swing - bail (attack still spent the turn).
 	if (!m_attackSwingStarted && m_resolveFrames >= 20)
 	{
@@ -2335,9 +2398,11 @@ void TurnBasedCombatMode::OnMoveResolved(MainState& main)
 
 	if (unit && !IsPlayerTurn(unit))
 	{
-		// Stay locked on the enemy through their post-move attack (if any).
-		if (!g_releaseTourRunning)
+		// Third-person stays locked on the enemy through its post-move attack.
+		if (!g_releaseTourRunning && !g_firstPersonEnabled)
 			g_cameraLockObjectId = static_cast<int>(unit->m_ID);
+		else if (g_firstPersonEnabled)
+			EnsureFirstPersonCameraTracksParty();
 		const bool tryAttack = m_enemyAttackAfterMove || m_endTurnAfterMove;
 		m_enemyAttackAfterMove = false;
 		m_endTurnAfterMove = false;
@@ -2357,8 +2422,11 @@ void TurnBasedCombatMode::OnMoveResolved(MainState& main)
 
 	m_endTurnAfterMove = false;
 	m_enemyAttackAfterMove = false;
-	// Party freecam: unlock after resolve so pan is not yanked mid-turn.
-	g_cameraLockObjectId = -1;
+	// Keep the first-person view on this party member until their turn ends.
+	if (g_firstPersonEnabled && unit)
+		g_cameraLockObjectId = static_cast<int>(unit->m_ID);
+	else if (!g_firstPersonEnabled)
+		g_cameraLockObjectId = -1;
 
 	// Party: stay on this turn even at 0 AP so the player can End Turn (and later undo).
 	RebuildReachableTiles();
@@ -2538,6 +2606,7 @@ void TurnBasedCombatMode::OnEnter(MainState& main)
 			"Turn-Based combat - initiative set ("
 				+ std::to_string(m_initiative.size()) + " combatants).",
 			YELLOW);
+		AddCombatConsoleString("I: cycle party character screens. B: select the Avatar while a target cursor is active.", SKYBLUE);
 		StartUnitTurn(main);
 	}
 
@@ -2582,6 +2651,7 @@ void TurnBasedCombatMode::Update(MainState& main)
 	// Participants grow every frame via EnrollNearby; keep initiative in sync so
 	// late-joining hostiles actually receive turns.
 	SyncInitiativeFromParticipants(main);
+	EnsureFirstPersonCameraTracksParty();
 
 	if (IsInterTurnPause())
 	{

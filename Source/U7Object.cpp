@@ -1321,6 +1321,40 @@ bool U7Object::EngageCombatTarget()
 		auto applyMeleeHit = [&]() {
 			ResolveMeleeHit(this, target, weaponShape);
 		};
+		auto applyRangedHit = [&]() {
+			bool needsAmmo = false;
+			U7Object* ammo = FindCombatAmmo(this, weaponShape, needsAmmo);
+			const int ammoShape = (ammo && ammo->m_shapeData) ? ammo->m_shapeData->m_shape : -1;
+			const int missileShape = PreferredMissileShape(weaponShape, ammoShape > 0 ? ammoShape : 0);
+			constexpr float kBoltSpeed = 22.0f;
+
+			if (missileShape > 0)
+			{
+				if (ammo)
+					ConsumeOneAmmo(this, ammo);
+				// Damage + console line are figured at impact (weapon/ammo/armor).
+				SpawnFlyingProjectile(missileShape, m_ID, target->m_ID, kBoltSpeed, 0, 0,
+					weaponShape, ammoShape);
+				return;
+			}
+
+			BeginCombatLogSentence();
+			if (!TryCombatHit(this, target, weaponShape, ammoShape))
+			{
+				SpawnFloatingMissText(target);
+				target->NotifyAttackedBy(this);
+				LogResolvedAttack(this, target, weaponShape, -1);
+				return;
+			}
+
+			const int hits = FigureCombatHitPoints(this, target, weaponShape, ammoShape);
+			if (hits > 0)
+				ApplyCombatDamage(target, static_cast<float>(hits), this);
+			else
+				SpawnFloatingZeroDamageText(target);
+			ApplyCombatWeaponPowers(this, target, weaponShape, ammoShape, hits);
+			LogResolvedAttack(this, target, weaponShape, hits);
+		};
 
 		// Start a one-shot attack/shoot clip when off cooldown.
 		if (m_cooldownTimer <= 0.0f && !m_npcAnimPlaying)
@@ -1356,54 +1390,23 @@ bool U7Object::EngageCombatTarget()
 			// Dexterity sets the swing rate, as in Exult.
 			m_cooldownTimer = GetCombatAttackCooldown(this);
 			enterPausedCombatFromHostileAttack();
-			// No strike frames (common for simple monster shapes): land melee now.
-			if (!isRanged && m_npcAnimHitPhase < 0)
-				applyMeleeHit();
+			// Empty clips have no hit event, so resolve their attack immediately.
+			if (m_npcAnimHitPhase < 0)
+			{
+				if (isRanged)
+					applyRangedHit();
+				else
+					applyMeleeHit();
+			}
 		}
 
 		// Apply the hit when the strike/release frame is reached.
 		if (ConsumeNpcAnimHitEvent())
 		{
 			if (isRanged)
-			{
-				bool needsAmmo = false;
-				U7Object* ammo = FindCombatAmmo(this, weaponShape, needsAmmo);
-				const int ammoShape = (ammo && ammo->m_shapeData) ? ammo->m_shapeData->m_shape : -1;
-				const int missileShape = PreferredMissileShape(weaponShape, ammoShape > 0 ? ammoShape : 0);
-				constexpr float kBoltSpeed = 22.0f;
-				if (missileShape > 0)
-				{
-					if (ammo)
-						ConsumeOneAmmo(this, ammo);
-					// Damage + console line are figured at impact (weapon/ammo/armor).
-					SpawnFlyingProjectile(missileShape, m_ID, target->m_ID, kBoltSpeed, 0, 0,
-						weaponShape, ammoShape);
-				}
-				else
-				{
-					BeginCombatLogSentence();
-					if (!TryCombatHit(this, target, weaponShape, ammoShape))
-					{
-						SpawnFloatingMissText(target);
-						target->NotifyAttackedBy(this);
-						LogResolvedAttack(this, target, weaponShape, -1);
-					}
-					else
-					{
-						const int hits = FigureCombatHitPoints(this, target, weaponShape, ammoShape);
-						if (hits > 0)
-							ApplyCombatDamage(target, static_cast<float>(hits), this);
-						else
-							SpawnFloatingZeroDamageText(target);
-						ApplyCombatWeaponPowers(this, target, weaponShape, ammoShape, hits);
-						LogResolvedAttack(this, target, weaponShape, hits);
-					}
-				}
-			}
+				applyRangedHit();
 			else
-			{
 				applyMeleeHit();
-			}
 		}
 	}
 	else
@@ -8566,6 +8569,15 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 
 	ApplyFirstPersonViewFade(lighting, m_Pos);
 	ApplyInvisibilityGhostTint(lighting);
+	const bool firstPersonCombatBlocker = IsFirstPersonCombatPartyBlocker(this);
+	if (firstPersonCombatBlocker)
+	{
+		lighting.r = static_cast<unsigned char>((static_cast<int>(lighting.r) * 2) / 5);
+		lighting.g = static_cast<unsigned char>((static_cast<int>(lighting.g) * 3 + 255 * 2) / 5);
+		lighting.b = static_cast<unsigned char>((static_cast<int>(lighting.b) * 2 + 255 * 3) / 5);
+		lighting.a = static_cast<unsigned char>((static_cast<int>(lighting.a) * 55) / 255);
+		rlDisableDepthMask();
+	}
 
 	// Seen from behind, the weapon is held out in front of the figure: drawn
 	// first and a hair farther back, so the body covers what it should.
@@ -8573,6 +8585,8 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
 		Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
 	const bool heldDrawn = DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, false);
+	if (firstPersonCombatBlocker)
+		rlEnableDepthMask();
 	EndShaderMode();
 
 	// The casting glow normally goes in the hand above. Figures without hand
@@ -8792,7 +8806,24 @@ void U7Object::NPCUpdate()
 		SetDest(m_Pos);
 	}
 	UpdateUsecodeScript();
-	UpdateNpcAnim(g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f);
+
+	// TurnBasedCombatMode advances the active attack animation while resolving
+	// its hit frame. Do not advance that same one-shot again in NPCUpdate, or it
+	// can step past the release frame before EngageCombatTarget consumes it.
+	bool combatModeOwnsAttackAnimation = false;
+	if (g_isCombatMode && g_mainState)
+	{
+		CombatMode* combatMode = g_mainState->GetActiveCombatMode();
+		if (combatMode && combatMode->GetStyle() == CombatStyle::TurnBased)
+		{
+			const auto* turnBasedMode = static_cast<const TurnBasedCombatMode*>(combatMode);
+			combatModeOwnsAttackAnimation = turnBasedMode->GetPhase() == TurnBasedCombatMode::Phase::Resolving
+				&& turnBasedMode->GetActiveUnitId() == static_cast<int>(m_ID)
+				&& IsNpcAttackAnimPlaying();
+		}
+	}
+	if (!combatModeOwnsAttackAnimation)
+		UpdateNpcAnim(g_Engine ? g_Engine->LastFrameInSeconds() : 0.0f);
 
 	// Exult: asleep / knocked-out — lie still; sleep timer above still mends.
 	if ((m_flags & kObjFlagAsleep) != 0 || IsKnockedOut())

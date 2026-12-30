@@ -1177,6 +1177,46 @@ bool IsCameraLockedToObject(int objectId)
 	return g_cameraLockObjectId == objectId;
 }
 
+bool IsFirstPersonCombatPartyMember(const U7Object* object)
+{
+	if (!g_firstPersonEnabled || !g_isCombatMode || !IsCameraLocked()
+		|| !object || object->m_ID == g_cameraLockObjectId
+		|| object->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_NPC
+		|| !g_Player || !g_Player->NPCIDInParty(object->m_NPCID))
+	{
+		return false;
+	}
+
+	CombatMode* mode = g_mainState ? g_mainState->GetActiveCombatMode() : nullptr;
+	return mode && mode->GetStyle() == CombatStyle::TurnBased;
+}
+
+bool IsFirstPersonCombatPartyBlocker(const U7Object* object)
+{
+	if (!IsFirstPersonCombatPartyMember(object))
+		return false;
+
+	const Vector3 view = Vector3Subtract(g_camera.target, g_camera.position);
+	if (Vector3LengthSqr(view) < 0.0001f)
+		return false;
+	const Vector3 forward = Vector3Normalize(view);
+	const Vector3 toObject = Vector3Subtract(object->m_centerPoint, g_camera.position);
+	const float depth = Vector3DotProduct(toObject, forward);
+	if (depth <= 0.1f || depth > 12.0f)
+		return false;
+
+	const Vector3 rayPoint = Vector3Add(g_camera.position, Vector3Scale(forward, depth));
+	const float radiusX = std::max(0.5f, (object->m_boundingBox.max.x - object->m_boundingBox.min.x) * 0.5f) + 0.25f;
+	const float radiusZ = std::max(0.5f, (object->m_boundingBox.max.z - object->m_boundingBox.min.z) * 0.5f) + 0.25f;
+	const float dx = rayPoint.x - object->m_centerPoint.x;
+	const float dz = rayPoint.z - object->m_centerPoint.z;
+	if ((dx * dx) / (radiusX * radiusX) + (dz * dz) / (radiusZ * radiusZ) > 1.0f)
+		return false;
+
+	return rayPoint.y >= object->m_boundingBox.min.y - 0.35f
+		&& rayPoint.y <= object->m_boundingBox.max.y + 0.35f;
+}
+
 void LockCameraToObject(int objectId)
 {
 	auto it = g_objectList.find(objectId);
@@ -1345,6 +1385,96 @@ Vector3 GetScreenCenterWorldPoint()
 		return Vector3Add(ray.position, Vector3Scale(ray.direction, t));
 
 	return g_camera.target; // ultimate fallback
+}
+
+namespace
+{
+	constexpr float kCombatFirstPersonCameraLeash = 20.0f;
+	constexpr float kCombatFirstPersonCollisionStep = 0.25f;
+
+	bool UsesCombatFreeFirstPersonCamera()
+	{
+		if (!g_firstPersonEnabled || !g_isCombatMode || !g_mainState)
+			return false;
+
+		CombatMode* mode = g_mainState->GetActiveCombatMode();
+		return mode && mode->GetStyle() != CombatStyle::TurnBased;
+	}
+
+	Vector3 ClampCombatFirstPersonCameraToAvatar(Vector3 position, const U7Object* avatar)
+	{
+		if (!avatar)
+			return position;
+
+		const float dx = position.x - avatar->m_Pos.x;
+		const float dz = position.z - avatar->m_Pos.z;
+		const float distance = sqrtf(dx * dx + dz * dz);
+		if (distance > kCombatFirstPersonCameraLeash)
+		{
+			const float scale = kCombatFirstPersonCameraLeash / distance;
+			position.x = avatar->m_Pos.x + dx * scale;
+			position.z = avatar->m_Pos.z + dz * scale;
+		}
+		return position;
+	}
+
+	bool IsCombatFirstPersonCameraBlocked(const Vector3& position)
+	{
+		if (!g_pathfindingSystem)
+			return false;
+
+		const int tileX = static_cast<int>(floorf(position.x));
+		const int tileZ = static_cast<int>(floorf(position.z));
+		for (const auto& overlap : g_pathfindingSystem->GetOverlappingObjects(tileX, tileZ))
+		{
+			const U7Object* obj = overlap.obj;
+			if (!PathfindingSystem::ObjectBlocksProjectile(obj))
+				continue;
+			if (obj->m_objectData->m_isDoor && !PathfindingSystem::IsDoorClosed(obj))
+				continue;
+
+			const float bottom = obj->m_Pos.y;
+			const float top = PathfindingSystem::GetObjectSurfaceY(obj);
+			if (position.y >= bottom - 0.25f && position.y <= top + 0.25f)
+				return true;
+		}
+		return false;
+	}
+
+	float MoveCombatFirstPersonCameraAxis(const Vector3& start, float destination, bool moveX,
+		const U7Object* avatar)
+	{
+		const float startValue = moveX ? start.x : start.z;
+		const float distance = destination - startValue;
+		const int steps = std::max(1, static_cast<int>(ceilf(fabsf(distance) / kCombatFirstPersonCollisionStep)));
+		const float leashSqr = kCombatFirstPersonCameraLeash * kCombatFirstPersonCameraLeash;
+		const float startDx = start.x - avatar->m_Pos.x;
+		const float startDz = start.z - avatar->m_Pos.z;
+		const bool correctingLeash = startDx * startDx + startDz * startDz > leashSqr;
+		float previousDistanceSqr = startDx * startDx + startDz * startDz;
+		float accepted = startValue;
+
+		for (int step = 1; step <= steps; ++step)
+		{
+			const float fraction = static_cast<float>(step) / steps;
+			Vector3 candidate = start;
+			if (moveX)
+				candidate.x = startValue + distance * fraction;
+			else
+				candidate.z = startValue + distance * fraction;
+
+			const float dx = candidate.x - avatar->m_Pos.x;
+			const float dz = candidate.z - avatar->m_Pos.z;
+			const float distanceSqr = dx * dx + dz * dz;
+			if (distanceSqr > leashSqr && (!correctingLeash || distanceSqr >= previousDistanceSqr))
+				break;
+			if (IsCombatFirstPersonCameraBlocked(candidate))
+				break;
+			accepted = moveX ? candidate.x : candidate.z;
+			previousDistanceSqr = distanceSqr;
+		}
+		return accepted;
+	}
 }
 
 void CameraInput()
@@ -1548,7 +1678,8 @@ void CameraInput()
 		while (g_firstPersonYaw < 0.0f) g_firstPersonYaw += 2 * PI;
 		while (g_firstPersonYaw >= 2 * PI) g_firstPersonYaw -= 2 * PI;
 
-		if (IsCameraLockedToObject(g_cameraLockObjectId) && !IsCameraLockedToAvatar() && !userRotated)
+		if (IsCameraLockedToObject(g_cameraLockObjectId) && !IsCameraLockedToAvatar()
+			&& !userRotated && !g_isCombatMode)
 		{
 			U7Object* lockedObj = GetObjectFromID(g_cameraLockObjectId);
 			if (lockedObj)
@@ -1571,6 +1702,24 @@ void CameraInput()
 
 		// Ensure camera uses latest yaw/pitch/height
 		CameraUpdate(true);
+		if (UsesCombatFreeFirstPersonCamera())
+		{
+			const Vector3 startPosition = g_camera.position;
+			Vector3 constrainedPosition = ClampCombatFirstPersonCameraToAvatar(startPosition, avatar);
+			constrainedPosition.x = std::max(0.0f, std::min(3072.0f, constrainedPosition.x));
+			constrainedPosition.z = std::max(0.0f, std::min(3072.0f, constrainedPosition.z));
+			constrainedPosition.x = MoveCombatFirstPersonCameraAxis(startPosition, constrainedPosition.x, true, avatar);
+			Vector3 afterX = startPosition;
+			afterX.x = constrainedPosition.x;
+			constrainedPosition.z = MoveCombatFirstPersonCameraAxis(afterX, constrainedPosition.z, false, avatar);
+			const Vector3 correction = Vector3Subtract(constrainedPosition, startPosition);
+			if (Vector3LengthSqr(correction) > 0.000001f)
+			{
+				g_camera.position = constrainedPosition;
+				g_camera.target = Vector3Add(g_camera.target, correction);
+				g_hasCameraChanged = true;
+			}
+		}
 
 		// Derive a horizontal forward vector from the camera look direction (flat on XZ)
 		Vector3 camForward = Vector3Subtract(g_camera.target, g_camera.position);
@@ -1586,12 +1735,18 @@ void CameraInput()
 		Vector3 right = Vector3{ flatForward.z, 0.0f, -flatForward.x };
 		right = Vector3Normalize(right);
 
-		// Movement relative to camera (horizontal only)
+		// Movement relative to camera (horizontal only). Ctrl+A is reserved for
+		// the Automatic combat order, so modifiers pause camera translation.
 		Vector3 move = { 0.0f, 0.0f, 0.0f };
-		if (IsKeyDown(KEY_W)) move = Vector3Add(move, Vector3Scale(flatForward, g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_S)) move = Vector3Add(move, Vector3Scale(flatForward, -g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_D)) move = Vector3Add(move, Vector3Scale(right, -g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_A)) move = Vector3Add(move, Vector3Scale(right, g_firstPersonMoveSpeed * dt));
+		const bool combatCameraModifier = UsesCombatFreeFirstPersonCamera()
+			&& (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+		if (!combatCameraModifier)
+		{
+			if (IsKeyDown(KEY_W)) move = Vector3Add(move, Vector3Scale(flatForward, g_firstPersonMoveSpeed * dt));
+			if (IsKeyDown(KEY_S)) move = Vector3Add(move, Vector3Scale(flatForward, -g_firstPersonMoveSpeed * dt));
+			if (IsKeyDown(KEY_D)) move = Vector3Add(move, Vector3Scale(right, -g_firstPersonMoveSpeed * dt));
+			if (IsKeyDown(KEY_A)) move = Vector3Add(move, Vector3Scale(right, g_firstPersonMoveSpeed * dt));
+		}
 
 		if (move.x != 0.0f || move.z != 0.0f)
 		{
@@ -1599,14 +1754,21 @@ void CameraInput()
 			{
 				// Free camera: move both camera position and target by the same vector
 				Vector3 newCamPos = Vector3Add(g_camera.position, move);
-				Vector3 newCamTarget = Vector3Add(g_camera.target, move);
 
-				// Keep camera within world bounds in X/Z
-				if (newCamPos.x < 0.0f) newCamPos.x = 0.0f;
-				if (newCamPos.x > 3072.0f) newCamPos.x = 3072.0f;
-				if (newCamPos.z < 0.0f) newCamPos.z = 0.0f;
-				if (newCamPos.z > 3072.0f) newCamPos.z = 3072.0f;
+				newCamPos.x = std::max(0.0f, std::min(3072.0f, newCamPos.x));
+				newCamPos.z = std::max(0.0f, std::min(3072.0f, newCamPos.z));
+				if (UsesCombatFreeFirstPersonCamera())
+				{
+					newCamPos = ClampCombatFirstPersonCameraToAvatar(newCamPos, avatar);
+					const Vector3 startPosition = g_camera.position;
+					newCamPos.x = MoveCombatFirstPersonCameraAxis(startPosition, newCamPos.x, true, avatar);
+					Vector3 afterX = startPosition;
+					afterX.x = newCamPos.x;
+					newCamPos.z = MoveCombatFirstPersonCameraAxis(afterX, newCamPos.z, false, avatar);
+				}
 
+				const Vector3 acceptedMove = Vector3Subtract(newCamPos, g_camera.position);
+				Vector3 newCamTarget = Vector3Add(g_camera.target, acceptedMove);
 				g_camera.position = newCamPos;
 				g_camera.target = newCamTarget;
 				g_hasCameraChanged = true;
@@ -1662,7 +1824,8 @@ void CameraInput()
 	}
 
 	bool cameraRotated = false;
-	if (IsCameraLockedToObject(g_cameraLockObjectId) && !IsCameraLockedToAvatar() && g_firstPersonEnabled)
+	if (IsCameraLockedToObject(g_cameraLockObjectId) && !IsCameraLockedToAvatar()
+		&& g_firstPersonEnabled && !g_isCombatMode)
 	{
 		U7Object* lockedObj = GetObjectFromID(g_cameraLockObjectId);
 		if (lockedObj)
@@ -2865,6 +3028,8 @@ void UpdateSortedVisibleObjects()
 				if (avatar && obj == avatar)
 					continue;
 			}
+			if (IsFirstPersonCombatPartyMember(obj))
+				continue;
 
 			// Hidden eggs (Ctrl+G off) must not steal clicks from objects on top of them.
 			if ((*node)->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG && !g_showEggs)
