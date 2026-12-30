@@ -242,7 +242,11 @@ extern unsigned int g_britannianYear;
 // month/year wrap; ++ once per AdvanceBritannianCalendarDay.
 extern uint64_t g_britannianDayIndex;
 void AdvanceBritannianCalendarDay();
+void UpdateHungerRemarks(); // each party member says once that they have become hungry
 void AdvanceGameHour(); // ++hour; wraps at 24 and advances calendar day
+// Usecode AdvanceTime: move the clock on at once (sleeping). As in the original,
+// the hours skipped bring no hourly healing or hunger; the rest script does both.
+void SkipGameMinutes(int minutes);
 // Set g_britannianDayIndex from (month-1)*28+(day-1). New game / legacy save load.
 void SyncBritannianDayIndexFromCalendar();
 
@@ -1083,6 +1087,9 @@ constexpr float kU7GlassBrightness = 1.1f; // multiplies pane RGB before blend
 // Avatar cutaway: dithered see-through hole in scenery between the camera and
 // the Avatar (F9 toggles). Every world shader carries the cutaway uniforms.
 extern Shader g_worldDefaultShader; // raylib default + cutaway (cuboids, meshes)
+// "Auto-eat on rest" in the options menu (engine.cfg: auto_eat_on_rest, off unless set).
+bool GetAutoEatOnRest();
+void SetAutoEatOnRest(bool enabled);
 extern bool g_cutawayEnabled;
 // Call inside world mode (needs the live view/projection) before world draws.
 void SetAvatarCutawayUniforms();

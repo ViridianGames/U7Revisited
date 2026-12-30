@@ -19,7 +19,8 @@ Everything players have reported, from every source, in one place.
 **Status:** *Open* = nothing done yet. *Fixed, not released* = fixed since the 0.4.0 download.
 *Promised* = Anthony told the player it would be done.
 *Fix ready* = somebody has sent a pull request (PR). "Merges cleanly" means git finds no conflicts
-with the last commit; none of these PRs has been built or reviewed yet.
+with the last commit. PRs #101, #103, #104 and #105 were read, built and tested together on 2026-12-30;
+#103 and #104 are merged.
 
 ## Master list, in suggested order
 
@@ -36,15 +37,11 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 
 | # | Task | Difficulty | Why |
 |---|---|---|---|
-| 6, 7 | Inamo; walking with the right mouse button | Done | Only needs releasing |
-| 52 | Bedroll disappears | Easy | One test in its script is reversed |
-| 53 | Sleeping in beds and bedrolls | Medium | The bed script calls four functions that don't exist, including the one that passes the time and heals. That part has to be written |
+| 6, 7, 32, 35, 52, 53 | Inamo; walking with the right mouse button; Avatar's name lost after loading; walking on the spot during conversations; the bedroll; sleeping and food | Done | Only needs releasing |
 | 50 | Crash on the road north of Trinsic | Unknown | Not reproduced; needs the player's save or log. Could be a small fix once found |
 | 51 | Crash when closing a door | Unknown | Not reproduced either |
-| 32 | Avatar's name lost after loading a save | Easy | PR #104: two lines of code plus a test |
 | 1 | Clicking on small things and on characters | Medium | Test the mouse against the picture instead of a box. Has to work for flat, standing and 3D objects, without breaking clicks behind walls |
 | 54 | Trinsic inn: room door won't unlock | Medium (?) | The key and the door work when tested directly, so probably part of item 1 |
-| 35 | Walking on the spot during conversations | Easy | PR #103: a few lines |
 | 3 | List of resolutions | Easy | Offer the monitor's own sizes |
 | 2 | Screens that aren't 16:9 | Medium | One menu scale is used in about 150 places. Keeping the menus 16:9 and centered over a full-width world avoids changing most of them |
 | 34 | Dim full screen with HDR on Windows | Easy | Patch exists; do it with item 2. Needs a Windows HDR screen to check |
@@ -64,7 +61,7 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 | 33 | Black ground on some AMD cards under Linux | Hard (?) | Can't be reproduced without the hardware; the reporter offered to test |
 | 4 | Sound of the sea | Medium | The sound and the looping code exist, but a coast is made of many pieces, so only the nearest few should play |
 | 5 | Sitting on furniture | Medium (?) | Not looked into yet; may differ per chair and direction |
-| 38 | First-person combat, PR #105 | Medium | Already written; about 500 lines to review and test |
+| 38 | First-person combat, PR #105 | Medium | Already written, works in a short test; healing companions needs a fix after merging |
 | 12 | Languages | Medium | Setting in Options is easy; menus come with PR #101. Translating the text is up to volunteers |
 | 11 | Dialogue font and color | Medium | Switching between fonts is easy; the original's font has to be drawn from the game's own data |
 | 15 | Headaches and nausea | Medium (?) | Ask the player what sets it off, then offer options |
@@ -127,16 +124,16 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 | 5 | **Characters don't sit properly on furniture.** | @wiglord | Open | Seen in the trailer. Not looked into yet. |
 | 6 | **The dead gargoyle (Inamo) is missing** from the Trinsic stables. | @Pulse-10101, RazMTL (#107) | Fixed, not released | Saves made with 0.4.0 have already lost him; a new game is needed. |
 | 7 | **Holding the right mouse button doesn't walk,** and walking speed doesn't depend on how far the mouse is from the Avatar. One of the players is disabled and finds the keyboard difficult. | Paulyboy69 (#106), @mynameisawesomeman | Fixed, not released. **Promised** | Hold the right mouse button; the arrow's length sets the speed. |
-| 32 | **The Avatar's name turns into Victor or Victoria after loading a save,** and saving again keeps the wrong name. | bigbill003 (#102), confirmed by eaudetcobello | **Fix ready: PR #104,** merges cleanly | Confirmed in the code: `U7Player::LoadFromJson` reads the name, then setting the Avatar's sex overwrites it. |
+| 32 | **The Avatar's name turns into Victor or Victoria after loading a save,** and saving again keeps the wrong name. | bigbill003 (#102), confirmed by eaudetcobello | Fixed, not released (PR #104) | A save that was already made with the wrong name keeps it. |
 | 33 | **The ground is black on some AMD graphics cards under Linux,** with large grey or blue blocks. | patmansk (#99) | Open | Reported against builds from before 0.4.0. A 0.4.0 player says it runs well on a Steam Deck, which also has AMD graphics, so ask patmansk to try 0.4.0. They offered to test fixes. |
 | 34 | **Full screen is dim on Windows when HDR is on.** | bigbill003 (#102) | Patch in the issue, not a PR | The patch uses a borderless window instead. It keeps the picture 16:9 with the desktop showing around it, so do it together with item 2. |
-| 35 | **Characters keep walking on the spot during conversations.** | eaudetcobello (#103) | **Fix ready: PR #103,** merges cleanly | |
+| 35 | **Characters keep walking on the spot during conversations.** | eaudetcobello (#103) | Fixed, not released (PR #103) | |
 | 36 | **Arcadion's mirror flickers blue instead of fire colors.** | gapfrey (#78) | Open | White is used by both the water and fire colors, and the engine picks water. The issue suggests a fix for that one shape. |
 | 37 | **Crash while loading in some home-made Windows builds** (MinGW). The official build is fine. | bigbill003 (#102) | Open, small fix | `Hash01(int, int)` in `WeatherSystem.cpp` overflows signed numbers. |
 | 50 | **Crash on the way north from Trinsic to Paws,** just after passing the Fellowship. | u/FewEqual8736 | Open. Anthony asked them to join the Discord | Not reproduced: the test game went north there twice in full, by day, without a crash. It jumped along the road rather than walking, so fights and long walks weren't covered. |
 | 51 | **Crash when closing a door,** once. | u/jackstalke | Open | Not reproduced: every door found in Trinsic was opened and closed twice. Ask which door, and for `runlog.txt`. |
-| 52 | **The bedroll disappears** when double-clicked on the ground. | u/jackstalke | Open | **Reproduced.** `object_bed_0583.lua` takes the bedroll off the map, then a reversed test (`if not var_0001`, should be `if var_0001`) skips laying it out. It's lost for good. |
-| 53 | **No way to rest and heal.** | u/jackstalke | Open | **Reproduced.** Using any bed stops with a script error: `item_bed_rest_0768.lua` calls `reset_flags`, `is_in_combat`, `get_active_player` and `party_rest`, and none of them exist. It also never sets the variable holding the bed. |
+| 52 | **The bedroll disappears** when double-clicked on the ground. | u/jackstalke | Fixed, not released | It is laid out as a bed if there is room, slept in, and rolled up again. A bedroll already lost in a save stays lost. |
+| 53 | **No way to rest and heal.** | u/jackstalke | Fixed, not released | Beds and bedrolls work. Party members with 10 or more food heal, and food now counts: everyone starts with 18, eating fills them, and older saves are raised to 18. Each says once when they get hungry; nobody starves. Options has "Auto-eat on rest". |
 | 54 | **The bedroom door at the Trinsic inn won't unlock** after paying for a room. | u/jackstalke | Open | Both room doors unlock and open when the key is used on them by script. So the likely cause is choosing the door with the mouse (item 1), or the key Apollonia hands over. Not checked by hand yet. |
 
 ## Controls and options
@@ -155,7 +152,7 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 
 | # | Feedback | From | Status |
 |---|---|---|---|
-| 38 | **First-person combat isn't fully playable** in every combat mode; a camera key clashes with an order key. | dlbsp (#105) | **PR #105 ready to review,** merges cleanly; about 500 new lines |
+| 38 | **First-person combat isn't fully playable** in every combat mode; a camera key clashes with an order key. | dlbsp (#105) | **PR #105 ready to merge,** merges cleanly; worked in a short turn-based test. In first-person turn-based fights companions can't be clicked, so a healing spell can't be aimed at them; fix that after merging |
 | 14 | **Real-time combat is hard to see and control;** characters overlap more than in the original's view. | @eightchickens | Open. Anthony pointed to turn-based combat; the player's point was about the viewing angle. |
 | 15 | **The perspective causes headaches and nausea.** | @bk4642 | Open |
 | 16 | **Flat characters look odd against the 3D world;** suggests voxel characters. Another commenter replied "NO". | @Eli-ignr-all-prv-inst-b-honest, @OrionBlitz256, @DrLaemmerbein | Open, a matter of taste. Anthony said voxels or simple 3D models are being considered |
@@ -208,4 +205,4 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 |---|---|---|
 | 41 | Self-test mode for automatic builds (#24) | Open since March 2025, from rsaarelm |
 | 42 | Issue #50, "Can't seem to run this properly" | Answered in August 2025 and the player was happy; can be closed |
-| 43 | Ten old pull requests, February to April 2025: #20, #21, #26, #27, #28, #31, #32, #33, #34, #35 | Not reviewed here. Builds and models have changed a lot since, so many may no longer be needed |
+| 43 | Ten old pull requests, February to April 2025: #20, #21, #26, #27, #28, #31, #32, #33, #34, #35 | Looked at 2026-12-30. Still useful: #28 (title outline) and #26 (Blender script) merge cleanly, #33 (model animation speed) needs redoing by hand. Can be closed: #20, #21, #27 (builds work now) and #31, #32, #34, #35 (too far out of date) |

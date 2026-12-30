@@ -134,10 +134,11 @@ function ask_multiple_choice(options) end
 ---@param prompt string Optional dialog text to display (can be empty string or 0)
 ---@param min integer Minimum value for the slider
 ---@param max integer Maximum value for the slider
----@param default integer Initial/default value
+---@param step integer How much one click on an arrow changes it
+---@param start integer|nil The value it starts at (default 0)
 ---@return integer number The number selected by the player
----@usage ask_number(0, 1, 100, 50) -- slider from 1 to 100, starting at 50
-function ask_number(prompt, min, max, default) end
+---@usage ask_number("", 0, 12, 1, 8) -- slider from 0 to 12 by ones, starting at 8
+function ask_number(prompt, min, max, step, start) end
 
 ---Opens a modal for selecting an object
 ---@return integer object_id The selected object ID
@@ -492,6 +493,7 @@ function find_nearest_bed(npc_id) end
 ---NPC steps back to where it stood.
 ---@param npc_id integer The NPC
 ---@param bed_id integer A bed or gargoyle futon (shapes 696, 1011, 363, 312)
+---@return boolean lying False if somebody else is in the bed
 function lie_down(npc_id, bed_id) end
 
 ---Finds the nearest chair to an NPC
@@ -780,6 +782,15 @@ function wait(seconds) end
 ---@usage npc_wait(5)  -- Wait for 5 game minutes (10-25 real seconds depending on time speed)
 function npc_wait(game_minutes) end
 
+---The calling script takes the game over until it ends: no player input, no UI,
+---third-person view, open windows closed. A finished fade_out stays black until
+---fade_in. Everything goes back to normal when the script ends, even on an error.
+function start_cutscene() end
+
+---Whether "Auto-eat on rest" is ticked in the options menu.
+---@return boolean on
+function auto_eat_on_rest() end
+
 ---Fades the screen out
 ---@param duration number Fade duration in seconds
 function fade_out(duration) end
@@ -838,6 +849,11 @@ function camera_follow_npc(npc_id, zoom, angle, seconds) end
 ---@param hour integer 0-23
 ---@param minute integer|nil 0-59
 function set_time_of_day(hour, minute) end
+
+---[Usecode 0x0078] Moves the clock (and the date) on at once. NPCs go to where their
+---schedules now put them. Brings no hourly healing or hunger for the time skipped.
+---@param ticks integer 25 a minute, 1500 an hour
+function advance_time(ticks) end
 
 ---Sets a firework at the middle of the view; it launches 3 seconds later
 ---Also set_off_firework(x, z [, fuse_seconds [, color]]): a shell on the ground at a
@@ -1264,8 +1280,8 @@ function fire_projectile(shape, from_obj, to_obj, speed, damage, damage_type) en
 ---@param target_id integer Who guards should attack
 function call_guards(target_id) end
 
----[Exult 0x008E] Checks if in combat mode
----@return boolean in_combat True if combat is active
+---[Exult 0x008E] Whether the party is fighting, or hostiles are about to attack
+---@return boolean in_combat True if so
 function in_combat() end
 
 ---[Exult 0x0061] Applies damage to an NPC

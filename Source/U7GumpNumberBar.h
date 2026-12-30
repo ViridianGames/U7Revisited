@@ -22,7 +22,7 @@ public:
 	void				Init(const std::string& data) override {};
 	virtual void	OnExit() { m_IsDead = true; }
 	virtual void	OnEnter();
-	void				Setup(int min, int max, int step);
+	void				Setup(int min, int max, int step, int start);
 
 	Gui m_gui;
 

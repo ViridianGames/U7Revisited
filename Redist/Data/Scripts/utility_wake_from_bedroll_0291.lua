@@ -1,25 +1,19 @@
---- Best guess: Wakes the Avatar from a bedroll, addressing them by name and updating party member states.
+--- Usecode 0x623: the Avatar wakes and gets up, and a bedroll is rolled up again.
+---@param eventid integer 2
+---@param objectref integer The bed or laid-out bedroll
 function utility_wake_from_bedroll_0291(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005
-
-    if eventid == 2 then
-        var_0000 = get_player_id()
-        if var_0000 ~= 356 then
-            switch_talk_to(var_0000)
-            var_0001 = get_player_name()
-            add_dialogue("\"Arise, " .. var_0001 .. ". Time to continue the quest.\"")
-            hide_npc(var_0000)
-        end
-        var_0002 = get_party_members()
-        -- Guess: sloop updates party member states
-        for i = 1, 4 do
-            var_0005 = ({3, 4, 5, 2})[i]
-            utility_remove_npc_from_party_1087(31, var_0005) --- Guess: Updates object state
-        end
-        set_item_flag(1, 356) --- Guess: Sets item flag
-        clear_item_flag(1, 356) --- Guess: Sets quest flag
-        if get_object_shape(objectref) == 1011 and get_object_frame(objectref) == 17 then
-            utility_retrieve_bedroll_0292(objectref, 1) --- External call to retrieve bedroll
-        end
+    if eventid ~= 2 then
+        return
+    end
+    local npc = rest_speaker()
+    if npc then
+        start_conversation()
+        switch_talk_to(npc)
+        add_dialogue("\"Arise, " .. get_player_name() .. ". Time to continue the quest.\"")
+        end_conversation()
+    end
+    clear_item_flag(-356, 1) -- gets the Avatar up
+    if utility_is_bedroll_0769(objectref) then
+        utility_retrieve_bedroll_0292(1, objectref)
     end
 end

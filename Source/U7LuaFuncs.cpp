@@ -821,6 +821,7 @@ static int LuaAskNumber(lua_State *L)
     step.data.push_back(luaL_checkinteger(L, 2));;
     step.data.push_back(luaL_checkinteger(L, 3));;
     step.data.push_back(luaL_checkinteger(L, 4));;
+    step.data.push_back(luaL_optinteger(L, 5, 0));
 
     step.npcId = 0;
     step.frame = 0;
@@ -1241,7 +1242,9 @@ static int LuaSetNPCProperty(lua_State *L)
             case 6: npc->magic = value; break;         // magic (max mana)
             case 7: npc->training = value; break;      // training
             case 8: SetNPCExperience(npc_id, value); break; // experience (applies level-ups)
-            case 9: npc->food = value; break;          // food level
+            case 9:                                    // food level
+                npc->food = static_cast<unsigned char>(std::clamp(value, 0, kMaxFood));
+                break;
             case 10:                                   // sex flag
                 npc->type = (npc->type & ~1) | (value & 1);
                 break;
@@ -3442,6 +3445,32 @@ static int LuaFadeOut(lua_State *L)
     return 0;
 }
 
+// start_cutscene(): the calling script takes the game over until it ends
+// (MainState::BeginCutscene).
+// The "Auto-eat on rest" setting of the options menu.
+static int LuaAutoEatOnRest(lua_State *L)
+{
+    lua_pushboolean(L, GetAutoEatOnRest());
+    return 1;
+}
+
+static int LuaStartCutscene(lua_State *L)
+{
+    const std::string script = g_ScriptingSystem->GetFuncNameFromCo(L);
+    if (g_mainState && !script.empty())
+        g_mainState->BeginCutscene(script);
+    return 0;
+}
+
+// 0x0078 | advance_time(ticks): 25 ticks a minute, 1500 an hour
+static int LuaAdvanceTime(lua_State *L)
+{
+    const int ticks = (int)luaL_checkinteger(L, 1);
+    if (ticks > 0)
+        SkipGameMinutes(ticks / 25);
+    return 0;
+}
+
 static int LuaIsConversationRunning(lua_State *L)
 {
     if (g_LuaDebug) NPCDebugPrint("LUA: is_conversation_running called");
@@ -5115,23 +5144,9 @@ static int LuaCallGuards(lua_State *L)
 // 0x008E | in_combat
 static int LuaInCombat(lua_State *L)
 {
-    // Check if any NPC is currently engaged in combat
-    // This is a simple heuristic - a more complete implementation would check
-    // for active combat state, but for now check if any NPC is attacking
-    bool in_combat = false;
-
-    for (const auto& pair : g_NPCData)
-    {
-        NPCData* npc = pair.second.get();
-        // Check if NPC has an oppressor (is being attacked)
-        if (npc->oppressor != 0)
-        {
-            in_combat = true;
-            break;
-        }
-    }
-
-    lua_pushboolean(L, in_combat);
+    // The original asks whether the battle music is playing. The save's
+    // "oppressor" field says nothing about now: it stays set after a fight.
+    lua_pushboolean(L, IsCombatImminent());
     return 1;
 }
 
@@ -5718,11 +5733,18 @@ static int LuaLieDown(lua_State *L)
     U7Object* npc = ResolveScheduleActor(npc_id);
     auto bedIt = g_objectList.find(bed_id);
     if (!npc || bedIt == g_objectList.end() || !bedIt->second)
-        return 0;
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
     if (!U7Object::IsBedShape(bedIt->second->m_ObjectType))
-        return 0;
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
     npc->LieOnObject(bedIt->second.get());
-    return 0;
+    lua_pushboolean(L, npc->IsSleepingPose()); // no if somebody else is in it
+    return 1;
 }
 
 // 0x001D | set_schedule_type(npc_id, activity)
@@ -8802,6 +8824,9 @@ void RegisterAllLuaFunctions()
 
     g_ScriptingSystem->RegisterScriptFunction( "block_input", LuaBlockInput);
     g_ScriptingSystem->RegisterScriptFunction( "resume_input", LuaResumeInput);
+    g_ScriptingSystem->RegisterScriptFunction( "start_cutscene", LuaStartCutscene);
+    g_ScriptingSystem->RegisterScriptFunction( "auto_eat_on_rest", LuaAutoEatOnRest);
+    g_ScriptingSystem->RegisterScriptFunction( "advance_time", LuaAdvanceTime);
 
     g_ScriptingSystem->RegisterScriptFunction( "set_pause", LuaSetPause);
 

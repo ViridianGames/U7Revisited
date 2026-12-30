@@ -79,7 +79,15 @@ public:
 	void StartDeathScene();
 	void EndDeathScene();
 	bool m_deathSceneRunning = false;
-	bool m_deathSceneFirstPerson = false;   // the view to go back to
+
+	// A script that takes the game over for a while (the death scene, sleeping):
+	// no input, no UI, third-person view, and a finished fade_out stays black
+	// until fade_in. Lasts until that script ends, even if an error ends it.
+	void BeginCutscene(const std::string& script);
+	void UpdateCutscene();
+	void EndCutscene();
+	std::string m_cutsceneScript;           // its coroutine; empty when none runs
+	bool m_cutsceneFirstPerson = false;     // the view to go back to
 	// Set by Lua's restart_game. Acted on at the start of the next update, as
 	// ending the game also ends the script that asked for it.
 	bool m_restartRequested = false;
@@ -379,7 +387,7 @@ public:
 	float m_fadeDuration = 0; // 0.0 to 1.0
 	float m_fadeTime = 0;
 	unsigned char m_currentFadeAlpha = 255;
-	// Release tour and death scene: a finished fade-out stays black until the next fade-in.
+	// Release tour and cutscenes: a finished fade-out stays black until the next fade-in.
 	bool m_fadeHoldBlack = false;
 
 	bool m_ranIntroScript = false;

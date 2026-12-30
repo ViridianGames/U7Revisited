@@ -459,6 +459,14 @@ U7Object* FindNearestHostileInAggroRange()
 	return nearest;
 }
 
+// Hostiles have been announced and are still in range.
+static bool s_warnedThisEncounter = false;
+
+bool IsCombatImminent()
+{
+	return g_isCombatMode || s_warnedThisEncounter;
+}
+
 bool TryBeginCombatFromHostileAggro(U7Object* hintHostile)
 {
 	if (!kCombatStateEnabled)
@@ -475,8 +483,6 @@ bool TryBeginCombatFromHostileAggro(U7Object* hintHostile)
 	if (s_lastAggroScanFrame == g_CurrentUpdate)
 		return false;
 	s_lastAggroScanFrame = g_CurrentUpdate;
-
-	static bool s_warnedThisEncounter = false;
 
 	U7Object* nearest = FindNearestHostileInAggroRange();
 	if (!nearest)

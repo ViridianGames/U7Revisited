@@ -2895,7 +2895,8 @@ void LoadingState::LoadInitialGameState()
 				thisNPC.SN = ReadU8(subFiles);
 				thisNPC.V1 = ReadU8(subFiles);
 				thisNPC.V2 = ReadU8(subFiles);
-				thisNPC.food = ReadU8(subFiles);
+				ReadU8(subFiles);   // food: 0 for everyone in npc.dat
+				thisNPC.food = kStartingFood;
 
 				subFiles.read(thisNPC.soak5, 9);
 

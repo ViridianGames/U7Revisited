@@ -2659,7 +2659,7 @@ void UpdateNpcStatusHourly()
 
 		const bool inParty = g_Player && g_Player->NPCIDInParty(obj->m_NPCID);
 		const int strength = static_cast<int>(npc->str);
-		if (obj->m_hp <= 0.0f || !inParty || npc->food >= 10)
+		if (obj->m_hp <= 0.0f || !inParty || npc->food >= kWellFed)
 		{
 			if (strength > 0 && obj->m_hp < static_cast<float>(strength))
 			{
@@ -2681,6 +2681,44 @@ void UpdateNpcStatusHourly()
 
 		if (inParty && npc->food > 0)
 			--npc->food;
+	}
+}
+
+// The original has hungry party members complain again and again, and those with
+// no food left lose health. Here each says it once, when dropping below 10 food,
+// and hunger does no harm beyond stopping health from coming back.
+void UpdateHungerRemarks()
+{
+	static const char* const kRemarks[] = {
+		"I could use a little food.", "I am a bit hungry.", "When do we eat?" };
+
+	auto* mainState = dynamic_cast<MainState*>(g_StateMachine->GetState(STATE_MAINSTATE));
+	if (!g_Player || !mainState)
+		return;
+	for (int npcId : g_Player->GetPartyMemberIds())
+	{
+		auto npcIt = g_NPCData.find(npcId);
+		if (npcIt == g_NPCData.end() || !npcIt->second)
+			continue;
+		NPCData* npc = npcIt->second.get();
+		if (npc->food >= kWellFed)
+		{
+			npc->m_saidHungry = false;
+			continue;
+		}
+		if (npc->m_saidHungry)
+			continue;
+
+		// Someone who can't speak now says it later.
+		auto objIt = g_objectList.find(npc->m_objectID);
+		if (objIt == g_objectList.end() || !objIt->second)
+			continue;
+		U7Object* obj = objIt->second.get();
+		if (obj->m_hp <= 0.0f || obj->IsDeathStatus() || obj->GetIsDead()
+		    || (obj->m_flags & (kObjFlagAsleep | kObjFlagParalyzed)) != 0)
+			continue;
+		npc->m_saidHungry = true;
+		mainState->Bark(obj, kRemarks[g_NonVitalRNG->RandomRange(0, 2)]);
 	}
 }
 

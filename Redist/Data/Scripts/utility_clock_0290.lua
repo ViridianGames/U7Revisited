@@ -1,51 +1,68 @@
---- Best guess: Handles bed interaction, allowing the Avatar to sleep for a chosen number of hours, advancing game time and updating party states.
+--- Usecode 0x622: the Avatar, beside a bed, lies down and sleeps for some hours.
+--- A companion asks for how many; alone, the Avatar sleeps for 6 to 15. The clock
+--- moves on, everyone rests (utility_party_mana_status_fx_1082), and
+--- utility_wake_from_bedroll_0291 gets the Avatar up.
+---
+--- The original queued the waking up for later. Here it is one script with waits.
+---@param eventid integer 1
+---@param objectref integer The bed or laid-out bedroll
 function utility_clock_0290(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A, var_000B, var_000C
-
-    start_conversation()
-    if eventid == 1 then
-        var_0000 = get_party_members()
-        var_0001 = get_player_id()
-        if var_0001 == 356 then
-            var_0002 = random(6, 9) + 1
-        else
-            var_0003 = get_player_name()
-            var_0004 = #get_party_members()
-            var_0005 = var_0004 > 2 and "we" or "I"
-            add_dialogue("\"In how many hours shall " .. var_0005 .. " wake thee up, " .. var_0003 .. "?\"")
-            var_0002 = ask_number(1, 12, 8, nil) --- Guess: Asks for number input
-            if var_0002 == 0 then
-                var_0003 = get_player_name()
-                add_dialogue(var_0003 .. " gives you an exasperated look.* \"Never mind, then.\"")
-                if not utility_is_bedroll_0769(objectref) then --- Guess: Unknown check
-                    utility_retrieve_bedroll_0292(objectref) --- External call to retrieve bedroll
-                end
-                -- Guess: sloop updates party member states
-                for i = 1, 4 do
-                    var_0008 = ({6, 7, 8, 0})[i]
-                    utility_remove_npc_from_party_1087(31, var_0008) --- Guess: Updates object state
-                end
-                hide_npc(var_0001)
-                clear_item_flag(1, 356) --- Guess: Sets quest flag
-            else
-                add_dialogue("\"Pleasant dreams.\"")
-                hide_npc(var_0001)
-            end
-        end
-        if random(1, 4) == 1 then
-            trigger_sleep_event() --- Guess: Triggers sleep event
-        end
-        fade_palette(0, 1, 12) --- Guess: Sets game state
-        var_0009 = var_0002 * 1500
-        set_sleep_timer(objectref, var_0002) --- Guess: Sets sleep timer
-        var_0000 = utility_array_exclude_element_1084(get_party_members(), 356) --- Guess: Gets nearby objects
-        -- Guess: sloop updates party member states for sleep
-        for i = 1, 4 do
-            var_0008 = ({10, 11, 8, 0})[i]
-            utility_remove_npc_from_party_1087(11, var_0008) --- Guess: Updates object state
-        end
-        var_000C = add_containerobject_s(356, {35, 7719}) --- Guess: Adds items to container
-        var_000C = delayed_execute_usecode_array(33, {1571, 8021, 1590, 17493, 7715}, objectref) --- Guess: Adds items to container
-        advance_time(var_0009) --- Guess: Advances game time
+    if eventid ~= 1 then
+        return
     end
+
+    start_cutscene()
+    if not lie_down(-356, objectref) then
+        flash_mouse(0) -- somebody else is in it
+        return
+    end
+    wait(1)
+
+    local hours
+    local npc, name = rest_speaker()
+    if npc then
+        local we = #get_party_list2() > 2 and "we" or "I"
+        start_conversation()
+        switch_talk_to(npc)
+        add_dialogue("\"In how many hours shall " .. we .. " wake thee up, " .. get_player_name() .. "?\"")
+        hours = ask_number("", 0, 12, 1, 8)
+        if hours == 0 then
+            add_dialogue(name .. " gives you an exasperated look.")
+            add_dialogue("\"Never mind, then.\"")
+            end_conversation()
+            clear_item_flag(-356, 1) -- gets the Avatar up
+            if utility_is_bedroll_0769(objectref) then
+                utility_retrieve_bedroll_0292(1, objectref)
+            end
+            return
+        end
+        add_dialogue("\"Pleasant dreams.\"")
+        end_conversation()
+        wait(0.2)
+    else
+        hours = random(6, 15)
+    end
+
+    -- Sometimes the Guardian wishes the Avatar a good rest.
+    if random(1, 4) == 1 then
+        utility_npc_speech_init_1088(1)
+        end_conversation()
+        wait(0.2)
+    end
+
+    fade_out(1.5)
+    wait(1.6)
+    if auto_eat_on_rest() then
+        party_eats_before_rest(hours)
+    end
+    utility_party_mana_status_fx_1082(objectref, hours)
+    lie_down(-356, objectref) -- being healed got the Avatar up
+    advance_time(hours * 1500)
+    wait(2.5) -- people set off for where they are at this hour
+    if is_dead(get_avatar_ref()) then
+        return
+    end
+    fade_in(1.5)
+    wait(1.6)
+    utility_wake_from_bedroll_0291(2, objectref)
 end

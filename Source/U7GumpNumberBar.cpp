@@ -58,12 +58,12 @@ void GumpNumberBar::OnEnter()
 
 }
 
-void GumpNumberBar::Setup(int min, int max, int step)
+void GumpNumberBar::Setup(int min, int max, int step, int start)
 {
 	m_minAmount = min;
 	m_maxAmount = max;
 	m_stepAmount = step;
-	m_currentAmount = 0;
+	m_currentAmount = start;
 	m_isDragging = false;
 	m_gui.GetElement(1009)->m_String = to_string(m_currentAmount);
 	m_IsDead = false;

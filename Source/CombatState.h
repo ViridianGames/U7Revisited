@@ -50,6 +50,8 @@ U7Object* FindNearestHostileInAggroRange();
 // (when combat_auto_start_on_aggro is on) or warn once for manual C. Returns true
 // if combat was entered this call.
 bool TryBeginCombatFromHostileAggro(U7Object* hintHostile);
+// True while fighting, or while hostiles are close enough to attack.
+bool IsCombatImminent();
 
 // "Headless" → "Headlesses" style label for approach messages.
 std::string PluralizeCreatureName(const std::string& name);

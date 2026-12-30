@@ -774,7 +774,7 @@ void ConversationState::Update()
 			{
 				SaveAnswers();
 				ClearAnswers();
-				m_GumpNumberBar->Setup(m_steps[0].data[0], m_steps[0].data[1], m_steps[0].data[2]);
+				m_GumpNumberBar->Setup(m_steps[0].data[0], m_steps[0].data[1], m_steps[0].data[2], m_steps[0].data[3]);
 				// No prompt of its own (shops' "How many?"): keep the line already shown.
 				if (!m_steps[0].dialog.empty() && m_steps[0].dialog != "0")
 					m_currentDialogue = m_steps[0].dialog;

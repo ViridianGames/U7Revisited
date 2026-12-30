@@ -4495,20 +4495,8 @@ void MainState::StartDeathScene()
 	Log("MainState::StartDeathScene");
 	if (g_isCombatMode)
 		LeaveCombatMode();
-	if (g_gumpManager)
-		g_gumpManager->CloseAllGumps();
-	ClearBarks();
-	StopCameraFlight();
-
-	m_deathSceneFirstPerson = g_firstPersonEnabled;
-	SetFirstPersonMouseLook(false);
-	g_firstPersonEnabled = false;
-	LockCameraToAvatar();
-
+	BeginCutscene(kDeathSceneScript);
 	m_deathSceneRunning = true;
-	m_paused = false;
-	m_showUIElements = false;
-	g_allowInput = false;
 
 	// Event 4 is the one the original runs this function with.
 	const int avatarId = static_cast<int>(g_Player->GetAvatarObject()->m_ID);
@@ -4521,15 +4509,51 @@ void MainState::EndDeathScene()
 {
 	Log("MainState::EndDeathScene");
 	m_deathSceneRunning = false;
-	m_showUIElements = true;
-	g_allowInput = true;
-	g_firstPersonEnabled = m_deathSceneFirstPerson;
 
-	// The script does both of these. If it failed part way, don't leave the
-	// player dead or looking at a black screen.
+	// The script does this. If it failed part way, don't leave the player dead.
 	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
 	if (avatar && avatar->IsDeathStatus())
 		avatar->ResurrectFromDeath();
+	EndCutscene();
+}
+
+void MainState::BeginCutscene(const std::string& script)
+{
+	// Dying in one cutscene starts another: keep the first one's view.
+	if (m_cutsceneScript.empty())
+		m_cutsceneFirstPerson = g_firstPersonEnabled;
+	m_cutsceneScript = script;
+
+	if (g_gumpManager)
+		g_gumpManager->CloseAllGumps();
+	ClearBarks();
+	StopCameraFlight();
+	SetFirstPersonMouseLook(false);
+	g_firstPersonEnabled = false;
+	LockCameraToAvatar();
+	m_paused = false;
+	m_showUIElements = false;
+	g_allowInput = false;
+}
+
+void MainState::UpdateCutscene()
+{
+	if (!m_cutsceneScript.empty() && !g_ScriptingSystem->IsCoroutineActive(m_cutsceneScript))
+		EndCutscene();
+}
+
+void MainState::EndCutscene()
+{
+	m_cutsceneScript.clear();
+	g_firstPersonEnabled = m_cutsceneFirstPerson;
+	// The release tour keeps the UI hidden and takes no input of its own.
+	if (!g_releaseTourRunning)
+	{
+		m_showUIElements = true;
+		g_allowInput = true;
+	}
+
+	// The script fades back in itself, unless it failed part way.
 	if (m_fadeHoldBlack || m_fadeState == FadeState::FADE_OUT)
 	{
 		m_fadeState = FadeState::FADE_IN;
@@ -4541,6 +4565,7 @@ void MainState::EndDeathScene()
 void MainState::Update()
 {
 	UpdateDeathScene();
+	UpdateCutscene();
 	if (m_restartRequested)
 	{
 		// The game has just ended; the title screen is next.
@@ -4558,6 +4583,8 @@ void MainState::Update()
 	}
 
 	UpdateTime();
+	if (m_cutsceneScript.empty() && !m_deathSceneRunning)
+		UpdateHungerRemarks();
 	UpdateWizardEye();
 	UpdateSixthCircleEffects();
 
@@ -4960,7 +4987,7 @@ void MainState::Update()
 			m_fadeState = FadeState::FADE_NONE;
 			// These scripts change scenes under the black; don't let it show
 			// before the script fades back in.
-			m_fadeHoldBlack = g_releaseTourRunning || m_deathSceneRunning;
+			m_fadeHoldBlack = g_releaseTourRunning || !m_cutsceneScript.empty();
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
@@ -4976,7 +5003,7 @@ void MainState::Update()
 		}
 		m_currentFadeAlpha = int(255 * (m_fadeTime / m_fadeDuration));
 	}
-	else if (m_fadeHoldBlack && (g_releaseTourRunning || m_deathSceneRunning))
+	else if (m_fadeHoldBlack && (g_releaseTourRunning || !m_cutsceneScript.empty()))
 	{
 		m_currentFadeAlpha = 255;
 	}
@@ -9347,6 +9374,7 @@ void MainState::ReturnToMainMenu()
 	if (g_releaseTourRunning)
 		EndReleaseTour();
 	m_deathSceneRunning = false;
+	m_cutsceneScript.clear();
 	if (g_isCombatMode)
 		LeaveCombatMode();
 	if (g_gumpManager)

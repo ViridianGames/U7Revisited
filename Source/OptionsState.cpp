@@ -230,6 +230,13 @@ void OptionsState::Update()
 		return;
 	}
 
+	if (activeId == GUI_OPTIONS_AUTO_EAT_CHECKBOX)
+	{
+		if (auto* checkbox = m_Gui->GetElement(GUI_OPTIONS_AUTO_EAT_CHECKBOX).get())
+			SetAutoEatOnRest(checkbox->m_Selected);
+		return;
+	}
+
 	if (activeId == GUI_OPTIONS_BACK_TO_GAME_BUTTON)
 	{
 		g_Engine->m_EngineConfig.SetNumber("music_volume", g_SoundSystem->GetGlobalMusicVolume());
@@ -484,6 +491,16 @@ void OptionsState::CreateOptionsGUI()
 		GUI_OPTIONS_KEYHOLE_CHECKBOX, x, y, 10, 10, 1, 1, GRAY, 0, true);
 	keyholeBox->m_Selected = g_cutawayEnabled;
 	m_gameplayElementIds.push_back(GUI_OPTIONS_KEYHOLE_CHECKBOX);
+
+	y += 18;
+	m_Gui->AddTextArea(GUI_OPTIONS_AUTO_EAT_LABEL, g_guiFont.get(),
+	                   "Auto-eat on rest", x + 16, y - 1, 0, 0,
+	                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
+	m_gameplayElementIds.push_back(GUI_OPTIONS_AUTO_EAT_LABEL);
+	GuiCheckBox* autoEatBox = m_Gui->AddCheckBox(
+		GUI_OPTIONS_AUTO_EAT_CHECKBOX, x, y, 10, 10, 1, 1, GRAY, 0, true);
+	autoEatBox->m_Selected = GetAutoEatOnRest();
+	m_gameplayElementIds.push_back(GUI_OPTIONS_AUTO_EAT_CHECKBOX);
 
 	// Menu buttons (System tab; LayoutMenuButtons places them)
 	y = 240;

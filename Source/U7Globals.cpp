@@ -1087,7 +1087,7 @@ void AdvanceBritannianCalendarDay()
 	++g_britannianDayIndex;
 }
 
-void AdvanceGameHour()
+static void RollGameHour()
 {
 	++g_hour;
 	if (g_hour >= 24)
@@ -1095,7 +1095,48 @@ void AdvanceGameHour()
 		g_hour = 0;
 		AdvanceBritannianCalendarDay();
 	}
+}
+
+void AdvanceGameHour()
+{
+	RollGameHour();
 	UpdateNpcStatusHourly();
+}
+
+bool GetAutoEatOnRest()
+{
+	return g_Engine && g_Engine->m_EngineConfig.HasNumber("auto_eat_on_rest")
+		&& g_Engine->m_EngineConfig.GetNumber("auto_eat_on_rest") != 0.0f;
+}
+
+void SetAutoEatOnRest(bool enabled)
+{
+	if (!g_Engine)
+		return;
+	g_Engine->m_EngineConfig.SetNumber("auto_eat_on_rest", enabled ? 1.0f : 0.0f);
+	g_Engine->m_EngineConfig.Save();
+}
+
+void SkipGameMinutes(int minutes)
+{
+	for (int i = 0; i < minutes; ++i)
+	{
+		if (++g_minute >= 60)
+		{
+			g_minute = 0;
+			RollGameHour();
+		}
+		if (g_WeatherSystem)
+			g_WeatherSystem->UpdateGameMinute();
+	}
+	if (minutes > 0 && g_spellLightRemaining > 0.0f)
+	{
+		g_spellLightRemaining = std::max(0.0f, g_spellLightRemaining - static_cast<float>(minutes));
+		if (g_spellLightRemaining <= 0.0f && g_Terrain)
+			g_Terrain->MarkDirty();
+	}
+	g_scheduleTime = g_hour / 3;
+	g_lastTime = static_cast<float>(GetTime());
 }
 
 int g_lastScheduleTimeCheck = -1;

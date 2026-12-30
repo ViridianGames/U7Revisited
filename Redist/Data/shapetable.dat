@@ -27567,7 +27567,7 @@
 1011 14 1 0 24 33 1 28 24 5 23 0 7 33 3 1 1 1 -0.5 -0.9 -0.9 270 0 2 2 3 3 1 Models/3dmodels/bed_696x14.gltf 1 0 1011 14 object_bed_1011 1 
 1011 15 1 0 24 40 1 40 24 5 24 0 7 40 3 1 1 1 -0.5 -0.9 -0.9 270 0 2 2 3 3 1 Models/3dmodels/bed_696x15.gltf 1 0 1011 15 object_bed_1011 1 
 1011 16 1 0 24 33 1 28 24 5 23 0 7 33 3 1 1 1 -0.5 -0.9 -0.9 270 0 2 2 3 3 1 Models/3dmodels/bed_696x16.gltf 1 0 1011 16 object_bed_1011 1 
-1011 17 0 0 24 40 0 40 24 1 24 0 2 40 1 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 1011 17 object_bed_1011 1 
+1011 17 0 0 24 40 0 40 24 1 24 0 2 40 2 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 1011 17 object_bed_1011 1 
 1011 18 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 1011 18 default 1 
 1011 19 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 1011 19 default 1 
 1011 20 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 1011 20 default 1 

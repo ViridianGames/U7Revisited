@@ -80,6 +80,12 @@ constexpr unsigned int kObjFlagMight      = (1u << 12);
 // Exult Obj_flags::in_action. Set while the Dance spell has this actor spinning.
 constexpr unsigned int kObjFlagInAction   = (1u << 15);
 
+// Food levels run from 0 to 31. Everyone starts at 18 (decomp appts.c). A party
+// member with less than 10 is hungry, and gets no health back over time.
+constexpr int kMaxFood = 31;
+constexpr int kStartingFood = 18;
+constexpr int kWellFed = 10;
+
 struct NPCData
 {
 	unsigned char x;
@@ -140,6 +146,7 @@ struct NPCData
 
 	int m_currentActivity;
 	int m_lastActivity = -1; // Track last activity to detect changes
+	bool m_saidHungry = false; // Has mentioned being hungry; reset by eating enough
 	int m_objectID;
 
 	// Equipment system - maps slot to object ID (-1 = empty slot)

@@ -87,6 +87,7 @@ namespace
 		n.DAM = r.DAM;
 		n.training = r.training;
 		n.food = r.food;
+		n.m_saidHungry = r.food < kWellFed;   // no second remark after loading
 		n.xp = r.xp;
 		n.status = r.status;
 		n.status2 = r.status2;
@@ -668,7 +669,8 @@ bool GameSerializer::SaveToStream(std::ostream& stream, const std::string& saveN
 		json saveData;
 
 		// Version and metadata. 1.1: NPC records, scenery changes, Light spell.
-		saveData["version"] = "1.1.0";
+		// 1.2: food levels count.
+		saveData["version"] = "1.2.0";
 
 		// Timestamp (ISO 8601 format)
 		auto now = std::chrono::system_clock::now();
@@ -904,6 +906,9 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 					WriteNpcRecord(*it->second, rec);
 			}
 		}
+		// Before 1.2 everyone started with no food and eating gave none. Raise
+		// those saves to the starting level.
+		const bool foodNeverCounted = version.rfind("1.0", 0) == 0 || version.rfind("1.1", 0) == 0;
 		if (saveData.contains("npcRecords") && saveData["npcRecords"].is_array())
 		{
 			for (const auto& entry : saveData["npcRecords"])
@@ -914,6 +919,8 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 					continue;
 				NpcRecord rec = ReadNpcRecord(*it->second);
 				NpcRecordFromJson(entry, rec);
+				if (foodNeverCounted && rec.food < kStartingFood)
+					rec.food = kStartingFood;
 				WriteNpcRecord(*it->second, rec);
 			}
 		}
