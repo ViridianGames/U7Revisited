@@ -533,6 +533,7 @@ void MainState::OnEnter()
 		g_britannianYear = 361;
 		SyncBritannianDayIndexFromCalendar();
 		g_seanceExpireAtMinute = -1;
+		ResetUsecodeTimers();
 	}
 
 	m_heightCutoff = 16.0f; // Draw everything unless the player is inside.
@@ -998,6 +999,10 @@ void MainState::UpdateInput()
 {
 	UpdateReleaseTour();
 
+	m_walkArrowFrame = -1;
+	if (g_Player)
+		g_Player->m_steerSpeed = 0.0f;
+
 	if (!g_allowInput)
 	{
 		if (IsKeyPressed(KEY_ESCAPE) && !g_Engine->m_askedToExit)
@@ -1005,6 +1010,7 @@ void MainState::UpdateInput()
 			g_Engine->m_askedToExit = true;
 			g_StateMachine->PushState(STATE_ASKEXITSTATE);
 		}
+		CancelCameraDrag();
 		return;
 	}
 
@@ -1014,7 +1020,6 @@ void MainState::UpdateInput()
 	HandleDebugKeys();
 	HandleGameKeys();
 	HandleObjectDrag();
-	HandleMiddleClick();
 	HandleRightDoubleClick();
 	HandleMouseHoldTimers();
 	ResolveUseCursorTarget();
@@ -2776,55 +2781,6 @@ void MainState::HandleObjectDrag()
 	g_gumpManager->CloseGumpForObject(object->m_ID);
 }
 
-void MainState::HandleMiddleClick()
-{
-	if (!g_InputSystem->WasMButtonClicked() || g_objectUnderMousePointer == nullptr || g_mouseOverUI)
-		return;
-
-	string scriptName;
-	if (g_objectUnderMousePointer->m_hasConversationTree)
-	{
-		int NPCId = g_objectUnderMousePointer->m_NPCID;
-		stringstream ss;
-		ss << "func_04" << std::setw(2) << std::setfill('0') << std::hex << std::uppercase << NPCId;
-		scriptName = ss.str();
-	}
-	else
-	{
-		stringstream ss;
-		ss << "func_0" << std::setw(3) << std::setfill('0') << std::hex << std::uppercase << g_objectUnderMousePointer->m_shapeData->m_shape;
-		scriptName = ss.str();
-	}
-
-	int scriptIndex = 0;
-	bool validScript = false;
-	for (int i = 0; i < (int)g_ScriptingSystem->m_scriptFiles.size(); ++i)
-	{
-		if (g_ScriptingSystem->m_scriptFiles[i].first == scriptName)
-		{
-			scriptIndex = i;
-			validScript = true;
-			break;
-		}
-	}
-
-	if (!validScript)
-	{
-		AddConsoleString("No script for object " + to_string(g_objectUnderMousePointer->m_shapeData->m_shape) +
-			" (" + g_objectUnderMousePointer->m_objectData->m_name + ")");
-		return;
-	}
-
-	std::string filePath = g_ScriptingSystem->m_scriptFiles[scriptIndex].second;
-#ifdef _WIN32
-	system(("start \"\" \"" + filePath + "\"").c_str());
-#elif __APPLE__
-	system(("open \"" + filePath + "\"").c_str());
-#else
-	system(("xdg-open \"" + filePath + "\"").c_str());
-#endif
-}
-
 void MainState::HandleRightDoubleClick()
 {
 	if (!g_InputSystem->WasRButtonDoubleClicked())
@@ -2854,7 +2810,6 @@ void MainState::HandleRightDoubleClick()
 
 		if (g_pathfindingSystem)
 		{
-			g_pathfindingSystem->DebugPrintTileInfo(objTileX, objTileZ);
 			auto heights = g_pathfindingSystem->GetWalkableSurfaceHeights(objTileX, objTileZ);
 			// Prefer the standable height nearest the object's top.
 			if (!heights.empty())
@@ -2875,6 +2830,7 @@ void MainState::HandleRightDoubleClick()
 		{
 			avatar->ClearPendingUsecode(); // cancel walk-to-use
 			avatar->PathfindToDest({ objTileX + 0.5f, surfaceY, objTileZ + 0.5f });
+			SetWalkTarget(avatar);
 			// Party stays on formation follow (MaybeUpdatePartyFollowing), not their own click-paths.
 			ClearPartyFollowPaths();
 		}
@@ -2905,6 +2861,7 @@ void MainState::HandleRightDoubleClick()
 		U7Object* avatar = g_objectList[g_NPCData[0]->m_objectID].get();
 		avatar->ClearPendingUsecode(); // cancel walk-to-use
 		avatar->PathfindToDest({ worldX + 0.5f, goalY, worldZ + 0.5f });
+		SetWalkTarget(avatar);
 		// Followers trail the Avatar via formation steering while he pathfinds.
 		ClearPartyFollowPaths();
 
@@ -2920,6 +2877,37 @@ void MainState::HandleRightDoubleClick()
 			// AddConsoleString("  Walkable: YES", GREEN);
 		}
 	}
+}
+
+// The original's three walking speeds, in tiles a second, for its short, medium
+// and long arrows: 400, 200 and 100 ms a tile. The keys and double-right-click
+// walk at the last.
+static constexpr float kSteerSpeeds[3] = { 2.5f, 5.0f, 10.0f };
+
+// Remembers where the walk just planned ends. No way there: no marker.
+void MainState::SetWalkTarget(const U7Object* avatar)
+{
+	m_walkTargetShown = !avatar->m_pathWaypoints.empty();
+	if (m_walkTargetShown)
+		m_walkTarget = avatar->m_pathWaypoints.back();
+}
+
+// While a double-right-click walk goes on, it is as fast as the long arrow and the
+// keys. It ends when the Avatar gets there or does something else.
+void MainState::UpdateWalkTarget()
+{
+	if (!m_walkTargetShown)
+		return;
+
+	// Any other move drops the path or replaces it with one that ends elsewhere.
+	const U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!avatar || g_isCombatMode || avatar->m_pathWaypoints.empty()
+		|| Vector3Distance(avatar->m_pathWaypoints.back(), m_walkTarget) > 0.1f)
+	{
+		m_walkTargetShown = false;
+		return;
+	}
+	g_Player->m_steerSpeed = kSteerSpeeds[2];
 }
 
 void MainState::HandleMouseHoldTimers()
@@ -2953,23 +2941,66 @@ void MainState::HandleMouseHoldTimers()
 	}
 
 	HandleRightMouseHoldMovement();
+	HandleCameraDrag();
+}
+
+// Which way the pointer lies from the Avatar, along the ground. The length is the
+// distance in tiles; zero when the pointer gives no direction.
+static Vector3 GroundOffsetToPointer(const U7Object* avatar)
+{
+	const Ray ray = GetMouseRay(GetWorldPickScreenPosition(), g_camera);
+
+	// First person: the view starts at the Avatar, so the way the pointer looks is
+	// the way to go. It is often above the horizon, where there is no ground to hit.
+	if (g_firstPersonEnabled)
+	{
+		const Vector3 flat = { ray.direction.x, 0.0f, ray.direction.z };
+		if (Vector3Length(flat) < 0.0001f)
+			return { 0.0f, 0.0f, 0.0f };
+		constexpr float kFirstPersonDistance = 10.0f;
+		return Vector3Scale(Vector3Normalize(flat), kFirstPersonDistance);
+	}
+
+	// Measure at the height of the Avatar's feet. g_terrainUnderMousePointer is on
+	// the ground floor, which upstairs lies well away from what the pointer is over.
+	const Vector3 feet = avatar->m_Pos;
+	if (fabsf(ray.direction.y) < 0.0001f)
+		return { 0.0f, 0.0f, 0.0f };
+	const float t = (feet.y - ray.position.y) / ray.direction.y;
+	if (t < 0.0f)
+		return { 0.0f, 0.0f, 0.0f };
+
+	const Vector3 hit = Vector3Add(ray.position, Vector3Scale(ray.direction, t));
+	return { hit.x - feet.x, 0.0f, hit.z - feet.z };
+}
+
+// The original's green arrow for walking toward the pointer, which is at its tip:
+// one of eight directions on screen, in one of three lengths (0-2).
+static int WalkArrowFrame(const U7Object* avatar, int length)
+{
+	// First person: always onward, into the view.
+	int direction = 0;
+	if (!g_firstPersonEnabled)
+	{
+		const Vector2 from = GetWorldToScreen(avatar->m_Pos, g_camera);
+		const Vector2 to = GetWorldPickScreenPosition();
+		const float turn = atan2f(to.x - from.x, from.y - to.y) / (2.0f * PI);  // clockwise from up
+		direction = static_cast<int>(roundf(turn * 8.0f)) & 7;
+	}
+
+	return kPointerGreenArrows + length * 8 + direction;
 }
 
 void MainState::HandleRightMouseHoldMovement()
 {
 	if (!m_rightMouseHeld || g_mouseOverUI || g_gumpManager->m_isMouseOverGump || !IsCameraLockedToAvatar())
-	{
-		if (m_cameraDragging)
-			EndCameraDrag();
 		return;
-	}
 
 	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
 	if (!avatar)
 		return;
 
-	Vector3 toMouse = Vector3Subtract(g_terrainUnderMousePointer, avatar->GetPos());
-	toMouse.y = 0.0f;
+	const Vector3 toMouse = GroundOffsetToPointer(avatar);
 	float dist = Vector3Length(toMouse);
 
 	const float DEADZONE = 0.25f;
@@ -2978,13 +3009,17 @@ void MainState::HandleRightMouseHoldMovement()
 		Vector3 dir = Vector3Normalize(toMouse);
 
 		const float MAX_EFFECT_DISTANCE = 10.0f;
-		const float MIN_SPEED_MULT = 0.20f;
-		const float MAX_SPEED_MULT = 1.50f;
-		float t = std::fmin(std::fmax(dist / MAX_EFFECT_DISTANCE, 0.0f), 1.0f);
-		float speedMult = MIN_SPEED_MULT + (MAX_SPEED_MULT - MIN_SPEED_MULT) * t;
+		// The farther the pointer, the longer the arrow and the faster the walk,
+		// with the original's steps.
+		const float reach = dist / MAX_EFFECT_DISTANCE;
+		const int step = (reach < 0.4f) ? 0 : (reach < 0.8f) ? 1 : 2;
+		m_walkArrowFrame = WalkArrowFrame(avatar, step);
 
-		// Look-ahead Dest (scaled by hold distance); UpdateMovement rate-limits.
-		const float lookAhead = std::max(0.5f, 1.0f * speedMult);
+		if (g_Player)
+			g_Player->m_steerSpeed = kSteerSpeeds[step];
+
+		// Look-ahead Dest, but not past the pointer; UpdateMovement rate-limits.
+		const float lookAhead = std::min(1.0f, dist);
 		Vector3 desired = Vector3Add(avatar->GetPos(), Vector3Scale(dir, lookAhead));
 		desired.x = std::fmax(0.0f, std::fmin(3072.0f, desired.x));
 		desired.z = std::fmax(0.0f, std::fmin(3072.0f, desired.z));
@@ -3002,9 +3037,19 @@ void MainState::HandleRightMouseHoldMovement()
 			avatar->m_Direction = flatDir;
 		}
 	}
+}
 
-	// Hold Left+Right together to drag the camera (third-person only; FP uses mouselook).
-	if (!g_firstPersonEnabled && m_leftMouseHeld)
+// Turns the camera while the player drags with the middle button, or with left
+// and right held together.
+void MainState::HandleCameraDrag()
+{
+	const bool middleDrag = IsMiddleButtonCameraDrag();
+
+	// Left+right is third-person only, with the camera on the Avatar.
+	const bool leftRightDrag = m_leftMouseHeld && m_rightMouseHeld && !g_firstPersonEnabled
+		&& !g_mouseOverUI && !g_gumpManager->m_isMouseOverGump && IsCameraLockedToAvatar();
+
+	if (middleDrag || leftRightDrag)
 	{
 		if (!m_cameraDragging)
 			StartCameraDrag();
@@ -3014,6 +3059,41 @@ void MainState::HandleRightMouseHoldMovement()
 	{
 		EndCameraDrag();
 	}
+}
+
+// True while the middle button is held after being pressed over the world and
+// moved a few pixels, so a stray press does not disturb the camera.
+bool MainState::IsMiddleButtonCameraDrag()
+{
+	// First-person mouse look already turns with every mouse move.
+	if (!g_InputSystem->IsMButtonDown() || g_firstPersonMouseLookActive)
+	{
+		m_middlePressInWorld = false;
+		m_middleDragged = false;
+		return false;
+	}
+
+	if (g_InputSystem->IsMButtonJustDown())
+	{
+		m_middlePressPos = GetMousePosition();
+		m_middlePressInWorld = !g_mouseOverUI && !g_gumpManager->m_isMouseOverGump;
+		m_middleDragged = false;
+	}
+
+	constexpr float kDragPixels = 4.0f;
+	if (m_middlePressInWorld && Vector2Distance(m_middlePressPos, GetMousePosition()) >= kDragPixels)
+		m_middleDragged = true;
+	return m_middleDragged;
+}
+
+// Input stopped, or another screen is about to open: give the pointer back, and
+// do not carry on until the button is pressed again.
+void MainState::CancelCameraDrag()
+{
+	m_middlePressInWorld = false;
+	m_middleDragged = false;
+	if (m_cameraDragging)
+		EndCameraDrag();
 }
 
 bool MainState::IsUseCursorContainer(const U7Object* object) const
@@ -3163,6 +3243,46 @@ void MainState::CommitTileSelection(U7Object* selected)
 		static_cast<double>(y)
 	});
 	m_luaFunction.clear();
+}
+
+// Marks the spot a double-right-click is taking the Avatar to.
+void MainState::DrawWalkTargetMarker()
+{
+	if (!m_walkTargetShown || !m_showUIElements || static_cast<int>(g_pointerFrames.size()) <= kPointerGreenSelect)
+		return;
+
+	// The original's green target pointer, flat on the ground, closing in and out.
+	const Texture2D& texture = g_pointerFrames[kPointerGreenSelect].texture;
+	const float half = 0.95f + 0.15f * sinf(static_cast<float>(GetTime()) * 6.0f);
+	const float y = CombatGroundMarkerY(m_walkTarget.y);
+	const float x0 = m_walkTarget.x - half;
+	const float x1 = m_walkTarget.x + half;
+	const float z0 = m_walkTarget.z - half;
+	const float z1 = m_walkTarget.z + half;
+
+	auto drawQuad = [&](unsigned char alpha)
+	{
+		rlSetTexture(texture.id);
+		rlBegin(RL_QUADS);
+		rlColor4ub(255, 255, 255, alpha);
+		rlTexCoord2f(0.0f, 0.0f); rlVertex3f(x0, y, z0);
+		rlTexCoord2f(0.0f, 1.0f); rlVertex3f(x0, y, z1);
+		rlTexCoord2f(1.0f, 1.0f); rlVertex3f(x1, y, z1);
+		rlTexCoord2f(1.0f, 0.0f); rlVertex3f(x1, y, z0);
+		rlEnd();
+		rlSetTexture(0);
+		rlDrawRenderBatchActive();
+	};
+
+	// Faint through walls, trees and roofs, so it is never lost behind one, then
+	// at full strength where it is in plain view.
+	rlDrawRenderBatchActive();
+	rlDisableDepthMask();
+	rlDisableDepthTest();
+	drawQuad(90);
+	rlEnableDepthTest();
+	drawQuad(255);
+	rlEnableDepthMask();
 }
 
 void MainState::DrawGroundSpellTargetMarker()
@@ -3653,16 +3773,14 @@ void MainState::HandleAvatarMovement()
 		if (move.x != 0.0f || move.z != 0.0f)
 		{
 			move = Vector3Normalize(move);
-			// Look-ahead Dest; UpdateMovement rate-limits with m_speed*dt.
+			// Look-ahead Dest; UpdateMovement rate-limits with the steering speed.
 			Vector3 finalDest = Vector3Add(avatar->GetPos(), Vector3Scale(move, 1.0f));
 			finalDest.x = std::fmax(0.0f, std::fmin(3072.0f, finalDest.x));
 			finalDest.z = std::fmax(0.0f, std::fmin(3072.0f, finalDest.z));
 			finalDest.y = avatar->GetPos().y;
 
-			if (g_Player)
-				g_Player->TryMove(finalDest);
-			else
-				avatar->SetDest(finalDest);
+			g_Player->m_steerSpeed = kSteerSpeeds[2];
+			g_Player->TryMove(finalDest);
 
 			if (Vector3Length(move) > 0.0001f)
 				avatar->m_Direction = move;
@@ -3690,7 +3808,7 @@ void MainState::HandleAvatarMovement()
 		{
 			direction = Vector3RotateByAxisAngle(direction, Vector3{ 0, 1, 0 }, g_cameraRotation);
 			direction = Vector3Normalize(direction);
-			// Look-ahead goal only — UpdateMovement applies m_speed*dt toward Dest.
+			// Look-ahead goal only — UpdateMovement applies the steering speed.
 			// Dest = Pos + speed*dt made the goal one frame away; same-frame arrival /
 			// ValidateMove then under-delivered travel (felt like ~half speed; *2 was a hack).
 			const float lookAhead = 1.0f;
@@ -3700,6 +3818,7 @@ void MainState::HandleAvatarMovement()
 			// Keep Y as feet; ValidateMove / TryMove pick climb surfaces (crates, etc.).
 			desired.y = avatar->GetPos().y;
 
+			g_Player->m_steerSpeed = kSteerSpeeds[2];
 			g_Player->TryMove(desired);
 			if (Vector3Length(direction) > 0.0001f)
 				avatar->m_Direction = direction;
@@ -3780,7 +3899,20 @@ void MainState::UpdateCameraDrag()
 	Vector2 delta = GetMouseDelta();
 
 	// Apply horizontal drag to camera rotation (yaw)
-	g_cameraRotation += -delta.x * m_cameraDragSensitivity; // flip sign if direction feels reversed
+	if (g_firstPersonEnabled)
+	{
+		g_firstPersonYaw += delta.x * g_firstPersonMouseSensitivity;
+	}
+	else if (delta.x != 0.0f)
+	{
+		// Dragging takes over from a Ctrl+Q / Ctrl+E turn still under way.
+		g_autoRotate = false;
+		g_CameraRotateSpeed = 0.0f;
+		g_cameraRotation += -delta.x * m_cameraDragSensitivity; // flip sign if direction feels reversed
+		g_cameraRotation = fmodf(g_cameraRotation, 2.0f * PI);
+		if (g_cameraRotation < 0.0f)
+			g_cameraRotation += 2.0f * PI;
+	}
 	g_CameraMoved = true;
 
 	// Keep cursor pinned (safety) so it doesn't wander visually on some platforms
@@ -3789,12 +3921,18 @@ void MainState::UpdateCameraDrag()
 
 void MainState::EndCameraDrag()
 {
-	if (m_cursorLocked)
+	m_cameraDragging = false;
+	const bool wasLocked = m_cursorLocked;
+	m_cursorLocked = false;
+	// First-person mouse look has taken the pointer over and keeps it.
+	if (g_firstPersonMouseLookActive)
+		return;
+
+	if (wasLocked)
 	{
 		EnableCursor();
-		m_cursorLocked = false;
+		HideCursor();  // The engine draws its own.
 	}
-	m_cameraDragging = false;
 	SetMousePosition((int)m_cameraDragLockPos.x, (int)m_cameraDragLockPos.y);
 }
 void MainState::ClearBarks()
@@ -4771,6 +4909,7 @@ void MainState::Update()
 
 	// Process game input
 	UpdateInput();
+	UpdateWalkTarget();
 
 	if (g_SpriteEffectSystem)
 	{
@@ -4950,6 +5089,11 @@ void MainState::Update()
 	// }
 
 	UpdateObjectInfoTooltip();
+
+	// A conversation or another screen opens next frame. This state gets no more
+	// updates until it closes, so it cannot let go of the pointer later.
+	if (g_StateMachine->HasPendingTransition())
+		CancelCameraDrag();
 }
 
 void MainState::OpenGump(int id)
@@ -5735,6 +5879,7 @@ void MainState::Draw()
 		m_combatMode->DrawWorld(*this);
 
 	DrawGroundSpellTargetMarker();
+	DrawWalkTargetMarker();
 
 	// With the screen-space outline, fireworks go on after it (below), or the
 	// outline pass draws other objects' black edges over the sparks.
@@ -5975,6 +6120,14 @@ void MainState::Draw()
 			const float halfH = g_objectSelectCursor->height * g_DrawScale * 0.5f;
 			DrawTextureEx(*g_objectSelectCursor,
 				{ float(GetMouseX()) - halfW, float(GetMouseY()) - halfH },
+				0, g_DrawScale, WHITE);
+		}
+		else if (m_walkArrowFrame >= 0 && m_walkArrowFrame < static_cast<int>(g_pointerFrames.size()))
+		{
+			// The arrow's tip is where the pointer is.
+			const SpriteFrame& arrow = g_pointerFrames[m_walkArrowFrame];
+			DrawTextureEx(arrow.texture,
+				{ float(GetMouseX()) - arrow.xOffset * g_DrawScale, float(GetMouseY()) - arrow.yOffset * g_DrawScale },
 				0, g_DrawScale, WHITE);
 		}
 		else
@@ -8941,7 +9094,7 @@ void MainState::BuildDemoHelpGUI()
 	int idOffset = 1;
 	int textY = 18;
 
-	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "MOVEMENT:\nTo move the Avatar, you can:\n* Double-Right-Click to move to a location.\n* Use the WASD keys to move and Q and E to rotate the camera.\n* Hold the right mouse button to make the Avatar move towards the mouse cursor.", 10, textY,
+	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "MOVEMENT:\nTo move the Avatar, you can:\n* Double-Right-Click to move to a location.\n* Use the WASD keys to move, and Q and E to rotate the camera (or hold the middle mouse button and drag).\n* Hold the right mouse button to make the Avatar move towards the mouse cursor.", 10, textY,
 	                           0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 	textY += 76;
@@ -8971,29 +9124,30 @@ void MainState::BuildSandboxHelpGUI()
     m_sandboxHelpScreen = new Gui();
     m_sandboxHelpScreen->m_Font = g_SmallFont;
 
-    // Panel size adjusted to comfortably fit the new layout
     m_sandboxHelpScreen->SetLayout(20, 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
     m_sandboxHelpScreen->AddOctagonBox(GUI_DEMO_HELP_PANEL, 0, 0, 600, 300, g_Borders);
 
-    m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "Welcome to Ultima VII Revisited Sandbox Mode!", 320, 12, 0, 0,
+    m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "Welcome to Ultima VII Revisited Sandbox Mode!", 300, 12, 0, 0,
                               Color{255, 255, 255, 255}, GuiTextArea::CENTERED, 0, 1, true);
 
 	int idOffset = 1;
-	int textY = 22;
+	auto addText = [&](const char* text, int x, int y)
+	{
+		m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), text, x, y,
+			0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	};
 
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "In sandbox mode, you can pick the game apart and see how it works behind the scenes.", 10, textY,
-	                           0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
+	addText("In sandbox mode, you can pick the game apart and see how it works behind the scenes.", 10, 30);
+	addText("Click anywhere on the minimap to go there.\nTry out the debug menu on the right to turn NPC schedules on/off, find specific NPCs and rename scripts.", 10, 52);
 
-	textY += 16;
-
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "Click anywhere on the minimap to go there.\nTry out the debug menu on the right to turn NPC schedules on/off,\nfind specific NPCs and rename scripts.", 10, textY,
-									0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
-
-	textY += 48;
-
-	m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "F1 - Shape Editor\nF2 - Object Editor\nShift+F2 - Drop a test firework (goes off in 3 seconds)\nF5 - Lock camera to unit under cursor (or Avatar)\nF6 - SUPER PIXELLATION MODE\nF7 - Allow hack moving (move anything)\nF8 - Lua script debug text\nF9 - Show object bounding boxes\nF10 - Show pathfinding info\nF11 - Highlight objects with scripts\nPageUp - Move the camera up one floor\nPageDown - Move the camera down one floor\nMinus Key - Speed up time\nPlus Key - Slow down time\nKeypad Enter - Jump time forward one hour.\nCtrl+O - Toggle perf counter\nCtrl+F - Object Finder", 10, textY,
-								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
-
+	// The keys go in two columns, function keys on the left, so that they all
+	// fit above the button. Each column is a list of keys and a list of what
+	// they do, line for line.
+	const int keysY = 96;
+	addText("F1\nF2\nShift+F2\nF4\nF5\nF7\nF8\nF9\nF10\nF11", 10, keysY);
+	addText("Shape Editor\nObject Editor\nDrop a test firework (goes off in 3 seconds)\nSUPER PIXELLATION MODE\nLock camera to unit under cursor (or Avatar)\nAllow hack moving (move anything)\nLua script debug text\nShow object bounding boxes\nShow pathfinding info\nHighlight objects with scripts", 70, keysY);
+	addText("PageUp\nPageDown\nMinus Key\nPlus Key\nKeypad Enter\nCtrl+O\nCtrl+F", 330, keysY);
+	addText("Move the camera up one floor\nMove the camera down one floor\nSpeed up time\nSlow down time\nJump time forward one hour\nToggle perf counter\nObject Finder", 415, keysY);
 
     // Back button at bottom center
 	 m_sandboxHelpScreen->AddStretchButtonCentered(GUI_SANDBOX_HELP_BACK, 280,

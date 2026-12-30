@@ -58,14 +58,17 @@ work the same way.
 | `T_NORMAL_FIRST=1` | start a normal new game (intro included) instead of sandbox mode |
 | `T_LOADTEST=1` | go through Load Game: close the screen once, then load slot 0 |
 | `T_MAKESAVE=1` | save to slot 0 ten seconds in (in the run folder's own `Saves`) |
+| `T_SAVECHECK=1` | when the scene ends, save, load back and compare the world; the result is a `TSTATE save check` line in `run.log`, details in the run folder's `runlog.txt` |
 | `T_DUMP=1` | write `objects.csv` and `walkable.bin` (3072x3072 bytes) to the out dir and quit |
 | `T_CLICK=n` | click through conversations, a line every n frames (each line is also written to `run.log`) |
 | `T_JITTER=1` | make the clock slightly uneven, as in the real game, to catch jerky movement |
 | `T_CAMLOG=1` | write a `CAM` line to `run.log` for every frame: its number, the angle seen, the angle the game believes, target x and z, zoom |
+| `T_INPUT="R,900,360,2,5;W,0,0,6,8"` | hold a mouse button (`L`, `R`, `M`) or a letter key: which, pointer x and y (ignored for keys), from and to in seconds after the scene starts; `;` between entries. Also writes a `WALK` line (where the Avatar is, and how far the farthest companion) ten times a second. The scene must have ended for the game to take input, so add `T_STAY=1` |
 | `T_FROM_BOOT=1` | take stills from the first frame, not from the scene's start |
 
 Lua `t_main_menu()` opens Options, flips its tabs and presses Back to Main Menu;
-the title then starts a normal new game.
+the title then starts a normal new game. Lua `t_advance_hours(n)` moves the game
+clock on by n hours, the date included.
 
 `run.log` gets a `TSTATE` line every two seconds (mode, party, hour, object
 count, input and combat state) and `TOUR start` / `TOUR end` lines.

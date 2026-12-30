@@ -552,7 +552,7 @@ public:
 	int m_forcedSpellTileZ = 0;
 	float m_forcedSpellTileY = 0.0f;
 
-	// Camera-drag while holding left+right: state & helpers
+	// Camera-drag while holding middle, or left+right: state & helpers
 	void StartCameraDrag();
 	void UpdateCameraDrag();
 	void EndCameraDrag();
@@ -573,14 +573,19 @@ private:
 	void HandleDebugKeys();
 	void HandleGameKeys();
 	void HandleObjectDrag();
-	void HandleMiddleClick();
 	void HandleRightDoubleClick();
 	void HandleMouseHoldTimers();
 	void HandleRightMouseHoldMovement();
+	void HandleCameraDrag();
+	bool IsMiddleButtonCameraDrag();
+	void CancelCameraDrag();
 	void ResolveUseCursorTarget();
 	void CommitUseCursorTarget(int objectId);
 	void CommitTileSelection(U7Object* selected);
 	void DrawGroundSpellTargetMarker();
+	void SetWalkTarget(const U7Object* avatar);
+	void UpdateWalkTarget();
+	void DrawWalkTargetMarker();
 	void IssueCombatGroundSpellOrder(U7Object* caster, int spellId, int tileX, int tileZ, float tileY);
 	void OpenUseCursorContainer(U7Object* object);
 	U7Object* ObjectUnderUseCursor(bool& fromEmbeddedPaperdoll);
@@ -599,14 +604,25 @@ private:
 	bool  m_rightMouseHeld = false;
 	float m_rightMouseHoldThreshold = 0.15f; // seconds required to be considered a "hold"
 
+	// Pointer frame of the green arrow while the right button walks the Avatar.
+	// Set each frame that it does; -1 = the ordinary pointer.
+	int m_walkArrowFrame = -1;
+
+	// Where a double-right-click is taking the Avatar, for the marker on the ground.
+	Vector3 m_walkTarget = { 0.0f, 0.0f, 0.0f };
+	bool m_walkTargetShown = false;
+
 	float m_leftMouseHoldStart = 0.0f;
 	bool  m_leftMouseHeld = false;
 	float m_leftMouseHoldThreshold = 0.15f;  // seconds required to be considered a "hold"
 
-	// Camera-drag state (used while holding left+right)
+	// Camera-drag state (used while holding middle, or left+right)
 	Vector2 m_cameraDragLockPos = { 0.0f, 0.0f };
 	bool    m_cameraDragging = false;
 	bool    m_cursorLocked = false;
+	Vector2 m_middlePressPos = { 0.0f, 0.0f };
+	bool    m_middlePressInWorld = false;  // the held middle button went down over the world, not the UI
+	bool    m_middleDragged = false;       // ... and has moved far enough to turn the camera
 	float   m_cameraDragSensitivity = 0.008f; // radians per pixel (tune as needed)
 
 	bool m_handledDoubleLeftClickThisFrame = false;

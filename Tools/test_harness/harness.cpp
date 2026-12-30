@@ -13,12 +13,14 @@
 #include "U7Globals.h"
 #include "U7Object.h"
 #include "U7Player.h"
+#include "GameSerializer.h"
 #include "PathfindingSystem.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 static long g_frame = 0;
 static long g_started = -1;
@@ -65,6 +67,112 @@ extern "C" void __wrap_SetTargetFPS(int)
 {
 }
 
+// T_INPUT="R,900,360,2,5;W,0,0,6,8": hold a mouse button (L, R, M) or a letter key
+// from one second to another after the scene starts. For a mouse button the
+// pointer also sits at x,y (window pixels) from then on; a key leaves it alone.
+struct HeldInput
+{
+	char what;
+	float x, y, from, to;
+	bool IsMouse() const { return what == 'L' || what == 'R' || what == 'M'; }
+};
+
+static const std::vector<HeldInput>& HeldInputs()
+{
+	static std::vector<HeldInput> inputs;
+	static bool read = false;
+	if (read)
+		return inputs;
+
+	read = true;
+	const char* s = getenv("T_INPUT");
+	while (s && *s)
+	{
+		HeldInput h;
+		if (sscanf(s, "%c,%f,%f,%f,%f", &h.what, &h.x, &h.y, &h.from, &h.to) == 5)
+			inputs.push_back(h);
+		else
+			fprintf(stderr, "TOUR bad T_INPUT entry: %s\n", s);
+		while (*s && *s != ';')
+			++s;
+		if (*s)
+			++s;
+	}
+	return inputs;
+}
+
+static float SceneSeconds()
+{
+	return g_started < 0 ? -1.f : (g_frame - g_started) / 60.f;
+}
+
+static bool IsInputHeld(char what)
+{
+	const float now = SceneSeconds();
+	for (const HeldInput& h : HeldInputs())
+	{
+		if (h.what == what && now >= h.from && now < h.to)
+			return true;
+	}
+	return false;
+}
+
+extern "C" bool __real_IsMouseButtonDown(int button);
+extern "C" bool __wrap_IsMouseButtonDown(int button)
+{
+	const char what = button == MOUSE_BUTTON_LEFT ? 'L' : button == MOUSE_BUTTON_RIGHT ? 'R' : 'M';
+	return IsInputHeld(what) || __real_IsMouseButtonDown(button);
+}
+
+extern "C" bool __real_IsKeyDown(int key);
+extern "C" bool __wrap_IsKeyDown(int key)
+{
+	// L, R and M stand for the mouse buttons here.
+	const bool letter = key >= 'A' && key <= 'Z' && key != 'L' && key != 'R' && key != 'M';
+	return (letter && IsInputHeld((char)key)) || __real_IsKeyDown(key);
+}
+
+extern "C" Vector2 __real_GetMousePosition();
+extern "C" Vector2 __wrap_GetMousePosition()
+{
+	Vector2 pos = __real_GetMousePosition();
+	const float now = SceneSeconds();
+	for (const HeldInput& h : HeldInputs())
+	{
+		if (h.IsMouse() && now >= h.from)
+			pos = { h.x, h.y };
+	}
+	return pos;
+}
+
+extern "C" int __wrap_GetMouseX()
+{
+	return (int)__wrap_GetMousePosition().x;
+}
+
+extern "C" int __wrap_GetMouseY()
+{
+	return (int)__wrap_GetMousePosition().y;
+}
+
+// With T_INPUT set: where the Avatar is, ten times a second.
+static void LogAvatarWalk()
+{
+	if (HeldInputs().empty() || g_started < 0 || g_frame % 6 != 0 || !g_Player || !g_Player->GetAvatarObject())
+		return;
+	const U7Object* av = g_Player->GetAvatarObject();
+	float farthest = 0.0f;
+	for (int id : g_Player->GetPartyMemberIds())
+	{
+		const U7Object* member = id != 0 && g_NPCData[id] ? GetObjectFromID(g_NPCData[id]->m_objectID) : nullptr;
+		if (member)
+			farthest = std::max(farthest, Vector2Distance({ member->m_Pos.x, member->m_Pos.z }, { av->m_Pos.x, av->m_Pos.z }));
+	}
+	fprintf(stderr, "WALK %.1f pos %.2f %.2f %.2f moving %d mouse at %.0f %.0f over ui %d party within %.1f\n", SceneSeconds(),
+		av->m_Pos.x, av->m_Pos.y, av->m_Pos.z, (int)av->m_isMoving,
+		g_terrainUnderMousePointer.x, g_terrainUnderMousePointer.z, (int)g_mouseOverUI, farthest);
+}
+
 extern "C" void __real_EndDrawing();
 
 // One line on stderr: where the Avatar is and who is in the party.
@@ -91,8 +199,9 @@ static void DumpWorld()
 			U7Object* o = p.second.get();
 			if (!o)
 				continue;
-			fprintf(f, "%d,%d,%d,%.1f,%.1f,%.1f,%d,%d,%s\n", p.first, o->m_ObjectType, o->m_Frame,
-				o->m_Pos.x, o->m_Pos.y, o->m_Pos.z, (int)o->m_UnitType, o->m_NPCID, o->m_name.c_str());
+			fprintf(f, "%d,%d,%d,%.1f,%.1f,%.1f,%d,%d,%s,%d\n", p.first, o->m_ObjectType, o->m_Frame,
+				o->m_Pos.x, o->m_Pos.y, o->m_Pos.z, (int)o->m_UnitType, o->m_NPCID, o->m_name.c_str(),
+				o->m_containingObjectId);
 		}
 		fclose(f);
 	}
@@ -138,6 +247,13 @@ void T_Tick(bool running, void (*start)())
 	{
 		LogState("end");
 		fprintf(stderr, "TOUR end %.1f s\n", (g_frame - g_started) / 60.0);
+		// Save, load back and compare the world; details go to runlog.txt.
+		if (getenv("T_SAVECHECK"))
+		{
+			std::string summary;
+			const int differences = GameSerializer::RunRoundTripCheck(summary);
+			fprintf(stderr, "TSTATE save check: %d differences. %s\n", differences, summary.c_str());
+		}
 		if (g_filmPipe)
 			pclose(g_filmPipe);
 		exit(0);
@@ -160,6 +276,8 @@ extern "C" void __wrap_EndDrawing()
 {
 	if (g_started < 0 && getenv("T_FROM_BOOT") && g_frame > 0)
 		g_started = g_frame;
+
+	LogAvatarWalk();
 
 	static const bool logCamera = EnvInt("T_CAMLOG", 0) != 0;
 	if (logCamera && g_started >= 0)

@@ -129,7 +129,7 @@ Mac executables stay in `build-cmake`. Launch either application from `Redist` s
 ## Controls:
 
 - `WASD`:  Move around.
-- `Q/E`:  Rotate left and right.
+- `Q/E`:  Rotate left and right. You can also hold the middle mouse button and move the mouse.
 - `Mousewheel`:  Zoom in/Zoom out.
 - To teleport to a location, left-click there in the minimap.
 - Double-left-click on an NPC to attempt to talk to them (not all NPCs work yet)

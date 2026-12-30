@@ -1,31 +1,22 @@
---- Best guess: Manages a dungeon sequence, checking flag 87 and applying effects to items (type 912) and NPCs (414) based on their frames and timers.
+--- Trigger in the Trinsic stable, run when the area loads. Once the password has
+--- been given at the gate (flag 87), it clears the murder scene away: the blood,
+--- Christopher's body and the candles, and Inamo's body in the back room.
+--- Until then it does nothing. (usecode 06C2)
 function utility_clock_0450(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009
+    if eventid == 3 and get_flag(87) then
+        utility_clear_nearby_items_0783(eventid, objectref)
 
-    if eventid == 3 then
-        if not get_flag(87) then
-            utility_clear_nearby_items_0783()
-            var_0000 = find_nearby(176, 60, 912, objectref)
-            for i = 1, #var_0000 do
-                var_0003 = var_0000[i]
-                var_0004 = set_last_created(var_0003)
-                if not var_0004 then
-                    var_0004 = update_last_created(358)
-                end
-            end
-            var_0005 = find_nearby(0, 80, 414, objectref)
-            for i = 1, #var_0005 do
-                var_0008 = var_0005[i]
-                var_0009 = get_object_frame(var_0008)
-                if var_0009 > 20 then
-                    var_0004 = set_last_created(var_0008)
-                    if not var_0004 then
-                        var_0004 = update_last_created(358)
-                    end
-                end
-            end
-            remove_item(objectref)
+        -- The original moves each of these off the map for good; removing them
+        -- comes to the same thing.
+        for _, blood in ipairs(find_nearby(objectref, 912, 60, 176)) do
+            remove_item(blood)
         end
+        -- Frames above 20 of the body shape: Inamo is frame 26.
+        for _, body in ipairs(find_nearby(objectref, 414, 80, 0)) do
+            if get_object_frame(body) > 20 then
+                remove_item(body)
+            end
+        end
+        remove_item(objectref)
     end
-    return
 end

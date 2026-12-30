@@ -36,8 +36,9 @@ function npc_bennie_0068(eventid, objectref)
                     add_dialogue("\"Wouldst thou like to order a meal?\"")
                     var_0003 = select_option()
                     if var_0003 then
-                        if not get_flag(216) then
-                            var_0004 = get_timer(1) --- Guess: Checks daily meal limit
+                        -- Flag 216: served before. Timer 1: hours since the last free meal.
+                        if get_flag(216) then
+                            var_0004 = get_timer(1)
                         else
                             set_flag(216, true)
                             var_0004 = 25
@@ -46,14 +47,11 @@ function npc_bennie_0068(eventid, objectref)
                             add_dialogue("\"For thee, it is free!\"")
                             add_dialogue("Bennie serves you and your party a delicious meal of beef and pastry.")
                             var_0002 = get_party_members()
-                            var_0005 = 0
-                            for _ = 1, var_0002 do
-                                var_0005 = var_0005 + 1
-                            end
+                            var_0005 = #var_0002
                             var_0009 = add_party_items(true, 9, 359, 377, var_0005) --- Guess: Checks inventory space
                             var_000A = add_party_items(true, 6, 359, 377, var_0005) --- Guess: Checks inventory space
                             if var_0009 or var_000A then
-                                set_timer(1) --- Guess: Resets daily meal limit
+                                set_timer(1)
                                 add_dialogue("\"Return tomorrow and thou canst have another free meal.\"")
                             else
                                 add_dialogue("\"Thou art carrying too much to take the beef and pastry!\"")

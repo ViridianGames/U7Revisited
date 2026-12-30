@@ -692,6 +692,9 @@ bool GameSerializer::SaveToStream(std::ostream& stream, const std::string& saveN
 		saveData["gameTime"]["britannianYear"] = g_britannianYear;
 		saveData["gameTime"]["britannianDayIndex"] = g_britannianDayIndex;
 		saveData["gameTime"]["seanceExpireAtMinute"] = g_seanceExpireAtMinute;
+		saveData["gameTime"]["usecodeTimers"] = json::array();
+		for (const int64_t timer : g_usecodeTimers)
+			saveData["gameTime"]["usecodeTimers"].push_back(timer);
 
 		// Weather state (akin to original WEATHER.DAT)
 		if (g_WeatherSystem)
@@ -1137,6 +1140,14 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 				SyncBritannianDayIndexFromCalendar();
 			}
 			g_seanceExpireAtMinute = saveData["gameTime"].value("seanceExpireAtMinute", static_cast<int64_t>(-1));
+			// Older saves have no timers. They read as set when the game began.
+			ResetUsecodeTimers();
+			if (saveData["gameTime"].contains("usecodeTimers"))
+			{
+				const json& timers = saveData["gameTime"]["usecodeTimers"];
+				for (size_t i = 0; i < timers.size() && i < static_cast<size_t>(kUsecodeTimerCount); ++i)
+					g_usecodeTimers[i] = timers[i].get<int64_t>();
+			}
 		}
 
 		if (g_WeatherSystem)
@@ -1372,6 +1383,8 @@ namespace
 		put("time.year", std::to_string(g_britannianYear));
 		put("time.dayIndex", std::to_string(g_britannianDayIndex));
 		put("time.seanceExpireAtMinute", std::to_string(g_seanceExpireAtMinute));
+		for (int i = 0; i < kUsecodeTimerCount; ++i)
+			put("time.usecodeTimer" + std::to_string(i), std::to_string(g_usecodeTimers[i]));
 		put("spell.lightRemaining", Num(g_spellLightRemaining, 2));
 		put("world.nextObjectID", std::to_string(g_CurrentUnitID));
 		put("world.combatMode", g_isCombatMode ? "1" : "0");

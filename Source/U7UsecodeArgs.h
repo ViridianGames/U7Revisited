@@ -74,7 +74,7 @@ struct FindNearbyArgs
 	int objectRef = -1;
 	int shape = 0;       // 0 / any = match all shapes
 	int distance = 0;
-	int mask = 0;        // currently unused by engine search
+	int mask = 0;        // 4 = creatures, 8 = living creatures (any-shape searches only)
 	bool reversed = false;
 	bool anyShape = true;
 };

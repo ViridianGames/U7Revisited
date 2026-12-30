@@ -1977,7 +1977,10 @@ static int LuaFindNearby(lua_State *L)
     const int distance = args.distance;
     const bool anyShape = args.anyShape;
     const int shape = args.shape;
-    (void)args.mask;
+    // Exult and the original: 4 = creatures only, 8 = living creatures only.
+    // With a shape given, the shape already says what is wanted.
+    const bool creaturesOnly = anyShape && (args.mask & (4 | 8)) != 0;
+    const bool livingOnly = anyShape && (args.mask & 8) != 0;
 
     lua_newtable(L);
     int tableIndex = 1;
@@ -2003,6 +2006,10 @@ static int LuaFindNearby(lua_State *L)
             return;
 
         if (!anyShape && obj->m_ObjectType != shape)
+            return;
+        if (creaturesOnly && !obj->IsCreature())
+            return;
+        if (livingOnly && obj->IsDeathStatus())
             return;
 
         // Chebyshev distance on horizontal XZ (U7 tile distance)
@@ -5505,6 +5512,38 @@ static int LuaKillNPC(lua_State *L)
     return 0;
 }
 
+// 0x003F | remove_npc(npc): takes a person off the map for good. Nothing is left
+// behind and nothing is announced, unlike kill_npc. They count as dead here, so
+// that no schedule brings them back.
+static int LuaRemoveNPC(lua_State *L)
+{
+    int npc_id = (int)lua_tointeger(L, 1);
+    if (npc_id < 0)
+        npc_id = -npc_id;
+    // Never the Avatar.
+    if (npc_id == 0 || npc_id == 356)
+        return 0;
+
+    auto it = g_NPCData.find(npc_id);
+    if (it == g_NPCData.end() || !it->second)
+        return 0;
+
+    U7Object* obj = GetObjectFromID(it->second->m_objectID);
+    if (!obj)
+    {
+        it->second->status |= kNpcDatStatusDead;
+        return 0;
+    }
+
+    // Off the map first, so that no blood is left where they stood.
+    UnassignObjectChunk(obj);
+    obj->SetPos(kEtherealVoidPos);
+    obj->ApplyDeath(true);
+    obj->m_flags &= ~kObjFlagInParty;   // gone, not a fallen companion
+    obj->m_Visible = false;
+    return 0;
+}
+
 // 0x0051 | resurrect
 // resurrect(body) — the body is what find_nearest(…, 400 or 414, …) returned,
 // or an NPC number (356/-356 Avatar, N or -N). Returns true if they live again.
@@ -5742,6 +5781,11 @@ static int LuaSetScheduleType(lua_State *L)
         return 0;
     if (!IsMonsterShape(obj->m_ObjectType))
         return 0;
+
+    // The combat activity script stands still, so a monster put on it wanders
+    // until it finds a foe, the same as one hatched on the combat schedule.
+    if (schedule_type == 0 && obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+        schedule_type = 12;
 
     obj->InitUsecodeObjectSchedule();
     obj->m_currentActivity = static_cast<unsigned int>(schedule_type);
@@ -7402,23 +7446,24 @@ static int LuaGetBarge(lua_State *L)
     return 1;
 }
 
-// 0x0065 | get_timer
+// 0x0065 | get_timer(timer): how many hours ago the timer was set. One that was
+// never set counts from the start of the game.
 static int LuaGetTimer(lua_State *L)
 {
-    // int object_id = (int)lua_tointeger(L, 1);
-
-    // Object timers not implemented - would return countdown value
-    lua_pushinteger(L, 0);
+    const int timer = (int)lua_tointeger(L, 1);
+    int64_t hours = 0;
+    if (timer >= 0 && timer < kUsecodeTimerCount)
+        hours = GameAbsoluteMinute() / 60 - g_usecodeTimers[timer];
+    lua_pushinteger(L, hours);
     return 1;
 }
 
-// 0x0066 | set_timer
+// 0x0066 | set_timer(timer): start counting the hours from now.
 static int LuaSetTimer(lua_State *L)
 {
-    // int object_id = (int)lua_tointeger(L, 1);
-    // int delay = (int)lua_tointeger(L, 2);
-
-    // Object timers not implemented - would set countdown
+    const int timer = (int)lua_tointeger(L, 1);
+    if (timer >= 0 && timer < kUsecodeTimerCount)
+        g_usecodeTimers[timer] = GameAbsoluteMinute() / 60;
     return 0;
 }
 
@@ -9030,7 +9075,7 @@ void RegisterAllLuaFunctions()
     g_ScriptingSystem->RegisterScriptFunction("remove_object", LuaRemoveItem);
     g_ScriptingSystem->RegisterScriptFunction("damage_npc", LuaReduceHealth);
     g_ScriptingSystem->RegisterScriptFunction("resurrect_character", LuaResurrect);
-    g_ScriptingSystem->RegisterScriptFunction("remove_npc", LuaKillNPC);
+    g_ScriptingSystem->RegisterScriptFunction("remove_npc", LuaRemoveNPC);
     g_ScriptingSystem->RegisterScriptFunction("add_containerobject_s", LuaExecuteUsecodeArray);
     g_ScriptingSystem->RegisterScriptFunction("add_containerobject_s_at", LuaExecuteUsecodeArray);
     g_ScriptingSystem->RegisterScriptFunction("apply_sprite_effect", LuaSpriteEffect);

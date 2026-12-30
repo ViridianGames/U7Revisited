@@ -64,6 +64,11 @@ public:
 // Returns true if move was accepted (dest set), false if blocked.
 	bool TryMove(const Vector3& desiredPos);
 
+	// Tiles a second while the player steers the Avatar: with the right button it
+	// depends on how far away the pointer is, with the keys or a
+	// double-right-click it is the fastest of those. 0 = not being steered: everyone's own speed.
+	float m_steerSpeed = 0.0f;
+
 	void SetAvatarMale();
 	void SetAvatarFemale();
 

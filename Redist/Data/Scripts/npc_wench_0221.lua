@@ -1,6 +1,6 @@
 --- Best guess: Manages Wench's dialogue in Buccaneer's Den, a worker at The Baths offering various services and revealing secrets about the area.
 function npc_wench_0221(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009
+    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0009
 
     if eventid == 0 then
         return
@@ -11,10 +11,11 @@ function npc_wench_0221(eventid, objectref)
     var_0002 = get_player_name()
     var_0003 = "Avatar"
     var_0004 = is_player_female()
-    -- 671 = gave real name (668 is Martine's Community Room flag — do not reuse).
-    if not get_flag(671) then
+    -- What the Avatar called themselves last time: 671 = the real name, 672 = "Avatar".
+    if get_flag(671) then
         var_0005 = var_0002
-    elseif not get_flag(672) then
+    end
+    if get_flag(672) then
         var_0005 = var_0003
     end
     if var_0001 ~= 7 then
@@ -23,10 +24,11 @@ function npc_wench_0221(eventid, objectref)
     end
     start_conversation()
     add_answer({"bye", "job", "name"})
-    var_0006 = get_timer(2)
-    var_0007 = get_timer(3)
-    var_0008 = get_timer(4)
-    if get_flag(668) and var_0006 <= 2 and get_flag(670) and var_0007 <= 2 and get_flag(669) and var_0008 <= 2 then
+    -- Less than two hours since the Community Room with any of the three:
+    -- Martine (flag 668, timer 2), Wench (669, 4) or Roberto (670, 3).
+    if (get_flag(668) and get_timer(2) < 2)
+        or (get_flag(669) and get_timer(4) < 2)
+        or (get_flag(670) and get_timer(3) < 2) then
         add_dialogue("This attractive woman looks at you with surprise and says, \"A moment! Thou didst just enjoy thyself, didst thou not? Please come back when thou art rested.\"")
         return
     end

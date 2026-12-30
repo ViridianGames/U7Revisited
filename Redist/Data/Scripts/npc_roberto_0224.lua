@@ -1,6 +1,6 @@
 --- Best guess: Manages Roberto's dialogue in Buccaneer's Den, a worker at The Baths offering services and revealing secret passages, with gender-specific interactions.
 function npc_roberto_0224(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A, var_000B
+    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0009, var_000A, var_000B
 
     if eventid == 0 then
         return
@@ -11,9 +11,11 @@ function npc_roberto_0224(eventid, objectref)
     var_0002 = get_player_name()
     var_0003 = "Avatar"
     var_0004 = is_player_female()
-    if not get_flag(673) then
+    -- What the Avatar called themselves last time: 673 = the real name, 674 = "Avatar".
+    if get_flag(673) then
         var_0005 = var_0002
-    elseif not get_flag(674) then
+    end
+    if get_flag(674) then
         var_0005 = var_0003
     end
     if var_0001 ~= 7 then
@@ -22,10 +24,11 @@ function npc_roberto_0224(eventid, objectref)
     end
     start_conversation()
     add_answer({"bye", "job", "name"})
-    var_0006 = get_timer(4)
-    var_0007 = get_timer(2)
-    var_0008 = get_timer(3)
-    if get_flag(668) and var_0007 <= 2 and get_flag(669) and var_0006 <= 2 and get_flag(670) and var_0008 <= 2 then
+    -- Less than two hours since the Community Room with any of the three:
+    -- Martine (flag 668, timer 2), Wench (669, 4) or Roberto (670, 3).
+    if (get_flag(668) and get_timer(2) < 2)
+        or (get_flag(669) and get_timer(4) < 2)
+        or (get_flag(670) and get_timer(3) < 2) then
         add_dialogue("The man looks at you with surprise and says, \"Hold, " .. get_lord_or_lady() .. "! Thou didst just enjoy thyself, didst thou not? Please come back when thou art rested!\"")
         return
     end

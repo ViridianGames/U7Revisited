@@ -273,6 +273,12 @@ extern float g_spellLightRemaining;
 // -1 means no seance is running. Cast before 06:00 ends at 07:00; otherwise
 // at the next midnight. A new cast replaces the deadline.
 extern int64_t g_seanceExpireAtMinute;
+
+// The original's twelve script timers (set_timer / get_timer): the game hour,
+// counted from the start of the game, at which each was last set.
+constexpr int kUsecodeTimerCount = 12;
+extern int64_t g_usecodeTimers[kUsecodeTimerCount];
+void ResetUsecodeTimers();
 int64_t GameAbsoluteMinute();
 void ArmSeanceDeadline();
 void EndSeance();
@@ -591,6 +597,12 @@ struct SpriteFrame {
 };
 
 extern std::array<std::vector<SpriteFrame>, 32> g_spriteTable;  // 32 sprite shapes, each with multiple frames
+
+// The original's mouse pointers (POINTERS.SHP). xOffset, yOffset is the hot spot,
+// from the top left. Empty when the file is missing.
+extern std::vector<SpriteFrame> g_pointerFrames;
+constexpr int kPointerGreenSelect = 2;   // four arrowheads pointing at a spot
+constexpr int kPointerGreenArrows = 8;   // 8 short, 8 medium, 8 long; clockwise from up
 
 class U7SpriteEffectSystem;
 extern std::unique_ptr<U7SpriteEffectSystem> g_SpriteEffectSystem;

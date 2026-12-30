@@ -16,7 +16,8 @@ Hooks (all inactive unless the harness or an environment variable uses them):
   normal new game instead); a later return to the title starts a normal new
   game; T_LOADTEST=1 walks the Load Game screen.
 - OptionsState / U7LuaFuncs: Lua t_main_menu() opens Options, flips its tabs and
-  presses Back to Main Menu, to test that path.
+  presses Back to Main Menu, to test that path. Lua t_advance_hours(n) moves the
+  game clock on, day included.
 - ConversationState: T_CLICK=n reads each line of a conversation for n frames.
 """
 import re
@@ -162,11 +163,13 @@ patch("OptionsState.cpp", """\tconst int activeId = m_Gui->GetActiveElementID();
 patch("U7LuaFuncs.cpp", """// clear_barks() - takes every spoken line off the screen now.""",
 """bool g_tWantMenu = false; int g_tOptionsFrames = -1;
 static int LuaTMainMenu(lua_State *L) { (void)L; g_tWantMenu = true; return 0; }
+static int LuaTAdvanceHours(lua_State *L) { for (int i = (int)luaL_checkinteger(L, 1); i > 0; --i) AdvanceGameHour(); return 0; }
 // clear_barks() - takes every spoken line off the screen now.""")
 
 patch("U7LuaFuncs.cpp", """    g_ScriptingSystem->RegisterScriptFunction( "clear_barks", LuaClearBarks);""",
 """    g_ScriptingSystem->RegisterScriptFunction( "clear_barks", LuaClearBarks);
-    g_ScriptingSystem->RegisterScriptFunction( "t_main_menu", LuaTMainMenu);""")
+    g_ScriptingSystem->RegisterScriptFunction( "t_main_menu", LuaTMainMenu);
+    g_ScriptingSystem->RegisterScriptFunction( "t_advance_hours", LuaTAdvanceHours);""")
 
 # --- Conversations: T_CLICK=n reads on by itself, a line every n frames -------
 patch("ConversationState.cpp", """void ConversationState::Update()

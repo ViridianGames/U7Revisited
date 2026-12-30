@@ -48,6 +48,8 @@ public:
 	int GetCurrentState() { return m_CurrentState; }
 	int GetPreviousState();// { return m_PreviousState; }
 	State* GetState(int identifier);
+	// True when a state change is waiting for the next Update().
+	bool HasPendingTransition() const { return !m_TransitionStack.empty(); }
 
 private:
 	void MakeStateTransitionEX(int newstate);

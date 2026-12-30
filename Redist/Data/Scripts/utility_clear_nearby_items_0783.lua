@@ -1,18 +1,23 @@
---- Best guess: Clears specific items (IDs 867, 338, 336, 810, 912, 636, 168) within a radius when triggered by event 3.
+--- Clears a murder scene away: every object of these shapes within 15 tiles of
+--- objectref. The caller passes on its own eventid and objectref. (usecode 080F)
 function utility_clear_nearby_items_0783(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A
+    if eventid ~= 3 then
+        return
+    end
 
-    if eventid == 3 then
-        var_0000 = find_nearby(0, 15, 867, objectref)
-        var_0001 = find_nearby(0, 15, 338, objectref)
-        var_0002 = find_nearby(0, 15, 336, objectref)
-        var_0003 = find_nearby(176, 15, 810, objectref)
-        var_0004 = find_nearby(128, 15, 912, objectref)
-        var_0005 = find_nearby(0, 15, 636, objectref)
-        var_0006 = find_nearby(176, 15, 168, objectref)
-        var_0007 = {var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006}
-        for var_0008 in ipairs(var_0007) do
-            remove_item(var_000A)
+    -- shape, filter mask
+    local wanted = {
+        {867, 0},   -- murder victim
+        {338, 0},   -- lit light source (the candles)
+        {336, 0},   -- unlit light source
+        {810, 176}, -- bucket
+        {912, 128}, -- blood
+        {636, 0},   -- serpentine dagger
+        {168, 176}, -- beam of light
+    }
+    for _, want in ipairs(wanted) do
+        for _, item in ipairs(find_nearby(objectref, want[1], 15, want[2])) do
+            remove_item(item)
         end
     end
 end

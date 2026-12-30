@@ -32,6 +32,7 @@ public:
    void LoadMap();
    void CreateShapeTable();
    void LoadSprites();
+   void LoadPointers();
    void ExtractGumps();
    void CreateObjectTable();
    void LoadIFIX();

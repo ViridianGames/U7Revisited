@@ -336,6 +336,7 @@ void LoadingState::UpdateLoading()
 			LoadStageTimer stage("Loading sprites...");
 			AddConsoleString(std::string("Loading sprites..."));
 			LoadSprites();
+			LoadPointers();
 			ExtractGumps();
 			if (!m_palettes.empty())
 			{
@@ -2190,6 +2191,85 @@ void LoadingState::LoadSprites()
 
 	Log("Sprites exported to Debug/Sprites/ folder");
 #endif
+}
+
+// The original's mouse pointers: one shape on its own, not inside a FLX. The game
+// runs without them (the ordinary pointer is used), so a bad file is only logged.
+void LoadingState::LoadPointers()
+{
+	const std::string path = g_Engine->m_EngineConfig.GetString("data_path") + "/STATIC/POINTERS.SHP";
+	ifstream file(path.c_str(), ios::binary);
+	if (!file.good() || m_palettes.empty())
+	{
+		Log("POINTERS.SHP not found at: " + path);
+		return;
+	}
+
+	// The file's length, then where each frame starts. The first frame comes
+	// right after the list, which gives the number of frames.
+	ReadU32(file);
+	std::vector<unsigned int> offsets(1, ReadU32(file));
+	const unsigned int frameCount = (offsets[0] - 4) / 4;
+	if (!file.good() || frameCount == 0 || frameCount > 256)
+	{
+		Log("POINTERS.SHP is not a shape file: " + path);
+		return;
+	}
+	while (offsets.size() < frameCount)
+		offsets.push_back(ReadU32(file));
+
+	std::vector<SpriteFrame> frames;
+	for (unsigned int offset : offsets)
+	{
+		file.seekg(offset);
+		const int right = ReadS16(file);
+		const int left = ReadS16(file);
+		const int above = ReadS16(file);
+		const int below = ReadS16(file);
+		const int width = left + right + 1;
+		const int height = above + below + 1;
+		if (!file.good() || width <= 0 || height <= 0 || width > 320 || height > 200)
+		{
+			Log("POINTERS.SHP is damaged: " + path);
+			break;
+		}
+
+		Image image = GenImageColor(width, height, Color{ 0, 0, 0, 0 });
+
+		// Spans of pixels, up to a zero. ImageDrawPixel ignores any outside the image.
+		for (unsigned short span = ReadU16(file); span != 0 && file.good(); span = ReadU16(file))
+		{
+			int x = ReadS16(file) + left;
+			const int y = ReadS16(file) + above;
+			const int endX = x + (span >> 1);
+			const bool packed = (span & 1) != 0;
+			while (x < endX && file.good())
+			{
+				// A packed span is made of runs: one repeated pixel, or plain pixels.
+				const unsigned char run = packed ? ReadU8(file) : 0;
+				const int count = packed ? run >> 1 : endX - x;
+				const bool repeated = packed && (run & 1) != 0;
+				unsigned char value = repeated ? ReadU8(file) : 0;
+				for (int i = 0; i < count; ++i, ++x)
+				{
+					if (!repeated)
+						value = ReadU8(file);
+					ImageDrawPixel(&image, x, y, m_palettes[0][value]);
+				}
+			}
+		}
+
+		SpriteFrame frame;
+		frame.image = image;
+		frame.texture = LoadTextureFromImage(image);
+		frame.width = width;
+		frame.height = height;
+		frame.xOffset = left;
+		frame.yOffset = above;
+		frames.push_back(frame);
+	}
+	g_pointerFrames = std::move(frames);
+	Log("Loaded " + std::to_string(g_pointerFrames.size()) + " mouse pointers from POINTERS.SHP");
 }
 
 void LoadingState::ExtractGumps()

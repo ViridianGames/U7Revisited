@@ -9,7 +9,7 @@ CXXFLAGS := -std=c++17 -w -O1 -DNDEBUG -DRELEASE_MODE -MMD -MP \
 OBJS := $(patsubst %.cpp,$(OBJ)/%.o,$(subst /,_,$(SOURCES)))
 OBJS += $(OBJ)/harness.o
 
-WRAP := -Wl,--wrap=GetTime,--wrap=GetFrameTime,--wrap=SetTargetFPS,--wrap=EndDrawing
+WRAP := -Wl,--wrap=GetTime,--wrap=GetFrameTime,--wrap=SetTargetFPS,--wrap=EndDrawing,--wrap=IsMouseButtonDown,--wrap=IsKeyDown,--wrap=GetMousePosition,--wrap=GetMouseX,--wrap=GetMouseY
 # Set GL=/path/to/libGL.so.1 where the libGL.so development link is missing.
 GL ?= -lGL
 LIBS := ThirdParty/lua/src/liblua.a ThirdParty/raylib/lib/libraylib.a $(GL) -lm -lpthread -ldl

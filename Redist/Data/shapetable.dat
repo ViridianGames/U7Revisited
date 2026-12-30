@@ -17088,8 +17088,8 @@
 683 31 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 683 31 default 1 
 684 0 0 0 32 32 0 32 32 2 32 0 2 32 1 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 684 0 default 1 
 684 1 0 0 32 32 0 32 32 2 32 0 2 32 1 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 684 1 default 1 
-684 2 0 0 32 32 0 32 32 2 32 0 2 32 1 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 684 2 default 1 
-684 3 0 0 32 32 0 32 32 2 32 0 2 32 1 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 684 3 default 1 
+684 2 0 0 32 32 0 32 32 2 32 0 2 32 1 1 0.5 1 -0.5 -2 -0.5 0 1 2 2 4 5 6 Models/3dmodels/zzwrongcube.obj 1 0 684 2 default 1 
+684 3 0 0 32 32 0 32 32 2 32 0 2 32 1 1 0.5 1 0 0 0 0 1 2 3 4 5 6 Models/3dmodels/zzwrongcube.obj 1 0 684 3 default 1 
 684 4 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 684 4 default 1 
 684 5 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 684 5 default 1 
 684 6 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 684 6 default 1 
@@ -18017,9 +18017,9 @@
 713 0 0 0 8 8 0 8 8 17 8 0 18 8 3 1 1 1 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/post_713x00.gltf 1 0 713 0 default 1 
 713 1 0 0 8 8 0 8 8 17 8 0 18 8 3 0.8 1 0.8 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/post_713x00.gltf 1 0 713 1 default 1 
 713 2 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 2 default 1 
-713 3 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 3 default 1 
+713 3 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1.5 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 3 default 1 
 713 4 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 4 default 1 
-713 5 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 5 default 1 
+713 5 0 0 8 8 0 8 8 13 8 0 13 8 0 1 1.5 1 0 0 0 0 1 2 2 3 3 1 Models/3dmodels/zzwrongcube.obj 1 0 713 5 default 1 
 713 6 0 0 8 8 0 8 8 15 8 0 15 8 3 1 1 1 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/post_713x00.gltf 1 0 713 6 default 1 
 713 7 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 713 7 default 1 
 713 8 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 8 8 8 8 8 8 Models/3dmodels/zzwrongcube.obj 1 0 713 8 default 1 
@@ -22825,7 +22825,7 @@
 863 8 0 0 5 8 0 8 5 4 0 0 5 8 3 1.25 1.25 1.25 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x08.gltf 1 0 863 8 object_kitchen_items_0863 1 
 863 9 0 0 8 8 0 8 8 4 3 0 9 8 3 1.25 1.25 1.25 0.5 0 0.5 45 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x08.gltf 1 0 863 9 object_kitchen_items_0863 1 
 863 10 0 0 8 8 0 8 8 4 8 0 9 8 3 1.25 1.25 1.25 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x10.gltf 1 0 863 10 default 1 
-863 11 0 0 8 8 0 8 8 4 8 0 9 8 3 1.5 2 1.5 0.5 0.15 0.15 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x11.gltf 1 0 863 11 default 1 
+863 11 0 0 8 8 0 8 8 4 8 0 9 8 3 1.5 2 1.5 0.5 0 1 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x11.gltf 1 0 863 11 default 1 
 863 12 0 0 8 8 0 7 8 4 4 0 9 8 3 1.25 1.25 1.25 0.5 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x12.gltf 1 0 863 12 default 1 
 863 13 0 0 8 8 0 8 8 4 8 0 11 8 3 1.25 1.25 1.25 0.5 0 0.5 90 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x13.gltf 1 0 863 13 object_kitchen_items_0863 1 
 863 14 0 0 8 8 0 8 8 4 8 0 9 8 3 1.25 1.25 1.25 0 0 0.5 0 1 2 2 3 3 1 Models/3dmodels/kitchen_item_863x14.gltf 1 0 863 14 object_kitchen_items_0863 1 

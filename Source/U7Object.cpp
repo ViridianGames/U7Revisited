@@ -532,6 +532,15 @@ void U7Object::EggUpdate()
 		if (avatar)
 		{
 			float dist = Vector2Distance({ m_Pos.x, m_Pos.z }, { avatar->m_Pos.x, avatar->m_Pos.z });
+			// The original forgets that an egg has run when its area is unloaded,
+			// so its script runs again on the next visit (the stable in Trinsic is
+			// cleared on the first visit after the password is given). Eggs marked
+			// "once" stay done.
+			if (m_eggData.m_type == EggType::Usecode && !m_eggData.m_onceOnly
+				&& dist > CACHED_IN_RADIUS)
+			{
+				m_eggData.m_hasTriggered = false;
+			}
 			if (m_eggData.m_criteria == EggCriteria::CachedIn)
 			{
 				if (dist > CACHED_IN_RADIUS && m_eggData.m_shouldReset)
@@ -8365,7 +8374,7 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 		// Legacy walk-table path (WalkSheets for walk/stand, or missing action bake).
 		const int framerate = 200;
 		const int frameCount = int(walkTextures[finalAngle].size());
-		legacyPhase = (int(GetTime() * 1000) / framerate) % frameCount;
+		legacyPhase = (int((GetTime() + m_walkCycleOffset) * 1000) / framerate) % frameCount;
 		// Flyers keep beating their wings while they hover.
 		if ((!m_isMoving && !m_isFlying) || (g_mainState && g_mainState->m_paused)) legacyPhase = 0;
 
@@ -9389,6 +9398,30 @@ static bool TryStepOffSharedSquare(U7Object* unit)
 	return true;
 }
 
+// The walk cycle's usual pace, 200 ms a frame, is one frame a tile at this speed,
+// as in the original.
+static constexpr float kWalkCycleSpeed = 5.0f;
+
+float U7Object::SteerSpeed() const
+{
+	if (!g_Player || g_Player->m_steerSpeed <= 0.0f || g_isCombatMode)
+		return 0.0f;
+
+	const float speed = g_Player->m_steerSpeed;
+	const U7Object* avatar = g_Player->GetAvatarObject();
+	if (!avatar || avatar == this)
+		return avatar ? speed : 0.0f;
+	if (m_NPCID < 0 || !g_Player->NPCIDInParty(m_NPCID))
+		return 0.0f;
+
+	// The party keeps the Avatar's pace. Anyone left behind hurries.
+	constexpr float kLeftBehindTiles = 8.0f;
+	constexpr float kHurry = 1.25f;
+	if (Vector2Distance({ m_Pos.x, m_Pos.z }, { avatar->m_Pos.x, avatar->m_Pos.z }) > kLeftBehindTiles)
+		return std::max(m_speed, speed * kHurry);
+	return speed;
+}
+
 void U7Object::UpdateMovement()
 {
 	// Shared movement for NPCs, monsters, and avatar path-follow.
@@ -9516,7 +9549,10 @@ void U7Object::UpdateMovement()
 		if (partyUnit || hostileUnit || alliedSummonMove)
 			speedScale = 0.5f;
 	}
-	float deltav = m_speed * speedScale * g_Engine->LastFrameInSeconds();
+	const float steerSpeed = SteerSpeed();
+	if (steerSpeed > 0.0f && m_isMoving)
+		m_walkCycleOffset += g_Engine->LastFrameInSeconds() * (steerSpeed / kWalkCycleSpeed - 1.0f);
+	float deltav = (steerSpeed > 0.0f ? steerSpeed : m_speed) * speedScale * g_Engine->LastFrameInSeconds();
 	if (deltav < 1e-6f)
 		deltav = 0.001f;
 
@@ -10738,7 +10774,8 @@ void U7Object::UpdateNpcAnim(float dt)
 		return;
 	}
 
-	m_npcAnimTimer -= dt;
+	const float steerSpeed = (m_npcAnimAction == NpcAnimAction::Walk) ? SteerSpeed() : 0.0f;
+	m_npcAnimTimer -= (steerSpeed > 0.0f) ? dt * steerSpeed / kWalkCycleSpeed : dt;
 	if (m_npcAnimTimer > 0.0f)
 		return;
 
@@ -10849,9 +10886,19 @@ void U7Object::AnnounceStatusFlag(unsigned int flag, bool applied)
 		NoteCombatLogClause(name + " is no longer " + word + ".", SKYBLUE);
 }
 
+bool U7Object::IsCreature() const
+{
+	return m_UnitType == UnitTypes::UNIT_TYPE_NPC
+		|| m_UnitType == UnitTypes::UNIT_TYPE_MONSTER
+		|| (m_UnitType == UnitTypes::UNIT_TYPE_OBJECT && IsMonsterShape(m_ObjectType));
+}
+
 void U7Object::ForceSleep()
 {
 	if (IsDeathStatus() || GetIsDead())
+		return;
+	// A script can aim this at anything. Only creatures sleep.
+	if (!IsCreature())
 		return;
 	m_flags |= kObjFlagAsleep;
 	StartSleepTimer();
@@ -14249,7 +14296,15 @@ U7Object* U7Object::LoadFromJson(const json& j)
 	// Restore state
 	obj->m_flags = j.value("flags", 0u);
 	obj->m_sleepTurnsRemaining = j.value("sleepTurnsRemaining", 0);
-	if (j.contains("sleepRemaining") && j["sleepRemaining"].is_number())
+	// Up to 0.4.0 the wake-up eggs (script 444) put the scenery around Minoc to
+	// sleep, and saves kept all of it. Clearing the flag here heals those saves.
+	const bool canSleep = obj->IsCreature();
+	if (!canSleep)
+	{
+		obj->m_flags &= ~kObjFlagAsleep;
+		obj->m_sleepTurnsRemaining = 0;
+	}
+	if (canSleep && j.contains("sleepRemaining") && j["sleepRemaining"].is_number())
 	{
 		const float remaining = j["sleepRemaining"].get<float>();
 		if (remaining > 0.0f)

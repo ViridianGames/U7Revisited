@@ -187,6 +187,9 @@ function random2(min, max) end
 --- Exult order: (objectref, shape, distance, mask)
 --- Decompiler reversed (common): (mask, distance, shape, objectref)
 --- shape 0 / 359 / -359 = any. Avatar ref: -356.
+--- mask, with any shape: 4 = creatures only, 8 = living creatures only.
+--- In reversed order, any shape with a mask other than 0 is misread as Exult
+--- order; use Exult order for those.
 ---@param a integer objectref-or-mask
 ---@param b integer shape-or-distance
 ---@param c integer distance-or-shape
@@ -1321,6 +1324,10 @@ function set_alignment(npc_id, alignment) end
 ---@param npc_id integer NPC to kill
 function kill_npc(npc_id) end
 
+---[Exult 0x003F] Takes an NPC off the map for good, leaving no body
+---@param npc_id integer NPC to remove (never the Avatar)
+function remove_npc(npc_id) end
+
 ---[Exult 0x0051] Resurrects an NPC
 ---@param npc_id integer NPC to resurrect
 function resurrect(npc_id) end
@@ -1755,15 +1762,14 @@ function set_item_frame_rot(object_id, frame) end
 ---@return integer|nil barge_id Barge object ID or nil
 function get_barge(object_id) end
 
----[Exult 0x0065] Gets timer value
----@param timer_id integer Timer to query
----@return integer value Timer value
+---[Exult 0x0065] How many game hours ago a timer was set
+---@param timer_id integer Timer to query (0-11)
+---@return integer hours Hours since set_timer; since the start of the game if it was never set
 function get_timer(timer_id) end
 
----[Exult 0x0066] Sets timer value
----@param timer_id integer Timer to set
----@param value integer New timer value
-function set_timer(timer_id, value) end
+---[Exult 0x0066] Starts a timer counting from now
+---@param timer_id integer Timer to set (0-11)
+function set_timer(timer_id) end
 
 ---[Exult 0x0062] Checks if PC is inside
 ---@return boolean inside True if player is indoors

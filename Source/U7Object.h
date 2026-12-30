@@ -604,6 +604,9 @@ public:
 	bool ConsumeNpcAnimHitEvent(); // true once when strike/release phase is reached
 
 	void UpdateMovement();
+	// Tiles a second for the Avatar and the party while the player steers with the
+	// mouse or the keys. 0 = m_speed applies.
+	float SteerSpeed() const;
 
 	// Combat: pursue/attack m_target. Returns true when a valid target was engaged.
 	bool EngageCombatTarget();
@@ -682,6 +685,8 @@ public:
 	bool IsDying() const;
 	/// Combat KO: asleep + sleep pose; stays in party. No-op if already dead/asleep.
 	void ApplyKnockOut();
+	/// NPCs, monsters, and map objects with a monster shape (Erethian, golems).
+	bool IsCreature() const;
 	/// Spell/weapon sleep: set asleep, lie down, start wake/mend timer.
 	void ForceSleep();
 	/// Clear asleep and stand up from the sleep frame when appropriate.
@@ -1054,6 +1059,9 @@ public:
 	NpcAnimAction m_npcAnimAction = NpcAnimAction::Stand;
 	int m_npcAnimPhase = 0;
 	float m_npcAnimTimer = 0.0f;
+	// Seconds the walk cycle is ahead of (or behind) the clock, from walking
+	// faster or slower than its usual pace.
+	float m_walkCycleOffset = 0.0f;
 	bool m_npcAnimLooping = true;
 	bool m_npcAnimPlaying = false; // true while a one-shot clip is active
 	// Damage/projectile fires when the clip reaches this phase (-1 = none).

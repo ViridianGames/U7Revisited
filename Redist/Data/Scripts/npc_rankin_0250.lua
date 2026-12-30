@@ -63,8 +63,9 @@ function npc_rankin_0250(eventid, objectref)
                 if get_flag(525) then
                     add_dialogue("\"What dost thou want to know about her, " .. var_0000 .. "?\"")
                     add_answer("liqueur")
-                elseif not get_flag(524) then
-                    if get_timer(8) >= 6 then
+                elseif get_flag(524) then
+                    -- Flag 524: Balayna is gone. Timer 8: hours since then.
+                    if get_timer(8) > 6 then
                         add_dialogue("\"She has left for Britain on important business,\" he smiles. \"I do not expect her return any time soon.\"")
                     else
                         add_dialogue("\"Oh? Thou hast not seen her lately, either? I wonder what she has been up to.\" He gives a slight smile.")

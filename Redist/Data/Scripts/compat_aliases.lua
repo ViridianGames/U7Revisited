@@ -382,16 +382,6 @@ function set_object_owner(objectref, owner)
     return false
 end
 
---- remove_npc(id) — Exult removes NPC from the world; closest is kill_npc
-function remove_npc(npc_or_obj)
-    -- Negative usecode NPC numbers: -23 → NPC 23
-    local id = npc_or_obj
-    if type(id) == "number" and id < 0 and id > -256 then
-        id = -id
-    end
-    return kill_npc(id)
-end
-
 --- set_npc_location(a,b,c,npc) — often (x,y,z,npc); engine is set_npc_pos(npc,x,y,z)
 function set_npc_location(a, b, c, d)
     if d == nil then

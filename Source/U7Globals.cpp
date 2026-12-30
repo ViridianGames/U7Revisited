@@ -132,6 +132,7 @@ std::array<ObjectData, 1024> g_objectDataTable;
 
 // Weather/effect sprite data
 std::array<std::vector<SpriteFrame>, 32> g_spriteTable;
+std::vector<SpriteFrame> g_pointerFrames;
 std::unique_ptr<U7SpriteEffectSystem> g_SpriteEffectSystem = std::make_unique<U7SpriteEffectSystem>();
 
 // Misc names from TEXT.FLX for frame-specific item names
@@ -937,6 +938,13 @@ Color g_dayNightColor = WHITE;
 bool g_isDay = true;
 float g_spellLightRemaining = 0.f;
 int64_t g_seanceExpireAtMinute = -1;
+int64_t g_usecodeTimers[kUsecodeTimerCount] = {};
+
+void ResetUsecodeTimers()
+{
+	for (int64_t& timer : g_usecodeTimers)
+		timer = 0;
+}
 
 int64_t GameAbsoluteMinute()
 {

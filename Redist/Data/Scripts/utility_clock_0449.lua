@@ -1,48 +1,35 @@
---- Best guess: Manages a complex dungeon sequence, checking flags and applying effects to items (types 867, 338, 810, 912) and NPCs (167, 177) based on timers and conditions.
+--- Trigger in Alagner's house in New Magincia, run when the area loads. The
+--- scene of his murder waits above the ceiling (lift 6) from the start of the
+--- game. Once the Wisps have read his notebook (flag 343), the next visit takes
+--- Alagner away and brings the scene down to the floor (flag 404, timer 6). On a
+--- visit a day or more after that, it is cleared away. (usecode 06C1)
 function utility_clock_0449(eventid, objectref)
-    local var_0000, var_0001, var_0002, var_0003, var_0004, var_0005, var_0006, var_0007, var_0008, var_0009, var_000A, var_000B, var_000C, var_000D, var_000E, var_000F, var_0010
+    if eventid ~= 3 or not get_flag(343) then
+        return
+    end
 
-    if eventid == 3 then
-        if get_flag(343) and not get_flag(404) then
-            remove_npc(246)
-            var_0000 = find_nearby(0, 15, 867, objectref)
-            var_0001 = find_nearby(0, 15, 338, objectref)
-            var_0002 = find_nearby(0, 15, 810, objectref)
-            var_0003 = find_nearby(176, 15, 912, objectref)
-            var_0004 = {var_0000, var_0001, var_0002, var_0003}
-            for i = 1, #var_0004 do
-                var_0007 = var_0004[i]
-                var_0008 = get_object_shape(var_0007)
-                var_0009 = get_object_position(var_0007)
-                if var_0009[3] == 6 then
-                    if var_0008 == 867 or var_0008 == 912 then
-                        var_000A = {1, var_0009[2], var_0009[1]}
-                    else
-                        var_000A = {0, var_0009[2], var_0009[1]}
-                    end
-                    var_000B = set_last_created(var_0007)
-                    if not var_000B then
-                        var_000B = update_last_created(var_000A)
+    if not get_flag(404) then
+        -- This also takes his body, if he was already dead. The original looks
+        -- for that one separately.
+        remove_npc(246)
+
+        -- shape, filter mask: the victim, candles, bucket and blood
+        for _, want in ipairs({ {867, 0}, {338, 0}, {810, 0}, {912, 176} }) do
+            for _, item in ipairs(find_nearby(objectref, want[1], 15, want[2])) do
+                local pos = get_object_position(item) -- x, lift, z
+                if pos[2] == 6 then
+                    -- The victim and the blood lie on top of the rug.
+                    local lift = (want[1] == 867 or want[1] == 912) and 1 or 0
+                    if set_last_created(item) then
+                        update_last_created({pos[1], lift, pos[3]})
                     end
                 end
-            end
-            var_000C = find_nearby(0, 40, 400, objectref)
-            var_000C = var_000C[find_nearby(0, 40, 414, objectref)]
-            for i = 1, #var_000C do
-                var_000F = var_000C[i]
-                if get_object_quality(var_000F) == 1 and get_item_quantity(var_000F, 1) == 118 then
-                    remove_item(var_000F)
-                end
-            end
-            set_flag(404, true)
-            set_timer(6)
-        elseif get_flag(343) then
-            var_0010 = get_timer(6)
-            if var_0010 >= 24 then
-                utility_clear_nearby_items_0783()
-                remove_item(objectref)
             end
         end
+        set_flag(404, true)
+        set_timer(6)
+    elseif get_timer(6) >= 24 then
+        utility_clear_nearby_items_0783(eventid, objectref)
+        remove_item(objectref)
     end
-    return
 end
