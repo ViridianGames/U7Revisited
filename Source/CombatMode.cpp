@@ -1,6 +1,7 @@
 #include "CombatMode.h"
 #include "MainState.h"
 #include "U7Globals.h"
+#include "VRSystem.h"
 #include "U7Object.h"
 #include "U7Player.h"
 #include "CombatState.h"
@@ -318,6 +319,7 @@ void ClampCombatCameraKeepAvatarOnScreen()
 	g_camera.position = Vector3Add(g_camera.target, camPos);
 	g_camera.fovy = OverheadViewHeight();
 	g_camera.projection = CAMERA_ORTHOGRAPHIC;
+	VR::AimTableCamera();
 }
 
 bool RealTimePauseCombatMode::IsSimulationPaused() const

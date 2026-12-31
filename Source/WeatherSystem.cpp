@@ -4746,6 +4746,62 @@ void WeatherSystem::DrawEdgeClouds(Camera camera)
 	}
 }
 
+void WeatherSystem::DrawPrecipitationInWorld(Vector3 center, float radius, float height) const
+{
+	const bool rain = m_type == WeatherType::Rain;
+	const bool snow = m_type == WeatherType::Snow;
+	if (!EffectsEnabled() || (!rain && !snow) || IsAvatarSheltered())
+		return;
+
+	// A box of drops that repeats through the world, so walking and turning move
+	// through the rain instead of carrying it along.
+	const float box = radius > 0.0f ? radius * 2.0f : 24.0f;
+	const int count = (m_intensity == WeatherIntensity::Heavy ? 900
+		: m_intensity == WeatherIntensity::Light ? 250 : 500) * (radius > 0.0f ? 2 : 1);
+	const float speed = rain ? 28.0f : 3.0f;
+	const float time = static_cast<float>(std::fmod(GetTime(), 3600.0));
+	auto wrap = [](float value, float middle, float size)
+	{
+		const float offset = value - middle + size * 0.5f;
+		return middle - size * 0.5f + (offset - std::floor(offset / size) * size);
+	};
+	for (int i = 0; i < count; ++i)
+	{
+		// Fixed, evenly spread places from three irrational steps.
+		const float x = std::fmod(i * 0.8191725f, 1.0f) * box;
+		const float y = std::fmod(i * 0.6710436f, 1.0f) * height;
+		const float z = std::fmod(i * 0.5497005f, 1.0f) * box;
+		const float sway = snow ? sinf(time * 0.8f + i) * 0.4f : 0.0f;
+		const Vector3 drop = {
+			wrap(x + sway, center.x, box),
+			wrap(y - time * speed, center.y, height),
+			wrap(z, center.z, box) };
+		if (radius > 0.0f && Vector2Distance({ drop.x, drop.z }, { center.x, center.z }) > radius)
+			continue;
+		if (rain)
+			DrawLine3D(drop, Vector3{ drop.x, drop.y + 0.7f, drop.z }, Color{ 170, 185, 215, 150 });
+		else
+			DrawCube(drop, 0.05f, 0.05f, 0.05f, Color{ 240, 244, 255, 230 });
+	}
+}
+
+Color WeatherSystem::GetVeilColor() const
+{
+	if (!EffectsEnabled() || IsAvatarSheltered())
+		return BLANK;
+	if (m_fogFade > 0.01f)
+	{
+		const int a = static_cast<int>(kFogVeilAlpha * m_fogFade * m_fogIntensityScale);
+		return Color{ 220, 225, 230, static_cast<unsigned char>(std::clamp(a, 0, 255)) };
+	}
+	if (m_overcastFade > 0.01f && g_isDay)
+	{
+		const int a = static_cast<int>(kOvercastVeilAlpha * m_overcastFade * OvercastVeilScale(m_intensity));
+		return Color{ 40, 45, 55, static_cast<unsigned char>(std::clamp(a, 0, 255)) };
+	}
+	return BLANK;
+}
+
 void WeatherSystem::Draw(Camera camera)
 {
 	m_lastCamera = camera;

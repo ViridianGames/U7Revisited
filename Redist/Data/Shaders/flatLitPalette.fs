@@ -60,8 +60,24 @@ float CutawayFade()
 	return clamp((r - d) / max(cutawayScreen.w, 1.0), 0.0, 1.0);
 }
 
+// VR tabletop: only the part of the world that is on the round table is drawn.
+uniform float tableRadius;    // tiles; 0 = off
+uniform vec2 tableViewport;   // framebuffer size px
+uniform mat4 tableInvViewProj; // to tiles from the middle of the table
+
+bool OffTable()
+{
+	if (tableRadius <= 0.0)
+		return false;
+	vec4 ndc = vec4(gl_FragCoord.xy / tableViewport * 2.0 - 1.0, gl_FragCoord.z * 2.0 - 1.0, 1.0);
+	vec4 p = tableInvViewProj * ndc;
+	return length(p.xz / p.w) > tableRadius;
+}
+
 bool CutawayDiscard()
 {
+	if (OffTable())
+		return true;
 	float fade = CutawayFade();
 	if (fade <= 0.0)
 		return false;

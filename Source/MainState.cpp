@@ -13,6 +13,7 @@
 #include "MainState.h"
 #include "rlgl.h"
 #include "glad.h"
+#include "VRSystem.h"
 #include "U7Gump.h"
 #include "U7GumpPaperdoll.h"
 #include "U7GumpSpellbook.h"
@@ -2639,7 +2640,7 @@ void MainState::HandleGameKeys()
 // What can be picked up and dragged in the world without hack moving, as in
 // U7 and Exult: things with a weight (WGTVOL), and dead bodies. Not living
 // NPCs, scenery, fixtures such as doors, or eggs.
-static bool CanDragInWorld(const U7Object* obj)
+bool CanDragInWorld(const U7Object* obj)
 {
 	if (!obj)
 		return false;
@@ -4466,6 +4467,7 @@ void MainState::RunPendingRoundTripCheck()
 
 	std::string summary;
 	const int differences = GameSerializer::RunRoundTripCheck(summary);
+	m_musicRestorePending = false;   // the check leaves the music as it was
 	AddConsoleString(summary, differences == 0 ? GREEN : (differences < 0 ? RED : YELLOW));
 }
 
@@ -4581,6 +4583,12 @@ void MainState::Update()
 
 	if (m_roundTripCheckPending)
 		RunPendingRoundTripCheck();
+
+	if (m_musicRestorePending)
+	{
+		m_musicRestorePending = false;
+		RestoreMusicAfterLoad(m_loadedSong, m_loadedSongLoops);
+	}
 
 	// Decrement error cursor frame counter
 	if (m_errorCursorFramesRemaining > 0)
@@ -5291,26 +5299,10 @@ void MainState::OpenLoadSaveGump()
 	g_StateMachine->PushState(STATE_LOADSAVESTATE);
 }
 
-void MainState::Draw()
+// The 3D part of the picture, inside 3D mode. Drawn once for the window, or once
+// per eye in VR.
+void MainState::DrawWorldContents()
 {
-	// New-game moongate. The world fade-in starts once this hold ends.
-	if (m_newGamePlasmaUntil > 0.0)
-	{
-		DrawBusyWash();
-		return;
-	}
-
-	// Legacy stencil outlines need the default framebuffer (RenderTextures often
-	// lack a working stencil). Screen-space / pixelated modes use a world RT.
-	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
-	if (worldToRT)
-		BeginTextureMode(GetWorldRenderTarget());
-
-	// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
-	ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
-
-	BeginWorldMode3D(g_camera);
-
 	// FP-only sky fill + high cloud billboards behind terrain (Weather 07).
 	if (g_WeatherSystem)
 	{
@@ -5419,6 +5411,16 @@ void MainState::Draw()
 					}
 				}
 			}
+			// Held in a VR hand: the spot below the hand, whatever the mouse points at.
+			Vector3 handAt{};
+			const bool fromHand = VR::HandDropPoint(handAt);
+			if (fromHand)
+			{
+				hoverForPick = nullptr;
+				seTileX = (int)floorf(handAt.x + (w - 1.0f) * 0.5f);
+				seTileZ = (int)floorf(handAt.z + (d - 1.0f) * 0.5f);
+			}
+
 			// Stacking same-size crates: snap SE to the hovered object's SE so the
 			// ghost locks on instead of sliding off the footprint.
 			if (hoverForPick)
@@ -5588,10 +5590,24 @@ void MainState::Draw()
 			// unless the cursor is on it and clearance allows.)
 			if (!haveStackY)
 			{
+				// A hand lets go onto what is below it, not onto a shelf or storey above.
+				// Reaching into a table or crate still means its top.
+				auto aboveHand = [&](float supportTop) -> bool {
+					if (!fromHand || supportTop <= handAt.y + 0.5f)
+						return false;
+					for (const FootprintObj& fo : footprintObjs)
+					{
+						if (fabsf(fo.top - supportTop) < 0.05f && fo.base <= handAt.y)
+							return false;
+					}
+					return true;
+				};
 				float best = preferY;
 				bool found = false;
 				for (float hy : supportTops)
 				{
+					if (aboveHand(hy))
+						continue;
 					if (hy < bandMin || hy > stackBandMax)
 						continue;
 					if (hy + h > overheadAbove(hy) + 0.05f)
@@ -5913,26 +5929,56 @@ void MainState::Draw()
 
 	DrawGroundSpellTargetMarker();
 	DrawWalkTargetMarker();
+}
 
-	// With the screen-space outline, fireworks go on after it (below), or the
-	// outline pass draws other objects' black edges over the sparks.
-	if (!worldToRT)
-		DrawTestFireworks();
-
-	EndMode3D();
-
-	if (worldToRT)
+void MainState::Draw()
+{
+	// New-game moongate. The world fade-in starts once this hold ends.
+	if (m_newGamePlasmaUntil > 0.0)
 	{
-		EndTextureMode();
-		DrawMeshOutlineIdPass(m_showObjects);
-		BlitWorldWithMeshOutline();
+		DrawBusyWash();
+		return;
+	}
 
-		// Light in the air, in front of everything: no depth test.
+	if (VR::ImmersiveView())
+	{
+		VR::DrawEyes([this]() { DrawWorldContents(); }, m_showObjects, []() { DrawTestFireworks(); });
+	}
+	else
+	{
+		// Legacy stencil outlines need the default framebuffer (RenderTextures often
+		// lack a working stencil). Screen-space / pixelated modes use a world RT.
+		const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
+		if (worldToRT)
+			BeginTextureMode(GetWorldRenderTarget());
+
+		// FP horizon stop (sky clear); third-person stays black via GetSkyClearColor.
+		ClearBackground(g_WeatherSystem ? g_WeatherSystem->GetSkyClearColor() : Color{ 0, 0, 0, 255 });
+
 		BeginWorldMode3D(g_camera);
-		rlDisableDepthTest();
-		DrawTestFireworks();
-		rlEnableDepthTest();
+
+		DrawWorldContents();
+
+		// With the screen-space outline, fireworks go on after it (below), or the
+		// outline pass draws other objects' black edges over the sparks.
+		if (!worldToRT)
+			DrawTestFireworks();
+
 		EndMode3D();
+
+		if (worldToRT)
+		{
+			EndTextureMode();
+			DrawMeshOutlineIdPass(m_showObjects);
+			BlitWorldWithMeshOutline();
+
+			// Light in the air, in front of everything: no depth test.
+			BeginWorldMode3D(g_camera);
+			rlDisableDepthTest();
+			DrawTestFireworks();
+			rlEnableDepthTest();
+			EndMode3D();
+		}
 	}
 
 	float ratio = float(g_Engine->m_ScreenWidth) / float(g_Engine->m_RenderWidth);
@@ -5946,7 +5992,8 @@ void MainState::Draw()
 	rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_MAX);
 
 	// Weather (fog/precip/sparkle) under HUD chrome and gumps — not over paperdoll/stats.
-	if (g_WeatherSystem)
+	// In VR it is drawn in the world instead (VR::DrawEyes).
+	if (g_WeatherSystem && !VR::ImmersiveView())
 	{
 		g_WeatherSystem->Draw(g_camera);
 	}
@@ -8072,6 +8119,15 @@ void MainState::RestoreCombatEncounter(const nlohmann::ordered_json& combat)
 
 void MainState::ApplyLoadedSession(const nlohmann::ordered_json& session)
 {
+	m_musicRestorePending = true;
+	m_loadedSong.clear();
+	m_loadedSongLoops = false;
+	if (session.contains("music") && session["music"].is_object())
+	{
+		m_loadedSong = session["music"].value("song", std::string());
+		m_loadedSongLoops = session["music"].value("loops", false);
+	}
+
 	g_flyingProjectiles.clear();
 	if (session.contains("projectiles") && session["projectiles"].is_array())
 	{
@@ -9413,6 +9469,10 @@ void MainState::ReturnToMainMenu()
 			Log("MainState::ReturnToMainMenu - could not restore the new game: " + GameSerializer::GetLastError());
 		}
 	}
+
+	// The title screen has its own music, and a new game starts its own.
+	m_musicRestorePending = false;
+	ResetJukebox();
 
 	// This state's own record of the session, as at first entry.
 	m_ranIntroScript = false;

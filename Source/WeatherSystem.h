@@ -93,6 +93,11 @@ public:
 	void UpdateGameMinute();
 	void Update(float dt);
 	void Draw(Camera camera);
+	// VR versions of what Draw paints flat on the screen: drops falling around the
+	// player (inside 3D mode), and the fog/overcast tint for the whole view. With a
+	// radius, the drops fill a round patch that wide instead of a box.
+	void DrawPrecipitationInWorld(Vector3 center, float radius, float height) const;
+	Color GetVeilColor() const;
 	// Mode3D backdrop: sky fill + high-band cloud billboards.
 	// Call after BeginMode3D, before terrain. ClearBackground with GetSkyClearColor first.
 	// useHemisphereDome: MainState only. Title/Conversation use DrawGameWorldFrame with
@@ -155,6 +160,8 @@ public:
 
 	const WeatherMusicProfile& GetMusicProfile() const { return m_music; }
 	void SetMusicProfile(const WeatherMusicProfile& profile) { m_music = profile; }
+	// The song this rain or snow started; empty in clear weather.
+	const std::string& GetActiveMusicPath() const { return m_activeWeatherMusicPath; }
 
 	void SetWeather(int type, int durationMinutes = 0, bool fromEgg = false,
 		Vector3 eggOrigin = { 0, 0, 0 }, int eggObjectId = -1, int intensity = -1);

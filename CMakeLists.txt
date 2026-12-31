@@ -244,6 +244,7 @@ set(SOURCES
     Source/U7ScriptUtils.cpp
     Source/U7Localization.cpp
     Source/ScriptRenameState.cpp
+    Source/VRSystem.cpp
     Source/WeatherSystem.cpp
 )
 
@@ -284,6 +285,21 @@ if(WIN32)
     set_target_properties(U7Revisited PROPERTIES
         LINK_FLAGS "/ENTRY:mainCRTStartup"
     )
+endif()
+
+# VR (--vr) needs the OpenXR headers to build, nothing extra to run: the loader is
+# opened when asked for. Linux only so far. Without the headers it is left out.
+option(U7_VR "Build VR support when the OpenXR headers are found" ON)
+if(U7_VR AND UNIX AND NOT APPLE)
+    find_path(OPENXR_INCLUDE_DIR openxr/openxr_platform.h)
+    if(OPENXR_INCLUDE_DIR)
+        message(STATUS "VR support: on")
+        set_property(SOURCE Source/VRSystem.cpp APPEND PROPERTY COMPILE_DEFINITIONS U7_ENABLE_VR)
+        set_property(SOURCE Source/VRSystem.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${OPENXR_INCLUDE_DIR})
+        target_link_libraries(U7Revisited PRIVATE ${CMAKE_DL_LIBS})
+    else()
+        message(STATUS "VR support: off (OpenXR headers not found)")
+    endif()
 endif()
 
 # Set working directory for running the executable

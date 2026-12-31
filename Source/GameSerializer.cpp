@@ -1,6 +1,7 @@
 #include "GameSerializer.h"
 #include "Geist/Logging.h"
 #include "Geist/ScriptingSystem.h"
+#include "Geist/SoundSystem.h"
 #include "U7Globals.h"
 #include "U7Player.h"
 #include "U7Object.h"
@@ -711,6 +712,13 @@ bool GameSerializer::SaveToStream(std::ostream& stream, const std::string& saveN
 		{
 			g_mainState->WriteSessionCombat(saveData["session"]);
 		}
+		if (g_SoundSystem)
+		{
+			saveData["session"]["music"] = {
+				{"song", g_SoundSystem->GetCurrentMusicName()},
+				{"loops", g_SoundSystem->IsMusicLooping()}
+			};
+		}
 		saveData["session"]["camera"] = {
 			{"target", { g_camera.target.x, g_camera.target.y, g_camera.target.z }},
 			{"position", { g_camera.position.x, g_camera.position.y, g_camera.position.z }},
@@ -1052,6 +1060,14 @@ bool GameSerializer::LoadFromStream(std::istream& stream)
 		// Stop scripts before destroying objects they may reference.
 		if (g_ScriptingSystem)
 			g_ScriptingSystem->ClearAllCoroutines();
+
+		// Empty the chunk lists before their objects go. Placing scenery below
+		// updates the walk map, which reads them, and would find freed objects.
+		for (auto& column : g_chunkObjectMap)
+		{
+			for (auto& chunk : column)
+				chunk.clear();
+		}
 
 		// Clear dynamic objects; keep permanent static scenery.
 		auto it = g_objectList.begin();

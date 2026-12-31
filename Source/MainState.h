@@ -35,6 +35,9 @@ enum class MainStateModes
 	MAIN_STATE_MODE_LAST
 };
 
+// What can be picked up and dragged in the world without hack moving.
+bool CanDragInWorld(const U7Object* obj);
+
 enum GUI_SANDBOX_HELP
 {
 	GUI_SANDBOX_HELP_PANEL = 0,
@@ -62,6 +65,7 @@ public:
    void Shutdown() override;
    void Update() override;
    void Draw() override;
+   void DrawWorldContents();
 
    void OnEnter() override;
 	void OnExit() override;
@@ -105,6 +109,12 @@ public:
    // Ctrl+Shift+R asks for a save/load round-trip check; it runs at the start
    // of the next update, outside input handling (the load rebuilds the world).
    bool m_roundTripCheckPending = false;
+
+   // A load asks for its music here. Update starts it, once the title screen
+   // has stopped its own.
+   bool m_musicRestorePending = false;
+   std::string m_loadedSong;
+   bool m_loadedSongLoops = false;
    void RunPendingRoundTripCheck();
 
    // Paperdoll management

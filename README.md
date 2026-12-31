@@ -160,3 +160,16 @@ The best way to give feedback is to send it to my email address anthony.salter@g
 the subject line.
 
 Have fun, and Rule Britannia.
+
+## VR (experimental, Linux)
+
+Start SteamVR (or another OpenXR runtime), then run `./u7revisited --vr` from `Redist`. Building it needs the OpenXR headers (`openxr` on Arch, `libopenxr-dev` on Debian/Ubuntu); running it needs the OpenXR loader.
+
+- Left stick walks, right stick turns, trigger is left click, grip is right click (double-click works the same way).
+- A is Space, B or Menu is Esc, X is the B key, Y is the C key (combat).
+- Click the left stick to switch between first person and the tabletop: the third-person view as a miniature world on a round table, which you can lean over and look into. There the right stick spins the table (left/right) and brings the world closer (up/down), and the laser touches things on it directly; click the right stick to recenter. Keyboard and mouse keep working.
+- Hands, in first person and at the table: touch a thing (a gold box shows) or point at one nearby, then hold the grip to pick it up; let go to put it down on whatever is below your hand. Let go over your shoulder to put it in your backpack, over an open bag to put it in there, or inside a companion to give it to them. With an empty hand, the grip over your shoulder opens the backpack, and the grip on an item in a bag takes it out. The trigger uses what you touch: doors, chests, people. `vr_hands = 0` in `Data/engine.cfg` turns this off.
+- `Data/engine.cfg` settings: `vr_draw_range` (tiles, default 96; lower is faster), `vr_render_scale` (default 1), `vr_units_per_metre` (default 2.1; higher makes the world smaller).
+- `vr_vignette` in the same file darkens the edges of the view while you walk in first person, against motion sickness: 0 is off, 1 the strongest, default 0.4.
+- Tabletop settings in the same file, in metres: `vr_table_radius` (default 0.55), `vr_table_drop` (how far below your head, 0.52) and `vr_table_ahead` (how far in front, 0.78). `vr_tabletop = 0` shows third person on a flat screen instead.
+- `--vr-sim` shows both eyes in the window without a headset.

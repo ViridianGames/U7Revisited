@@ -42,6 +42,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 #include "glad.h"
+#include "VRSystem.h"
 #include <cstdio>
 using namespace std;
 
@@ -2299,6 +2300,7 @@ void CameraUpdate(bool forcemove)
 {
 	// Drop last frame's shake before follow reads the camera.
 	UndoEarthquakeOffset();
+	VR::UndoHeadOffset();
 
 	// First-person: position camera at avatar eye when locked, or keep X/Z and apply first-person angle/height when not locked
 	if (g_firstPersonEnabled && g_Player)
@@ -2345,6 +2347,7 @@ void CameraUpdate(bool forcemove)
 				g_hasCameraChanged = true;
 			}
 		}
+		VR::ApplyHeadOffset();
 		ApplyEarthquakeOffset();
 		return; // skip third-person updates
 	}
@@ -2417,6 +2420,7 @@ void CameraUpdate(bool forcemove)
 	g_camera.position = Vector3Add(current, camPos);
 	g_camera.fovy = OverheadViewHeight();
 	g_camera.projection = CAMERA_ORTHOGRAPHIC;
+	VR::AimTableCamera();
 	ApplyEarthquakeOffset();
 }
 
@@ -2497,6 +2501,17 @@ static bool ComputeCameraViewAabb(float& minX, float& maxX, float& minZ, float& 
 		maxX = eyeX + range;
 		minZ = eyeZ - range;
 		maxZ = eyeZ + range;
+		return true;
+	}
+
+	// VR tabletop: what fits on the table, whichever way the player leans.
+	float tableRadius = 0.0f;
+	if (VR::TableView(tableRadius))
+	{
+		minX = g_camera.target.x - tableRadius;
+		maxX = g_camera.target.x + tableRadius;
+		minZ = g_camera.target.z - tableRadius;
+		maxZ = g_camera.target.z + tableRadius;
 		return true;
 	}
 
@@ -3050,6 +3065,10 @@ void UpdateSortedVisibleObjects()
 
 	g_objectUnderMousePointer = nullptr;
 
+	// A VR hand at work points for itself; the mouse is parked meanwhile.
+	if (VR::HandPick(g_objectUnderMousePointer))
+		return;
+
 	// Don't pick objects if mouse is over UI elements
 	if (g_mouseOverUI)
 	{
@@ -3109,6 +3128,18 @@ static void ForEachCutawayShader(const std::function<void(Shader&)>& fn)
 		if (shader->id > 0)
 			fn(*shader);
 	}
+}
+
+void SetTableClip(float radius, const Matrix& toTable, float width, float height)
+{
+	const float viewport[2] = { width, height };
+	ForEachCutawayShader([&](Shader& shader) {
+		SetShaderValue(shader, GetShaderLocation(shader, "tableRadius"), &radius, SHADER_UNIFORM_FLOAT);
+		if (radius <= 0.0f)
+			return;
+		SetShaderValue(shader, GetShaderLocation(shader, "tableViewport"), viewport, SHADER_UNIFORM_VEC2);
+		SetShaderValueMatrix(shader, GetShaderLocation(shader, "tableInvViewProj"), toTable);
+	});
 }
 
 static int s_cutawayExemptState = -1; // last value sent; -1 = unknown
@@ -3699,48 +3730,66 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 	// mesh a=255, and mesh IDs must not soft-blend into each other.
 	rlDisableColorBlend();
 
-	// Depth occluders so outlines don't bleed through nearer non-outlined geometry.
-	// Skip flats here: the color pass draws flats after meshes (roofs with depth
-	// bypass), so treating them as solid occluders here leaves mesh IDs under
-	// pixels that actually show flat art.
-	// 3D roofs are flat-typed tiles drawn as real geometry (RoofMeshes), so
-	// they must be occluders too or meshes under/behind a roof get outlined.
-	// Deferred meshes use alphaDiscard like the color pass so see-through
-	// texels don't hide outlines behind them.
-	rlDrawRenderBatchActive();
-	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-	if (g_Terrain)
-		g_Terrain->Draw();
-	std::vector<U7Object*> occluderRoofTiles;
-	std::vector<U7Object*> occluderDeferred;
-	for (U7Object* object : g_sortedVisibleObjects)
+	int eyeWidth = 0;
+	int eyeHeight = 0;
+	const bool drawingEye = VR::DrawingEye(eyeWidth, eyeHeight);
+	if (drawingEye)
 	{
-		if (!object || ObjectWantsScreenSpaceOutline(object))
-			continue;
-		if (isFlatDraw(object))
-		{
-			if (RoofMeshes::OwnsTile(object))
-				occluderRoofTiles.push_back(object);
-			continue;
-		}
-		if (object->m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
-		{
-			occluderDeferred.push_back(object);
-			continue;
-		}
-		object->Draw();
+		// VR can't afford to draw everything again for its depth. The color pass
+		// just made the same depth for this eye, so copy that. It has the outlined
+		// meshes in it too: pull their IDs a hair closer so they win the tie.
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, GetWorldRenderTarget().id);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_meshIdTarget.id);
+		glBlitFramebuffer(0, 0, eyeWidth, eyeHeight, 0, 0, eyeWidth, eyeHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_FRAMEBUFFER, g_meshIdTarget.id);
+		glEnable(GL_POLYGON_OFFSET_FILL);
+		glPolygonOffset(-1.0f, -1.0f);
 	}
-	RoofMeshes::Draw(occluderRoofTiles);
-	if (!occluderDeferred.empty())
+	else
 	{
-		BeginShaderMode(g_alphaDiscard);
-		for (U7Object* object : occluderDeferred)
+		// Depth occluders so outlines don't bleed through nearer non-outlined geometry.
+		// Skip flats here: the color pass draws flats after meshes (roofs with depth
+		// bypass), so treating them as solid occluders here leaves mesh IDs under
+		// pixels that actually show flat art.
+		// 3D roofs are flat-typed tiles drawn as real geometry (RoofMeshes), so
+		// they must be occluders too or meshes under/behind a roof get outlined.
+		// Deferred meshes use alphaDiscard like the color pass so see-through
+		// texels don't hide outlines behind them.
+		rlDrawRenderBatchActive();
+		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+		if (g_Terrain)
+			g_Terrain->Draw();
+		std::vector<U7Object*> occluderRoofTiles;
+		std::vector<U7Object*> occluderDeferred;
+		for (U7Object* object : g_sortedVisibleObjects)
+		{
+			if (!object || ObjectWantsScreenSpaceOutline(object))
+				continue;
+			if (isFlatDraw(object))
+			{
+				if (RoofMeshes::OwnsTile(object))
+					occluderRoofTiles.push_back(object);
+				continue;
+			}
+			if (object->m_drawType == ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER)
+			{
+				occluderDeferred.push_back(object);
+				continue;
+			}
 			object->Draw();
-		EndShaderMode();
+		}
+		RoofMeshes::Draw(occluderRoofTiles);
+		if (!occluderDeferred.empty())
+		{
+			BeginShaderMode(g_alphaDiscard);
+			for (U7Object* object : occluderDeferred)
+				object->Draw();
+			EndShaderMode();
+		}
+		// Flush batched geometry while color writes are still masked.
+		rlDrawRenderBatchActive();
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	}
-	// Flush batched geometry while color writes are still masked.
-	rlDrawRenderBatchActive();
-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
 	// Collect outlined meshes, then union adjacent same-shape pieces so a
 	// multi-part bench (etc.) writes one silhouette ID and doesn't ink seams.
@@ -3852,6 +3901,12 @@ void DrawMeshOutlineIdPass(bool drawObjects)
 			object->m_instanceScale, object->m_instanceYaw);
 	}
 
+	if (drawingEye)
+	{
+		rlDrawRenderBatchActive();
+		glDisable(GL_POLYGON_OFFSET_FILL);
+	}
+
 	// Mark non-rug flat coverage with mid-alpha sentinel (not true empty). Presence
 	// edges ignore mesh↔flat so we don't double-ink sprites that already have borders.
 	glDepthMask(GL_FALSE);
@@ -3883,10 +3938,14 @@ void BlitWorldWithMeshOutline()
 		float(worldRT.texture.width),
 		float(worldRT.texture.height)
 	};
+	// The window, or one eye's picture in VR.
+	int outWidth = int(g_Engine->m_ScreenWidth);
+	int outHeight = int(g_Engine->m_ScreenHeight);
+	const bool drawingEye = VR::DrawingEye(outWidth, outHeight);
 	const Rectangle dest{
-		0, float(g_Engine->m_ScreenHeight),
-		float(g_Engine->m_ScreenWidth),
-		-float(g_Engine->m_ScreenHeight)
+		0, float(outHeight),
+		float(outWidth),
+		-float(outHeight)
 	};
 
 	const bool doScreenSpace = g_meshOutlineSystemReady && g_useScreenSpaceMeshOutline && !g_pixelated;
@@ -3912,7 +3971,9 @@ void BlitWorldWithMeshOutline()
 	}
 	const float zoomFactor = closeLimit / std::max(g_cameraDistance, closeLimit);
 	// Two-sided ring (mesh rim + true-empty exterior); flat sentinel blocks flat pixels.
-	const float scaledThickness = g_meshOutlineThickness * g_DrawScale * g_Engine->m_WorldDetail * zoomFactor;
+	const float scaledThickness = drawingEye
+		? g_meshOutlineThickness * outHeight / 1080.0f
+		: g_meshOutlineThickness * g_DrawScale * g_Engine->m_WorldDetail * zoomFactor;
 	SetShaderValue(g_meshOutlineShader, g_meshOutlineResolutionLoc, res, SHADER_UNIFORM_VEC2);
 	SetShaderValue(g_meshOutlineShader, g_meshOutlineThicknessLoc, &scaledThickness, SHADER_UNIFORM_FLOAT);
 
@@ -3926,6 +3987,18 @@ void BlitWorldWithMeshOutline()
 
 void DrawGameWorldFrame(bool drawObjects, bool skyDome)
 {
+	if (VR::ImmersiveView())
+	{
+		VR::DrawEyes([&]()
+		{
+			// Always the dome: the flat sky panel only covers one direction.
+			if (g_WeatherSystem)
+				g_WeatherSystem->DrawSkyLayer(g_camera, true);
+			DrawGameWorld(drawObjects);
+		}, drawObjects);
+		return;
+	}
+
 	const bool worldToRT = g_useScreenSpaceMeshOutline || g_pixelated;
 	if (worldToRT)
 		BeginTextureMode(GetWorldRenderTarget());
@@ -5333,6 +5406,13 @@ void AnalyzeTrinsicObjectList()
 void BeginWorldMode3D(const Camera3D& camera)
 {
 	BeginMode3D(camera);
+	int eyeWidth = 0;
+	int eyeHeight = 0;
+	if (VR::DrawingEye(eyeWidth, eyeHeight))
+	{
+		VR::ApplyEyeMatrices();
+		return;
+	}
 	if (camera.projection != CAMERA_ORTHOGRAPHIC)
 		return;
 	// The orthographic camera sits g_cameraDistance from its target along the
@@ -6577,7 +6657,7 @@ void DrawBusyFrame()
 	ClearBackground(BLACK);
 	PaintBusyWash();
 	EndDrawing();
-	SetTargetFPS(60);
+	SetTargetFPS(VR::TargetFps());
 	g_lastBusyPresent = GetTime();
 }
 

@@ -6520,6 +6520,92 @@ static void JukeboxRelease(int track, bool continuous)
 		g_SoundSystem->StopMusic(BuildU7MusicPath(track));
 }
 
+void ResetJukebox()
+{
+	g_jukeboxTrack = -1;
+	g_jukeboxHolders = 0;
+}
+
+// Eggs are saved as already triggered, so the one that started the music does
+// not start it again after a load. This puts the song back instead.
+void RestoreMusicAfterLoad(const std::string& savedSong, bool savedLoops)
+{
+	ResetJukebox();
+	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+	if (!g_SoundSystem || !avatar)
+		return;
+
+	// The name comes from a file, so only accept one of the game's own songs.
+	std::string song = savedSong;
+	bool loops = savedLoops;
+	if (song.rfind("Audio/Music/", 0) != 0 || song.find("..") != std::string::npos || !FileExists(song.c_str()))
+		song.clear();
+
+	// Nothing recorded: rain and snow have their own songs.
+	if (song.empty() && g_WeatherSystem)
+	{
+		song = g_WeatherSystem->GetActiveMusicPath();
+		loops = false;
+	}
+
+	// Otherwise the song of the egg the Avatar stands in, or failing that the
+	// closest one, played once so it does not follow the party around.
+	if (song.empty())
+	{
+		constexpr int kNearbyTiles = 48;
+		int bestGap = kNearbyTiles + 1;
+		int bestDist = 0;
+		for (const auto& [id, obj] : g_objectList)
+		{
+			if (!obj || obj->GetIsDead() || obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_EGG
+				|| obj->m_eggData.m_type != EggType::Jukebox
+				|| obj->m_eggData.m_criteria == EggCriteria::CachedIn)
+				continue;
+			const EggData& egg = obj->m_eggData;
+			const int dist = FieldPlateTileDist(obj.get(), avatar);
+			const int gap = std::max(0, dist - static_cast<int>(egg.m_distance));
+			if (gap > bestGap || (gap == bestGap && dist >= bestDist))
+				continue;
+			const std::string path = BuildU7MusicPath(static_cast<int>(egg.m_specificValue));
+			if (!FileExists(path.c_str()))
+				continue;
+			bestGap = gap;
+			bestDist = dist;
+			song = path;
+			loops = gap == 0 && egg.m_hasTriggered && JukeboxLoops(egg);
+		}
+	}
+
+	// Count the eggs that hold this song, so it stops when the last is left.
+	for (const auto& [id, obj] : g_objectList)
+	{
+		if (!obj || obj->GetIsDead() || obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_EGG)
+			continue;
+		const EggData& egg = obj->m_eggData;
+		const int track = static_cast<int>(egg.m_specificValue);
+		if (egg.m_type == EggType::Jukebox && egg.m_hasTriggered && JukeboxLoops(egg)
+			&& loops && BuildU7MusicPath(track) == song)
+		{
+			g_jukeboxTrack = track;
+			++g_jukeboxHolders;
+		}
+	}
+
+	Log("RestoreMusicAfterLoad - " + (song.empty() ? std::string("no music here") : song + (loops ? " (loops)" : " (once)")));
+
+	// The same song carries on; anything else from before the load stops.
+	const std::string current = g_SoundSystem->GetCurrentMusicName();
+	if (current == song)
+	{
+		g_SoundSystem->SetMusicLooping(loops);
+		return;
+	}
+	if (!current.empty())
+		g_SoundSystem->StopMusic(current);
+	if (!song.empty())
+		g_SoundSystem->PlayMusic(song, -1, loops);
+}
+
 void U7Object::HandleJukeboxEgg()
 {
 	// The release tour picks its own music, and moves the party about.

@@ -704,7 +704,6 @@ bool ScriptingSystem::GetFlag(int flag_id)
 
 void ScriptingSystem::SetAnswer(const std::string& answer)
 {
-    lua_getglobal(m_luaState, "answer");
     if (answer == "nil")
     {
         lua_pushnil(m_luaState);
