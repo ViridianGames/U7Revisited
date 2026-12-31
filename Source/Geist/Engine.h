@@ -15,6 +15,7 @@
 
 #include <unordered_map>
 #include <chrono>
+#include <functional>
 #include "Object.h"
 #include "Config.h"
 
@@ -43,6 +44,10 @@ public:
 	virtual void Draw();
 
 	void CaptureScreenshot();
+
+	// Called around everything drawn in a frame (VR output uses these).
+	std::function<void()> m_onDrawBegin;
+	std::function<void()> m_onDrawEnd;
 
 	Config m_EngineConfig;
 	bool m_Done;

@@ -38,6 +38,7 @@
 #include "ShapeData.h"
 #include "GumpManager.h"
 #include "U7SpriteEffects.h"
+#include "VRSystem.h"
 #include <string>
 #include <sstream>
 #include <memory>
@@ -165,6 +166,7 @@ int main(int argv, char** argc)
    try
    {
       EnterGameFolder();
+      VR::ParseCommandLine(argv, argc);
       g_Engine = make_unique<Engine>();
       g_Engine->Init("Data/engine.cfg");
       InstallEngineHooks();
@@ -643,9 +645,14 @@ int main(int argv, char** argc)
       else
          g_StateMachine->MakeStateTransition(STATE_INITIALSETUPSTATE);
 
+      VR::Init();
+      g_Engine->m_onDrawBegin = VR::BeginDraw;
+      g_Engine->m_onDrawEnd = VR::EndDraw;
+
       Log("Starting main loop.");
       while (!g_Engine->m_Done)
       {
+         VR::BeginFrame();
          g_Engine->Update();
          g_Engine->Draw();
          SettlePlasmaMoongate();
@@ -660,6 +667,7 @@ int main(int argv, char** argc)
 
    // Release aliases and notify game effects while hook targets and resources
    // are still alive, rather than relying on global destruction order.
+   VR::Shutdown();
    if (g_SoundSystem)
       g_SoundSystem->Shutdown();
    ShutdownPlasmaMoongate();

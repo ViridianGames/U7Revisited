@@ -1320,6 +1320,13 @@ int GetRemainsShapeForDeadObject(const U7Object* obj);
 // The Lua script for a schedule activity (0-31). It runs as "<name>_<npc id>".
 std::string GetActivityScriptName(int activityId);
 
+// Starts the music a loaded game should have. savedSong is what was playing when
+// it was saved, empty if nothing was (or the save is too old to say).
+void RestoreMusicAfterLoad(const std::string& savedSong, bool savedLoops);
+
+// Forgets which music eggs are holding a song, for a game that starts afresh.
+void ResetJukebox();
+
 // Bodies don't shimmer: their blood and gore use the high palette colours that
 // make gems glint, so palette animation is switched off on every frame drawn
 // for a downed or dead creature (its lying frames 13 and 29, and the remains).

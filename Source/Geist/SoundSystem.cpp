@@ -372,9 +372,13 @@ void SoundSystem::StopMusic(std::string musicName)
    if (music)
    {
       StopMusicStream(*music);
-      m_currentMusicName.clear();
-      m_musicLoops = false;
-      CancelMusicFade();
+      // Stopping a song that is no longer the current one leaves the current one playing.
+      if (musicName == m_currentMusicName)
+      {
+         m_currentMusicName.clear();
+         m_musicLoops = false;
+         CancelMusicFade();
+      }
       ClearAllInstruments();
    }
 }

@@ -1102,6 +1102,10 @@ extern bool g_cutawayEnabled;
 void SetAvatarCutawayUniforms();
 // Turns the hole off in every shader (after the world and ID passes).
 void DisableAvatarCutaway();
+// VR tabletop: draws only what stands within the radius (tiles; 0 = everything).
+// toTable takes clip space to tiles from the middle of the table; the size is the
+// picture's, in pixels.
+void SetTableClip(float radius, const Matrix& toTable, float width, float height);
 // While true, the hole skips what is drawn (NPCs, monsters, the Avatar).
 void SetAvatarCutawayExempt(bool exempt);
 // True when the hole is active and this object is scenery standing in front

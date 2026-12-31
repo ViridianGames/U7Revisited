@@ -221,10 +221,14 @@ void Engine::Draw()
 {
 	BeginDrawing();
 	ClearBackground(BLACK);
+	if (m_onDrawBegin)
+		m_onDrawBegin();
 	g_ResourceManager->Draw();
 	g_StateMachine->Draw();
 	g_ScriptingSystem->Draw();
 	g_InputSystem->Draw();
+	if (m_onDrawEnd)
+		m_onDrawEnd();
 	EndDrawing();
 }
 

@@ -180,6 +180,7 @@ sources = files(
            'Source/U7Localization.cpp',
            'Source/U7SpriteEffects.cpp',
            'Source/U7UsecodeArgs.cpp',
+           'Source/VRSystem.cpp',
            'Source/WeatherSystem.cpp',
            'Source/ScriptRenameState.cpp',
 )

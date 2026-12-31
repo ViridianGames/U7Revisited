@@ -369,6 +369,26 @@ static void TestNpcResume()
            "queued NPC resumes on the next frame with its own key");
 }
 
+// Every reply picked in a conversation sets the answer. Nothing may be left on
+// Lua's stack: it has a fixed size here, so leftovers end up in other memory.
+static void TestAnswersLeaveLuaStackAlone()
+{
+    ScriptingSystem scripting;
+    const int before = lua_gettop(scripting.m_luaState);
+    for (int i = 0; i < 200; ++i)
+    {
+        scripting.SetAnswer("name");
+        scripting.SetAnswer("nil");
+    }
+    Expect(lua_gettop(scripting.m_luaState) == before, "setting an answer leaves nothing on the Lua stack");
+
+    scripting.SetAnswer("job");
+    lua_getglobal(scripting.m_luaState, "answer");
+    const char* answer = lua_tostring(scripting.m_luaState, -1);
+    Expect(answer && std::string(answer) == "job", "scripts see the answer that was set");
+    lua_pop(scripting.m_luaState, 1);
+}
+
 int main()
 {
     g_Engine = std::make_unique<Engine>();
@@ -384,6 +404,7 @@ int main()
     TestMusicPlaysOnce();
     TestMusicFadesIntoTheNext();
     TestNpcResume();
+    TestAnswersLeaveLuaStackAlone();
     if (failures == 0)
         std::cout << "All engine hook contract tests passed.\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
