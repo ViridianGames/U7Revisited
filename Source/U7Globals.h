@@ -676,6 +676,11 @@ void TeleportPartyTo(int tileX, int tileZ);
 void TeleportPartyToPosition(float worldX, float worldY, float worldZ);
 
 void CameraInput();
+// The camera sliders in Options: percent of the usual turning and moving speed.
+constexpr int kCameraSpeedMin = 25;
+constexpr int kCameraSpeedMax = 200;
+float GetCameraTurnPercent();
+float GetCameraMovePercent();
 
 void IsCellVisible(float x, float y);
 
@@ -784,6 +789,8 @@ void GetCameraVisibleChunkRange(int& outMinCX, int& outMaxCX, int& outMinCZ, int
 // Farthest the view reaches from the look-at point along x or z, in tiles,
 // counting tall things (up to 16 lifts) at the screen edges.
 float GetCameraViewReachTiles();
+// Height of the overhead view in world tiles (the camera's fovy) at the present zoom.
+float OverheadViewHeight();
 
 /// Ground XZ is inside the camera view, grown by a quarter of that view's width.
 /// Exult street maintenance uses the same enlarge on the screen tile rect.

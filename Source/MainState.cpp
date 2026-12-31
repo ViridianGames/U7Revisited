@@ -102,6 +102,12 @@ namespace
 	constexpr float kStatsPanelTabBoxRight = kStatsPanelX + 133.0f;
 	constexpr int kStatsPanelTabCount = 3;
 
+	// The panel is laid out against the right-hand edge of a 640-wide canvas.
+	float StatsPanelShift()
+	{
+		return float(g_Engine->RightEdgeShift());
+	}
+
 	const char* StatsPanelTabLabel(MainState::StatsPanelMode mode)
 	{
 		switch (mode)
@@ -118,7 +124,7 @@ namespace
 		const float totalW = kStatsPanelTabBoxRight - kStatsPanelTabBoxLeft;
 		const float btnW = totalW / float(kStatsPanelTabCount);
 		return Rectangle{
-			kStatsPanelTabBoxLeft + float(tabIndex) * btnW,
+			StatsPanelShift() + kStatsPanelTabBoxLeft + float(tabIndex) * btnW,
 			kStatsPanelTabTop,
 			btnW,
 			kPartyNameBtnHeight
@@ -168,7 +174,7 @@ namespace
 	Rectangle PartyNameButtonRect(int slotIndex, float columnWidth)
 	{
 		return Rectangle{
-			kStatsPanelBoxLeft - columnWidth,
+			StatsPanelShift() + kStatsPanelBoxLeft - columnWidth,
 			kPartyNameBtnTop + float(slotIndex) * kPartyNameBtnHeight,
 			columnWidth,
 			kPartyNameBtnHeight
@@ -286,22 +292,22 @@ namespace
 		const float w = float(tex.width);
 		const float extra = StatsPanelExtraHeight();
 		DrawTextureRec(tex, Rectangle{ 0, 0, w, kStatsPanelBottomStart },
-			Vector2{ kStatsPanelDrawX, kStatsPanelTop }, WHITE);
+			Vector2{ StatsPanelShift() + kStatsPanelDrawX, kStatsPanelTop }, WHITE);
 		if (extra > 0.0f)
 		{
 			DrawTexturePro(tex, Rectangle{ 0, kStatsPanelStretchRow, w, 1 },
-				Rectangle{ kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart, w, extra },
+				Rectangle{ StatsPanelShift() + kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart, w, extra },
 				Vector2{ 0, 0 }, 0, WHITE);
 		}
 		DrawTextureRec(tex, Rectangle{ 0, kStatsPanelBottomStart, w, kStatsPanelArtHeight - kStatsPanelBottomStart },
-			Vector2{ kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart + extra }, WHITE);
+			Vector2{ StatsPanelShift() + kStatsPanelDrawX, kStatsPanelTop + kStatsPanelBottomStart + extra }, WHITE);
 	}
 
 	void DrawStatsValueRight(const std::string& text, float y)
 	{
 		const float fontSize = float(g_SmallFont.get()->baseSize);
 		const float width = MeasureTextEx(*g_SmallFont, text.c_str(), fontSize, 1).x;
-		DrawOutlinedText(g_SmallFont, text, { kStatsValueRight - width, y }, fontSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, text, { StatsPanelShift() + kStatsValueRight - width, y }, fontSize, 1, WHITE);
 	}
 
 	// Exult Stats_gump::paint status icons (gumps/statatts frames).
@@ -349,7 +355,7 @@ namespace
 
 		const unsigned int flags = obj->m_flags;
 		const int food = static_cast<int>(npcIt->second->food);
-		float x = kStatAttsBaseX;
+		float x = StatsPanelShift() + kStatAttsBaseX;
 		const float y = kStatAttsBaseY + StatsPanelExtraHeight();
 
 		if ((flags & kObjFlagAsleep) != 0)
@@ -904,11 +910,11 @@ void MainState::CalculateMouseOverUI()
 	}
 
 	// Stats panel (right side): the old 133x136 area from 512,200, plus any rows added below.
-	Rectangle statsPanelRect = { 512 * g_DrawScale, 200 * g_DrawScale, 133 * g_DrawScale, (136 + StatsPanelExtraHeight()) * g_DrawScale };
+	Rectangle statsPanelRect = { (512 + StatsPanelShift()) * g_DrawScale, 200 * g_DrawScale, 133 * g_DrawScale, (136 + StatsPanelExtraHeight()) * g_DrawScale };
 
 	// Equip / Stats / Backpack tabs above the panel
 	Rectangle statsTabsRect = {
-		kStatsPanelTabBoxLeft * g_DrawScale,
+		(StatsPanelShift() + kStatsPanelTabBoxLeft) * g_DrawScale,
 		kStatsPanelTabTop * g_DrawScale,
 		(kStatsPanelTabBoxRight - kStatsPanelTabBoxLeft) * g_DrawScale,
 		kPartyNameBtnHeight * g_DrawScale
@@ -918,7 +924,7 @@ void MainState::CalculateMouseOverUI()
 	const float partyColW = MeasurePartyNameColumnWidth();
 	const int partyCount = g_Player ? int(g_Player->GetPartyMemberIds().size()) : 0;
 	Rectangle partyNamesRect = {
-		(kStatsPanelBoxLeft - partyColW) * g_DrawScale,
+		(StatsPanelShift() + kStatsPanelBoxLeft - partyColW) * g_DrawScale,
 		kPartyNameBtnTop * g_DrawScale,
 		partyColW * g_DrawScale,
 		float(partyCount) * kPartyNameBtnHeight * g_DrawScale
@@ -3908,7 +3914,7 @@ void MainState::UpdateCameraDrag()
 		// Dragging takes over from a Ctrl+Q / Ctrl+E turn still under way.
 		g_autoRotate = false;
 		g_CameraRotateSpeed = 0.0f;
-		g_cameraRotation += -delta.x * m_cameraDragSensitivity; // flip sign if direction feels reversed
+		g_cameraRotation += -delta.x * m_cameraDragSensitivity * GetCameraTurnPercent() / 100.0f;
 		g_cameraRotation = fmodf(g_cameraRotation, 2.0f * PI);
 		if (g_cameraRotation < 0.0f)
 			g_cameraRotation += 2.0f * PI;
@@ -4241,7 +4247,7 @@ void MainState::DrawObjectInfoTooltip()
 	const float boxHeight = fontSize * lineCount + lineGap * (lineCount - 1) + padY * 2;
 
 	// Sit just left of the party name stretchbutton column, bottom-aligned above the version string.
-	const float partyColumnLeft = kStatsPanelBoxLeft - MeasurePartyNameColumnWidth();
+	const float partyColumnLeft = StatsPanelShift() + kStatsPanelBoxLeft - MeasurePartyNameColumnWidth();
 	constexpr float kTooltipGap = 8.0f;
 	const float boxX = partyColumnLeft - kTooltipGap - boxWidth;
 	const float boxY = 336.0f + StatsPanelExtraHeight() - boxHeight;
@@ -5954,10 +5960,10 @@ void MainState::Draw()
 		//  Draw XY coordinates below the minimap
 		string minimapXY = "X: " + to_string(int(g_camera.target.x)) + " Y: " + to_string(int(g_camera.target.z)) + " ";
 		float textWidth = MeasureText(minimapXY.c_str(), g_Font->baseSize);
-		DrawTextEx(*g_SmallFont, minimapXY.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f }, g_SmallFont->baseSize, 1, WHITE);
+		DrawTextEx(*g_SmallFont, minimapXY.c_str(), Vector2{ g_Engine->m_RenderWidth - g_minimapSize, g_minimapSize * 1.05f }, g_SmallFont->baseSize, 1, WHITE);
 
 		string timeString = "Time: " + to_string(g_hour) + ":" + (g_minute < 10 ? "0" : "") + to_string(g_minute) + " (" + to_string(g_scheduleTime) + ")";
-		DrawTextEx(*g_SmallFont, timeString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
+		DrawTextEx(*g_SmallFont, timeString.c_str(), Vector2{ g_Engine->m_RenderWidth - g_minimapSize, g_minimapSize * 1.05f + g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		static const char* kMonthAbbr[12] = {
 			"Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -5966,7 +5972,7 @@ void MainState::Draw()
 		const unsigned int mon = (g_month < 1u) ? 1u : ((g_month > 12u) ? 12u : g_month);
 		string dateString = "Date: " + string(g_dayOfMonth < 10 ? "0" : "") + to_string(g_dayOfMonth)
 			+ "/" + kMonthAbbr[mon - 1u];
-		DrawTextEx(*g_SmallFont, dateString.c_str(), Vector2{ 640.0f - g_minimapSize, g_minimapSize * 1.05f + 2 * g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
+		DrawTextEx(*g_SmallFont, dateString.c_str(), Vector2{ g_Engine->m_RenderWidth - g_minimapSize, g_minimapSize * 1.05f + 2 * g_SmallFont->baseSize }, g_SmallFont->baseSize, 1, WHITE);
 
 		// Draw character panel below xy/time
 		DrawStats();
@@ -5975,7 +5981,7 @@ void MainState::Draw()
 		DrawObjectInfoTooltip();
 
 		//  Draw version number in lower-right
-		DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{ 600, 340 + StatsPanelExtraHeight() }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{ StatsPanelShift() + 600, 340 + StatsPanelExtraHeight() }, g_SmallFont.get()->baseSize, 1, WHITE);
 
 		//DrawOutlinedText(g_SmallFont, to_string(1000 * g_Engine->LastUpdateInSeconds()), Vector2{ 10, 240 }, g_SmallFont.get()->baseSize, 1, WHITE);
 
@@ -6463,7 +6469,7 @@ void MainState::EnsureStatsPanelPaperdoll()
 	if (m_statsPanelPaperdollNpcId != selectedNpcId || !m_statsPanelPaperdoll->IsEmbedded())
 	{
 		// Nudge 5px left so the paperdoll sits flush with the stats box body.
-		m_statsPanelPaperdoll->SetupEmbedded(selectedNpcId, Vector2{ kStatsPanelX - 5.0f, kPartyNameBtnTop });
+		m_statsPanelPaperdoll->SetupEmbedded(selectedNpcId, Vector2{ StatsPanelShift() + kStatsPanelX - 5.0f, kPartyNameBtnTop });
 		m_statsPanelPaperdollNpcId = selectedNpcId;
 	}
 }
@@ -6522,7 +6528,7 @@ void MainState::DrawStats()
 		magic = g_Player->GetMagic();
 		trainingpoints = g_Player->GetTrainingPoints();
 
-		DrawOutlinedText(g_SmallFont, g_Player->GetPlayerName().c_str(), { 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_Player->GetPlayerName().c_str(), { StatsPanelShift() + 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
 	}
 	else
 	{
@@ -6533,7 +6539,7 @@ void MainState::DrawStats()
 		magic = g_NPCData[selectedNpcId]->magic;
 		trainingpoints = g_NPCData[selectedNpcId]->training;
 
-		DrawOutlinedText(g_SmallFont, g_NPCData[selectedNpcId]->name, { 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_NPCData[selectedNpcId]->name, { StatsPanelShift() + 546, 206 }, g_SmallFont.get()->baseSize, 1, WHITE);
 	}
 
 	int hitsCurrent = 0;
@@ -6576,8 +6582,8 @@ void MainState::DrawStats()
 		const float y = StatsRowY(row);
 		// Drawn twice a pixel apart, like the original art's labels, whose
 		// strokes are two pixels wide. A full outline fills the letters in.
-		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ kStatsLabelLeft, y }, labelSize, 1, BLACK);
-		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ kStatsLabelLeft + 1.0f, y }, labelSize, 1, BLACK);
+		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ StatsPanelShift() + kStatsLabelLeft, y }, labelSize, 1, BLACK);
+		DrawTextEx(*g_SmallFont, kStatsRows[row].label, Vector2{ StatsPanelShift() + kStatsLabelLeft + 1.0f, y }, labelSize, 1, BLACK);
 		DrawStatsValueRight(values[row], y);
 	}
 
@@ -6586,7 +6592,7 @@ void MainState::DrawStats()
 
 	// Backpack icon — click handled in UpdateStats (opens selected member's inventory).
 	if (Texture* backpackTex = g_shapeTable[801][0].GetTexture())
-		DrawTextureEx(*backpackTex, Vector2{ 610, 314 + StatsPanelExtraHeight() }, 0, 1, WHITE);
+		DrawTextureEx(*backpackTex, Vector2{ StatsPanelShift() + 610, 314 + StatsPanelExtraHeight() }, 0, 1, WHITE);
 }
 
 void MainState::UpdateStats()
@@ -6641,7 +6647,7 @@ void MainState::UpdateStats()
 	if (m_statsPanelMode != StatsPanelMode::Stats)
 		return;
 
-	if (g_InputSystem->WasLButtonClickedInRegion(610 * g_DrawScale, (314 + StatsPanelExtraHeight()) * g_DrawScale, 16 * g_DrawScale, 10 * g_DrawScale ))
+	if (g_InputSystem->WasLButtonClickedInRegion((StatsPanelShift() + 610) * g_DrawScale, (314 + StatsPanelExtraHeight()) * g_DrawScale, 16 * g_DrawScale, 10 * g_DrawScale ))
 	{
 		// Open the equipped backpack, not the NPC itself
 		int npcIndex = g_Player->GetSelectedPartyMember();
@@ -9112,7 +9118,7 @@ void MainState::BuildDemoHelpGUI()
     m_demoHelpScreen->m_Font = g_SmallFont;
 
     // Panel size adjusted to comfortably fit the new layout
-    m_demoHelpScreen->SetLayout(20, 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
+    m_demoHelpScreen->SetLayout(g_Engine->LayoutX() + 20, g_Engine->LayoutY() + 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
     m_demoHelpScreen->AddOctagonBox(GUI_DEMO_HELP_PANEL, 0, 0, 600, 300, g_Borders);
 
     m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "How to play Ultima VII Revisited", 320, 12, 0, 0,
@@ -9131,7 +9137,7 @@ void MainState::BuildDemoHelpGUI()
 
 	textY += 92;
 
-	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "INTERACTIONS:\nHold the mouse over an object to get a popup saying what it is.\nDrag objects and drop them on the Avatar or a party member (or an open backpack) to add them to inventory.\nDouble-click objects in the world to interact with them. If you can use an object on another object (like a key),\n     you get a green target cursor. Use this to select the target.\nDouble-click NPCs to talk to them.\n", 10, textY,
+	m_demoHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE + idOffset++, g_SmallFont.get(), "INTERACTIONS:\nClick anything to see what it is. Once you have met someone, clicking them gives their name.\nDrag objects and drop them on the Avatar or a party member (or an open backpack) to add them to inventory.\nDouble-click objects in the world to interact with them. If you can use an object on another object (like a key),\n     you get a green target cursor. Use this to select the target.\nDouble-click NPCs to talk to them.\n", 10, textY,
 								0, 0, WHITE, GuiTextArea::LEFT, 0, 1, false);
 
 
@@ -9151,7 +9157,7 @@ void MainState::BuildSandboxHelpGUI()
     m_sandboxHelpScreen = new Gui();
     m_sandboxHelpScreen->m_Font = g_SmallFont;
 
-    m_sandboxHelpScreen->SetLayout(20, 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
+    m_sandboxHelpScreen->SetLayout(g_Engine->LayoutX() + 20, g_Engine->LayoutY() + 30, 600, 300, g_DrawScale, Gui::GUIP_USE_XY);
     m_sandboxHelpScreen->AddOctagonBox(GUI_DEMO_HELP_PANEL, 0, 0, 600, 300, g_Borders);
 
     m_sandboxHelpScreen->AddTextArea(GUI_DEMO_HELP_TITLE, g_SmallFont.get(), "Welcome to Ultima VII Revisited Sandbox Mode!", 300, 12, 0, 0,
@@ -9439,7 +9445,7 @@ void MainState::ReturnToMainMenu()
 	g_CameraMovementSpeed = Vector3{ 0.0f, 0.0f, 0.0f };
 	g_camera.target = Vector3{ 1071.0f, 0.0f, 2209.0f };
 	g_camera.position = Vector3Add(g_camera.target, Vector3{ g_cameraDistance, g_cameraDistance, g_cameraDistance });
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 	if (auto* loadSave = dynamic_cast<LoadSaveState*>(g_StateMachine->GetState(STATE_LOADSAVESTATE)))
 		loadSave->SetAllowSaving(true);
 	ClearConsole();

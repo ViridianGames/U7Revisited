@@ -59,7 +59,8 @@ struct WeatherMusicProfile
 class WeatherSystem
 {
 public:
-	static constexpr int kMaxParticles = 200;
+	static constexpr int kMaxParticles = 200;       // on a 640x360 canvas
+	static constexpr int kMaxParticleSlots = 600;   // room for wider and taller ones
 	static constexpr int kTargetParticles = 90;   // Medium — leave headroom vs Heavy
 	static constexpr int kLightParticles = 40;
 	static constexpr int kHeavyParticles = 200;

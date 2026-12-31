@@ -310,6 +310,7 @@ void ShapeEditorState::OnExit()
 {
 	g_selectedShape = m_currentShape;
 	g_selectedFrame = m_currentFrame;
+	g_CameraRotateSpeed = 0;   // or the game's view would go on turning
 }
 
 void ShapeEditorState::Shutdown()
@@ -2336,7 +2337,7 @@ void ShapeEditorState::Update()
 		camPos = Vector3RotateByAxisAngle(camPos, Vector3{ 0, 1, 0 }, g_cameraRotation);
 
 		g_camera.position = Vector3Add(g_camera.target, camPos);
-		g_camera.fovy = g_cameraDistance;
+		g_camera.fovy = OverheadViewHeight();
 	}
 
 	//  Update GUI Textareas

@@ -185,9 +185,9 @@ Vector3 g_Gravity = Vector3{ 0, .1f, 0 };
 constexpr float DEFAULT_FIRSTPERSON_HEIGHT = 3.5f;
 constexpr float DEFAULT_FIRSTPERSON_PITCH = 0.0f;
 
-float g_CameraRotateSpeed = 0;
+float g_CameraRotateSpeed = 0;   // radians a second
 
-Vector3 g_CameraMovementSpeed = Vector3{ 0, 0, 0 };
+Vector3 g_CameraMovementSpeed = Vector3{ 0, 0, 0 };   // tiles a second, before the camera's angle
 
 std::string g_gameStateStrings[] = { "LoadingState", "TitleState", "MainState", "OptionsState", "ObjectEditorState", "WorldEditorState" };
 
@@ -1388,9 +1388,40 @@ Vector3 GetScreenCenterWorldPoint()
 	return g_camera.target; // ultimate fallback
 }
 
+// What the player asks of the overhead camera this frame, for CameraUpdate():
+// turning (1 = Q, -1 = E) and moving (a direction, before the camera's angle).
+static float g_cameraTurnInput = 0.0f;
+static Vector3 g_cameraMoveInput = { 0.0f, 0.0f, 0.0f };
+
+// The camera sliders in Options, in percent.
+static float CameraSpeedPercent(const char* setting)
+{
+	if (!g_Engine || !g_Engine->m_EngineConfig.HasNumber(setting))
+		return 100.0f;
+	return std::clamp(g_Engine->m_EngineConfig.GetNumber(setting), float(kCameraSpeedMin), float(kCameraSpeedMax));
+}
+
+float GetCameraTurnPercent()
+{
+	return CameraSpeedPercent("camera_turn_percent");
+}
+
+float GetCameraMovePercent()
+{
+	return CameraSpeedPercent("camera_move_percent");
+}
+
+// Radians a second while Q or E is held.
+static float CameraTurnSpeed()
+{
+	return 150.0f * DEG2RAD * GetCameraTurnPercent() / 100.0f;
+}
+
 void CameraInput()
 {
 	g_CameraMoved = false;
+	g_cameraTurnInput = 0.0f;
+	g_cameraMoveInput = Vector3{ 0.0f, 0.0f, 0.0f };
 
 	// Drop mouselook when FP is off or input is blocked (cutscenes, etc.).
 	if ((!g_firstPersonEnabled || !g_allowInput) && g_firstPersonMouseLookActive)
@@ -1541,12 +1572,12 @@ void CameraInput()
 		{
 			if (!IsKeyDown(KEY_LEFT_SHIFT) && IsKeyDown(KEY_Q))
 			{
-				g_firstPersonYaw -= dt * 3.5f;
+				g_firstPersonYaw -= dt * CameraTurnSpeed();
 				userRotated = true;
 			}
 			if (!IsKeyDown(KEY_LEFT_SHIFT) && IsKeyDown(KEY_E))
 			{
-				g_firstPersonYaw += dt * 3.5f;
+				g_firstPersonYaw += dt * CameraTurnSpeed();
 				userRotated = true;
 			}
 		}
@@ -1629,10 +1660,11 @@ void CameraInput()
 
 		// Movement relative to camera (horizontal only)
 		Vector3 move = { 0.0f, 0.0f, 0.0f };
-		if (IsKeyDown(KEY_W)) move = Vector3Add(move, Vector3Scale(flatForward, g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_S)) move = Vector3Add(move, Vector3Scale(flatForward, -g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_D)) move = Vector3Add(move, Vector3Scale(right, -g_firstPersonMoveSpeed * dt));
-		if (IsKeyDown(KEY_A)) move = Vector3Add(move, Vector3Scale(right, g_firstPersonMoveSpeed * dt));
+		const float moveStep = g_firstPersonMoveSpeed * GetCameraMovePercent() / 100.0f * dt;
+		if (IsKeyDown(KEY_W)) move = Vector3Add(move, Vector3Scale(flatForward, moveStep));
+		if (IsKeyDown(KEY_S)) move = Vector3Add(move, Vector3Scale(flatForward, -moveStep));
+		if (IsKeyDown(KEY_D)) move = Vector3Add(move, Vector3Scale(right, -moveStep));
+		if (IsKeyDown(KEY_A)) move = Vector3Add(move, Vector3Scale(right, moveStep));
 
 		if (move.x != 0.0f || move.z != 0.0f)
 		{
@@ -1666,43 +1698,16 @@ void CameraInput()
 	}
 
 	// --- existing third-person controls (unchanged) ---
-	Vector3 direction = { 0, 0, 0 };
-	float deltaRotation = 0;
-
-	float frameTimeModifier = 30;
-
 	if (!IsCameraLocked() && g_allowInput)
 	{
-		if (IsKeyDown(KEY_A))
-		{
-			direction = Vector3Add(direction, { float(-g_Engine->LastFrameInSeconds()) * frameTimeModifier, 0, float(g_Engine->LastFrameInSeconds()) * frameTimeModifier });
+		// Along the screen's axes: the view looks down the diagonal.
+		const float right = float(IsKeyDown(KEY_D)) - float(IsKeyDown(KEY_A));
+		const float down = float(IsKeyDown(KEY_S)) - float(IsKeyDown(KEY_W));
+		g_cameraMoveInput = Vector3{ right + down, 0, down - right };
+		if (right != 0.0f || down != 0.0f)
 			g_CameraMoved = true;
-		}
-
-		if (IsKeyDown(KEY_D))
-		{
-			direction = Vector3Add(direction, { float(g_Engine->LastFrameInSeconds()) * frameTimeModifier, 0, float(-g_Engine->LastFrameInSeconds()) * frameTimeModifier });
-			g_CameraMoved = true;
-		}
-
-		if (IsKeyDown(KEY_W))
-		{
-			direction = Vector3Add(direction, { float(-g_Engine->LastFrameInSeconds()) * frameTimeModifier, 0, float(-g_Engine->LastFrameInSeconds()) * frameTimeModifier });
-			g_CameraMoved = true;
-		}
-
-		if (IsKeyDown(KEY_S))
-		{
-			direction = Vector3Add(direction, { float(g_Engine->LastFrameInSeconds()) * frameTimeModifier, 0, float(g_Engine->LastFrameInSeconds()) * frameTimeModifier });
-			g_CameraMoved = true;
-		}
-	}
-	if (g_CameraMoved)
-	{
-		g_CameraMovementSpeed = direction;
 	}
 
-	bool cameraRotated = false;
 	if (IsCameraLockedToObject(g_cameraLockObjectId) && !IsCameraLockedToAvatar() && g_firstPersonEnabled)
 	{
 		U7Object* lockedObj = GetObjectFromID(g_cameraLockObjectId);
@@ -1723,7 +1728,6 @@ void CameraInput()
 				while (g_cameraRotation < 0) g_cameraRotation += 2 * PI;
 				while (g_cameraRotation >= 2 * PI) g_cameraRotation -= 2 * PI;
 				g_CameraMoved = true;
-				cameraRotated = true;
 			}
 		}
 	}
@@ -1770,18 +1774,15 @@ void CameraInput()
 		}
 		else
 		{
-			if (IsKeyDown(KEY_Q))
+			// A turn under way (Ctrl+Q / Ctrl+E, or a script's) goes on until a key is
+			// pressed anew: the Q or E that started it may still be down.
+			const bool pressed = IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_E);
+			const float turn = float(IsKeyDown(KEY_Q)) - float(IsKeyDown(KEY_E));
+			if (turn != 0.0f && !IsKeyDown(KEY_LEFT_CONTROL) && (pressed || !g_autoRotate))
 			{
-				g_CameraRotateSpeed = g_Engine->LastFrameInSeconds() * 5;
+				g_autoRotate = false;
+				g_cameraTurnInput = turn;
 				g_CameraMoved = true;
-				cameraRotated = true;
-			}
-
-			if (IsKeyDown(KEY_E))
-			{
-				g_CameraRotateSpeed = -g_Engine->LastFrameInSeconds() * 5;
-				g_CameraMoved = true;
-				cameraRotated = true;
 			}
 		}
 	}
@@ -1995,6 +1996,77 @@ static double CameraClock()
 	else
 		clock += 0.05 * (now - clock);
 	return clock;
+}
+
+// Seconds since the camera was last moved: 0 when it already was in this frame.
+// The game calls CameraUpdate() twice a frame, the second time to follow whoever
+// has walked in between, and that must not turn or slide the view twice.
+static float CameraStepSeconds()
+{
+	static double last = 0.0;
+	const double now = CameraClock();
+	const double step = std::clamp(now - last, 0.0, 0.1);
+	last = now;
+	return static_cast<float>(step);
+}
+
+// Turns and slides the overhead camera as the keys ask. When they are let go it
+// glides to a stop. Returns how far to slide.
+static Vector3 StepCameraMotion(float seconds)
+{
+	if (seconds <= 0.0f)
+		return Vector3{ 0.0f, 0.0f, 0.0f };
+
+	// Speed falls to about a third in this time.
+	constexpr float kTurnGlideSeconds = 0.1f;
+	constexpr float kMoveGlideSeconds = 0.06f;
+	constexpr float kStopTurning = 0.03f;        // radians a second
+	constexpr float kStopMoving = 0.3f;          // tiles a second
+	constexpr float kMoveTilesPerSecond = 60.0f; // along each axis, at 100%
+
+	if (g_cameraTurnInput != 0.0f)
+		g_CameraRotateSpeed = g_cameraTurnInput * CameraTurnSpeed();
+	else
+		g_CameraRotateSpeed *= expf(-seconds / kTurnGlideSeconds);
+	if (fabsf(g_CameraRotateSpeed) < kStopTurning)
+		g_CameraRotateSpeed = 0.0f;
+
+	if (IsCameraLocked())
+		g_CameraMovementSpeed = Vector3{ 0.0f, 0.0f, 0.0f };
+	else if (g_cameraMoveInput.x != 0.0f || g_cameraMoveInput.z != 0.0f)
+		g_CameraMovementSpeed = Vector3Scale(g_cameraMoveInput, kMoveTilesPerSecond * GetCameraMovePercent() / 100.0f);
+	else
+		g_CameraMovementSpeed = Vector3Scale(g_CameraMovementSpeed, expf(-seconds / kMoveGlideSeconds));
+	if (Vector3Length(g_CameraMovementSpeed) < kStopMoving)
+		g_CameraMovementSpeed = Vector3{ 0.0f, 0.0f, 0.0f };
+
+	g_cameraTurnInput = 0.0f;
+	g_cameraMoveInput = Vector3{ 0.0f, 0.0f, 0.0f };
+
+	g_cameraRotation += g_CameraRotateSpeed * seconds;
+
+	// A turn to a set angle (Ctrl+Q / Ctrl+E or a script): the short way round.
+	if (g_autoRotate)
+	{
+		constexpr float kAutoTurnSpeed = 1.5f;  // radians a second
+		const float left = remainderf(g_cameraRotationTarget - g_cameraRotation, 2.0f * PI);
+		const float step = kAutoTurnSpeed * seconds;
+		if (fabsf(left) <= step)
+		{
+			g_cameraRotation = g_cameraRotationTarget;
+			g_autoRotate = false;
+		}
+		else
+		{
+			g_cameraRotation += left > 0.0f ? step : -step;
+		}
+	}
+
+	g_cameraRotation = fmodf(g_cameraRotation, 2.0f * PI);
+	if (g_cameraRotation < 0.0f)
+		g_cameraRotation += 2.0f * PI;
+
+	return Vector3Scale(g_CameraMovementSpeed, seconds);
 }
 
 void StartCameraFlight(Vector3 target, float distance, float rotation, float seconds)
@@ -2225,9 +2297,6 @@ static void ApplyEarthquakeOffset()
 // --- Replace CameraUpdate() to honor first-person yaw when enabled ---
 void CameraUpdate(bool forcemove)
 {
-	bool moveDecay = false;
-	bool rotateDecay = false;
-
 	// Drop last frame's shake before follow reads the camera.
 	UndoEarthquakeOffset();
 
@@ -2327,90 +2396,12 @@ void CameraUpdate(bool forcemove)
 		}
 	}
 
-		if (!g_CameraMoved && (g_CameraMovementSpeed.x != 0 || g_CameraMovementSpeed.z != 0))
-		{
-			g_CameraMovementSpeed = Vector3{ g_CameraMovementSpeed.x * .75f, g_CameraMovementSpeed.y, g_CameraMovementSpeed.z * .75f };
-
-			if (abs(g_CameraMovementSpeed.x) < .01f)
-			{
-				g_CameraMovementSpeed.x = 0;
-			}
-
-			if (abs(g_CameraMovementSpeed.z) < .01f)
-			{
-				g_CameraMovementSpeed.z = 0;
-			}
-
-			moveDecay = true;
-		}
-
-		//  Make sure we eventually stop moving no matter what.
-		if (g_CameraRotateSpeed != 0)
-		{
-			g_CameraRotateSpeed = g_CameraRotateSpeed * .75f;
-			if (abs(g_CameraRotateSpeed) < .01f)
-			{
-				g_CameraRotateSpeed = 0;
-			}
-
-			rotateDecay = true;
-		}
-
+	const Vector3 slide = StepCameraMotion(CameraStepSeconds());
 	ApplyCameraFlight();
-
-	// The camera was manually moved.
-	if (g_CameraMoved || forcemove || g_autoRotate || rotateDecay || moveDecay)
-	{
-		g_cameraRotation += g_CameraRotateSpeed;
-
-		while (g_cameraRotation < 0)
-		{
-			g_cameraRotation += 2 * PI;
-		}
-
-		while (g_cameraRotation > 2 * PI)
-		{
-			g_cameraRotation -= 2 * PI;
-		}
-	}
-
-	// A rotation and/or destination was set, probably by a script.
-	if (g_autoRotate == true)
-	{
-		float delta = g_cameraRotationTarget - g_cameraRotation;
-		if (abs(delta) > 0.05 && g_autoRotate)
-		{
-			if (delta > PI)
-			{
-				delta -= 2 * PI;
-			}
-			else if (delta < -PI)
-			{
-				delta += 2 * PI;
-			}
-			g_CameraRotateSpeed = (delta > 0.0f) ? g_Engine->LastFrameInSeconds() * 1 : g_Engine->LastFrameInSeconds() * -1;
-		}
-		else
-		{
-			g_autoRotate = false;
-			g_cameraRotation = g_cameraRotationTarget;
-
-			float finalDeg = g_cameraRotation * 180.0f / PI;
-			while (finalDeg < 0.0f) finalDeg += 360.0f;
-			while (finalDeg >= 360.0f) finalDeg -= 360.0f;
-
-			std::ostringstream oss;
-			oss << "CAM_SNAP COMPLETE finalRad=" << g_cameraRotation << " finalDeg=" << finalDeg
-				<< " targetRad=" << g_cameraRotationTarget << " targetDeg=" << (g_cameraRotationTarget * 180.0f / PI)
-				<< " rotateSpeed=" << g_CameraRotateSpeed;
-			NPCDebugPrint(oss.str());
-		}
-	}
-
 
 	Vector3 current = g_camera.target;
 
-	Vector3 finalmovement = Vector3RotateByAxisAngle(g_CameraMovementSpeed, Vector3{ 0, 1, 0 }, g_cameraRotation);
+	Vector3 finalmovement = Vector3RotateByAxisAngle(slide, Vector3{ 0, 1, 0 }, g_cameraRotation);
 
 	current = Vector3Add(current, finalmovement);
 
@@ -2424,7 +2415,7 @@ void CameraUpdate(bool forcemove)
 
 	g_camera.target = current;
 	g_camera.position = Vector3Add(current, camPos);
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 	g_camera.projection = CAMERA_ORTHOGRAPHIC;
 	ApplyEarthquakeOffset();
 }
@@ -2566,6 +2557,13 @@ static bool ComputeCameraViewAabb(float& minX, float& maxX, float& minZ, float& 
 	}
 
 	return true;
+}
+
+float OverheadViewHeight()
+{
+	// On screens taller than 16:9 show more of the world above and below, instead of
+	// making everything bigger and cutting off the sides.
+	return g_cameraDistance * g_Engine->m_RenderHeight / std::max(1.0f, g_Engine->m_LayoutHeight);
 }
 
 float GetCameraViewReachTiles()
@@ -2809,6 +2807,182 @@ static bool CombatPickSkipsAlly(const U7Object* obj)
 		|| obj->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER;
 }
 
+// The see-through hole in scenery that hides the Avatar (SetAvatarCutawayUniforms).
+static bool s_cutawayActive = false;
+static Vector3 s_cutawayFocusCenter{ 0, 0, 0 };
+static Vector3 s_cutawayForward{ 0, 0, 1 };
+static const U7Object* s_cutawayFocus = nullptr;
+// The hole as last drawn, kept for clicks: s_cutawayActive is only on while the
+// world is being drawn.
+struct CutawayHole
+{
+	bool open;
+	const U7Object* focus;
+	Vector2 center;     // framebuffer pixels, from the bottom left
+	float radius;
+	float fade;         // width of the dithered edge
+	float aspect;       // height / width
+	float bufferWidth;
+	float bufferHeight;
+	float feetY;
+};
+static CutawayHole s_cutawayHole{};
+
+// Does this object stand in front of the unit the hole is for?
+static bool StandsBeforeCutawayFocus(const U7Object* object, const U7Object* focus)
+{
+	// An object must be at least this far nearer the camera than the focus.
+	constexpr float kObjectFrontMargin = 0.5f;
+	if (!object || object == focus)
+		return false;
+	if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
+		object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER)
+		return false;
+	const BoundingBox& b = object->m_boundingBox;
+	const Vector3 center{ (b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f, (b.min.z + b.max.z) * 0.5f };
+	return Vector3DotProduct(Vector3Subtract(center, s_cutawayFocusCenter), s_cutawayForward) < -kObjectFrontMargin;
+}
+
+// Is this point of an object cut away by the hole, so that you see what is
+// behind it? The same sums as CutawayFade in the world shaders.
+static bool CutawayHidesPoint(const U7Object* object, const Vector3& point, const Vector2& screen)
+{
+	if (!s_cutawayHole.open || point.y < s_cutawayHole.feetY + 0.25f
+		|| !StandsBeforeCutawayFocus(object, s_cutawayHole.focus))
+		return false;
+	const float dx = screen.x / GetScreenWidth() * s_cutawayHole.bufferWidth - s_cutawayHole.center.x;
+	const float dy = ((1.0f - screen.y / GetScreenHeight()) * s_cutawayHole.bufferHeight - s_cutawayHole.center.y)
+		/ s_cutawayHole.aspect;
+	// Halfway into the dithered edge, half the wall is gone.
+	return sqrtf(dx * dx + dy * dy) < s_cutawayHole.radius - s_cutawayHole.fade * 0.5f;
+}
+
+// What the mouse points at in the world. In order:
+//  1. What is drawn under the pointer, the nearest first. Flat scenery that does
+//     nothing (blood, carpets, a body) gives way to anything lying on it.
+//  2. When that is nothing you can use: something to pick up a few pixels away,
+//     so that keys and coins don't need a perfect aim.
+//  3. When nothing at all is drawn there: the box of something you can use.
+static U7Object* PickWorldObject()
+{
+	const Vector2 mouse = GetWorldPickScreenPosition();
+	const Ray ray = GetMouseRay(mouse, g_camera);
+	const bool skipLockedObject = g_firstPersonEnabled && IsCameraLocked();
+	const U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
+
+	auto canPick = [&](const U7Object* obj) {
+		if (obj == nullptr || !obj->m_Visible)
+			return false;
+		if (skipLockedObject && (obj->m_ID == g_cameraLockObjectId || obj == avatar))
+			return false;
+		// Hidden eggs (Ctrl+G off) must not steal clicks from objects on top of them.
+		return obj->m_UnitType != U7Object::UnitTypes::UNIT_TYPE_EGG || g_showEggs;
+	};
+	auto boxSize = [](const U7Object* obj) {
+		const Vector3 size = Vector3Subtract(obj->m_boundingBox.max, obj->m_boundingBox.min);
+		return size.x * size.z;
+	};
+
+	// How far something may lie behind (under) flat scenery and still win, in tiles.
+	constexpr float kSceneryGivesWay = 1.0f;
+	// Closer together than this counts as the same spot; then the smaller one wins.
+	constexpr float kSameSpot = 0.1f;
+
+	U7Object* best = nullptr;
+	float bestDepth = 0.0f;
+	U7Object* ally = nullptr;
+	// g_sortedVisibleObjects runs from far to near.
+	for (auto node = g_sortedVisibleObjects.rbegin(); node != g_sortedVisibleObjects.rend(); ++node)
+	{
+		U7Object* obj = *node;
+		float distance = 0.0f;
+		if (!canPick(obj) || !obj->RayHitsDrawn(ray, distance))
+			continue;
+		if (CutawayHidesPoint(obj, Vector3Add(ray.position, Vector3Scale(ray.direction, distance)), mouse))
+			continue;
+		if (CombatPickSkipsAlly(obj))
+		{
+			if (!ally)
+				ally = obj;
+			continue;
+		}
+		const float depth = distance + (obj->IsFlatInertScenery() ? kSceneryGivesWay : 0.0f);
+		if (best == nullptr || depth < bestDepth - kSameSpot
+			|| (depth < bestDepth + kSameSpot && boxSize(obj) < boxSize(best)))
+		{
+			best = obj;
+			bestDepth = depth;
+		}
+	}
+	if (best != nullptr && best->IsWorthClicking())
+		return best;
+
+	// Not while carrying something: then the pointer chooses where to put it.
+	if (!g_gumpManager->m_draggingObject)
+	{
+		constexpr float kMargin = 2.5f; // pixels of the original art
+		// Only what is close enough to be worth the closer tests.
+		std::vector<U7Object*> items;
+		for (U7Object* obj : g_sortedVisibleObjects)
+		{
+			if (!canPick(obj) || !obj->CanBePickedUp())
+				continue;
+			const Vector3 center = Vector3Scale(Vector3Add(obj->m_boundingBox.min, obj->m_boundingBox.max), 0.5f);
+			const Vector3 to = Vector3Subtract(center, ray.position);
+			const float along = Vector3DotProduct(to, ray.direction);
+			const float reach = Vector3Distance(obj->m_boundingBox.min, obj->m_boundingBox.max) * 0.5f + 1.0f;
+			if (Vector3LengthSqr(to) - along * along <= reach * reach)
+				items.push_back(obj);
+		}
+		// Halfway out first, then all the way.
+		for (int ring = 1; ring <= 2 && !items.empty(); ++ring)
+		{
+			U7Object* item = nullptr;
+			float itemDistance = 0.0f;
+			for (int i = 0; i < 8; ++i)
+			{
+				const float turn = i * PI / 4.0f;
+				const float out = kMargin * g_DrawScale * ring * 0.5f;
+				const Vector2 beside{ mouse.x + cosf(turn) * out, mouse.y + sinf(turn) * out };
+				const Ray besideRay = GetMouseRay(beside, g_camera);
+				for (U7Object* obj : items)
+				{
+					float distance = 0.0f;
+					if (!obj->RayHitsDrawn(besideRay, distance))
+						continue;
+					// Not through a wall or a table top.
+					if (best != nullptr && distance > bestDepth + kSceneryGivesWay)
+						continue;
+					if (item == nullptr || distance < itemDistance)
+					{
+						item = obj;
+						itemDistance = distance;
+					}
+				}
+			}
+			if (item != nullptr)
+				return item;
+		}
+	}
+	if (best != nullptr)
+		return best;
+
+	for (auto node = g_sortedVisibleObjects.rbegin(); node != g_sortedVisibleObjects.rend(); ++node)
+	{
+		U7Object* obj = *node;
+		Vector3 point = { 0, 0, 0 };
+		if (!canPick(obj) || !obj->IsWorthClicking() || obj->PickXYZ(point) == -1)
+			continue;
+		if (CutawayHidesPoint(obj, point, mouse))
+			continue;
+		if (!CombatPickSkipsAlly(obj))
+			return obj;
+		if (!ally)
+			ally = obj;
+	}
+	return ally;
+}
+
 void UpdateSortedVisibleObjects()
 {
 	int minCX = 0, maxCX = 0, minCZ = 0, maxCZ = 0;
@@ -2889,55 +3063,7 @@ void UpdateSortedVisibleObjects()
 	}
 	else
 	{
-		const bool skipLockedObject = g_firstPersonEnabled && IsCameraLocked();
-		U7Object* avatar = (g_Player) ? g_Player->GetAvatarObject() : nullptr;
-		U7Object* allyFallback = nullptr;
-
-		for (auto node = g_sortedVisibleObjects.rbegin(); node != g_sortedVisibleObjects.rend(); ++node)
-		{
-			U7Object* obj = *node;
-			if (obj == nullptr || !obj->m_Visible)
-				continue;
-
-			if (skipLockedObject)
-			{
-				if (obj->m_ID == g_cameraLockObjectId)
-					continue;
-				if (avatar && obj == avatar)
-					continue;
-			}
-
-			// Hidden eggs (Ctrl+G off) must not steal clicks from objects on top of them.
-			if ((*node)->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_EGG && !g_showEggs)
-			{
-				continue;
-			}
-
-			Vector3 pos = { 0, 0, 0 };
-			float picked = (*node)->PickXYZ(pos);
-
-			if (picked == -1)
-			{
-				continue;
-			}
-
-			if (CombatPickSkipsAlly(obj))
-			{
-				if (!allyFallback)
-				{
-					allyFallback = obj;
-				}
-				continue;
-			}
-
-			g_objectUnderMousePointer = obj;
-			break; // closest visible object that can take a combat click
-		}
-
-		if (!g_objectUnderMousePointer)
-		{
-			g_objectUnderMousePointer = allyFallback;
-		}
+		g_objectUnderMousePointer = PickWorldObject();
 	}
 
 	// Pick cell under mouse pointer
@@ -2985,24 +3111,11 @@ static void ForEachCutawayShader(const std::function<void(Shader&)>& fn)
 	}
 }
 
-static bool s_cutawayActive = false;
 static int s_cutawayExemptState = -1; // last value sent; -1 = unknown
-static Vector3 s_cutawayFocusCenter{ 0, 0, 0 };
-static Vector3 s_cutawayForward{ 0, 0, 1 };
-static const U7Object* s_cutawayFocus = nullptr;
 
 bool AvatarCutawayCutsObject(const U7Object* object)
 {
-	// An object must be at least this far nearer the camera than the focus.
-	constexpr float kObjectFrontMargin = 0.5f;
-	if (!s_cutawayActive || !object || object == s_cutawayFocus)
-		return false;
-	if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC ||
-		object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_MONSTER)
-		return false;
-	const BoundingBox& b = object->m_boundingBox;
-	const Vector3 center{ (b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f, (b.min.z + b.max.z) * 0.5f };
-	return Vector3DotProduct(Vector3Subtract(center, s_cutawayFocusCenter), s_cutawayForward) < -kObjectFrontMargin;
+	return s_cutawayActive && StandsBeforeCutawayFocus(object, s_cutawayFocus);
 }
 
 void SetAvatarCutawayExempt(bool exempt)
@@ -3130,6 +3243,7 @@ static bool IsCutawayFocusObscured(U7Object* focus, const Vector3& cam)
 
 void SetAvatarCutawayUniforms()
 {
+	s_cutawayHole.open = false; // Until it is worked out below.
 	U7Object* avatar = g_Player ? g_Player->GetAvatarObject() : nullptr;
 	// Turn-based combat: the hole follows whoever's turn it is.
 	if (g_isCombatMode && g_mainState)
@@ -3223,12 +3337,13 @@ void SetAvatarCutawayUniforms()
 	const float avatarVals[4] = { center.x, center.y, center.z, feet.y };
 	const float viewVals[4] = { forward.x, forward.y, forward.z, kFrontMargin };
 	// Dither cells scale with the draw scale so the pattern stays chunky.
-	const float viewport[4] = { fbW, fbH, std::max(1.0f, floorf(g_DrawScale)), kHoleAspect };
+	const float viewport[4] = { fbW, fbH, std::max(1.0f, floorf(g_DrawScale * g_Engine->m_WorldDetail)), kHoleAspect };
 
 	s_cutawayActive = true;
 	s_cutawayFocus = avatar;
 	s_cutawayFocusCenter = center;
 	s_cutawayForward = forward;
+	s_cutawayHole = { true, avatar, c, radiusPx, radiusPx * kFadeFraction, kHoleAspect, fbW, fbH, feet.y };
 	s_cutawayExemptState = -1;
 	// Draws that don't go through U7Object::Draw (terrain, 3D roofs) stay uncut.
 	SetAvatarCutawayExempt(true);
@@ -3797,7 +3912,7 @@ void BlitWorldWithMeshOutline()
 	}
 	const float zoomFactor = closeLimit / std::max(g_cameraDistance, closeLimit);
 	// Two-sided ring (mesh rim + true-empty exterior); flat sentinel blocks flat pixels.
-	const float scaledThickness = g_meshOutlineThickness * g_DrawScale * zoomFactor;
+	const float scaledThickness = g_meshOutlineThickness * g_DrawScale * g_Engine->m_WorldDetail * zoomFactor;
 	SetShaderValue(g_meshOutlineShader, g_meshOutlineResolutionLoc, res, SHADER_UNIFORM_VEC2);
 	SetShaderValue(g_meshOutlineShader, g_meshOutlineThicknessLoc, &scaledThickness, SHADER_UNIFORM_FLOAT);
 
@@ -6729,6 +6844,19 @@ std::string GetObjectDisplayName(U7Object* object)
 {
 	if (!object || !object->m_shapeData)
 		return "Unknown";
+
+	// Someone the player has talked to goes by name, and so does anyone in the
+	// party. Until then it is only what they look like ("noble", "entertainer").
+	if (object->m_UnitType == U7Object::UnitTypes::UNIT_TYPE_NPC && object->m_NPCData && object->m_NPCID != 0)
+	{
+		const bool known = (object->m_flags & kObjFlagMet) != 0
+			|| (g_Player && g_Player->NPCIDInParty(object->m_NPCID));
+		// The name field is 16 bytes, and a full one has no end mark.
+		const char* name = object->m_NPCData->name;
+		const char* nameEnd = std::find(name, name + sizeof(object->m_NPCData->name), '\0');
+		if (known && nameEnd != name)
+			return std::string(name, nameEnd);
+	}
 
 	int shape = object->m_shapeData->GetShape();
 	

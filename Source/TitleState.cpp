@@ -40,6 +40,7 @@ void TitleState::Init(const string& configfile)
 
 void TitleState::OnEnter()
 {
+	g_CameraMovementSpeed = Vector3{0, 0, 0};
 	CreateMaleFemaleGUI();
 	ClearConsole();
 	m_LastUpdate = 0;
@@ -94,7 +95,7 @@ void TitleState::Update()
 
 	g_camera.target = current;
 	g_camera.position = Vector3Add(current, camPos);
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 
 	// Fade before UpdateTitle so the transition check sees this frame's alpha.
 	if (m_fadeState == FadeState::FADE_OUT)
@@ -173,7 +174,7 @@ void TitleState::Draw()
 	DrawConsole();
 
 	//  Draw version number in lower-right
-	DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{600, 340}, g_SmallFont->baseSize, 1, WHITE);
+	DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{g_Engine->m_RenderWidth - 40, g_Engine->m_RenderHeight - 20}, g_SmallFont->baseSize, 1, WHITE);
 
 	DrawRectangleRounded({0, 0, 206, 80}, .25, 100, {0, 0, 0, 224});
 
@@ -187,11 +188,11 @@ void TitleState::Draw()
 		{
 			if (g_Player->GetIsMale())
 			{
-				DrawRectangleRoundedLines({270, 106, 40, 50}, .25, 100, 2, GOLD);
+				DrawRectangleRoundedLines({270.0f + g_Engine->LayoutX(), 106.0f + g_Engine->LayoutY(), 40, 50}, .25, 100, 2, GOLD);
 			}
 			else
 			{
-				DrawRectangleRoundedLines({330, 106, 40, 50}, .25, 100, 2, GOLD);
+				DrawRectangleRoundedLines({330.0f + g_Engine->LayoutX(), 106.0f + g_Engine->LayoutY(), 40, 50}, .25, 100, 2, GOLD);
 			}
 		}
 	}
@@ -231,7 +232,7 @@ void TitleState::CreateTitleGUI()
 	m_TitleGui = make_shared<Gui>();
 	m_TitleGui->m_Font = g_SmallFont;
 
-	m_TitleGui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
+	m_TitleGui->SetLayout(g_Engine->LayoutX(), g_Engine->LayoutY(), g_Engine->m_LayoutWidth, g_Engine->m_LayoutHeight, g_DrawScale, Gui::GUIP_USE_XY);
 	// Height is set after the icons so the bottom inset matches the top inset.
 	const int panelY = 148;
 	auto* titlePanel = m_TitleGui->AddOctagonBox(GUI_TITLE_PANEL2, 220, panelY, 200, 1, g_Borders);
@@ -283,7 +284,7 @@ void TitleState::CreateTitleGUI()
 	const int quitW = stretchWidth("Quit");
 	const int footerGap = 8;
 	const int footerW = creditsW + optionsW + quitW + footerGap * 2;
-	int footerX = int((g_Engine->m_RenderWidth - footerW) / 2.0f);
+	int footerX = int((g_Engine->m_LayoutWidth - footerW) / 2.0f);
 
 	m_TitleGui->AddStretchButton(GUI_TITLE_BUTTON_CREDITS, footerX, y, creditsW, "Credits",
 	                             g_ActiveButtonL, g_ActiveButtonR, g_ActiveButtonM,
@@ -328,7 +329,7 @@ void TitleState::CreateCreditsGUI()
     m_CreditsGui->m_Font = g_SmallFont;
 
     // Panel size adjusted to comfortably fit the new layout
-    m_CreditsGui->SetLayout(90, 75, 420, 250, g_DrawScale, Gui::GUIP_USE_XY);
+    m_CreditsGui->SetLayout(g_Engine->LayoutX() + 90, g_Engine->LayoutY() + 75, 420, 250, g_DrawScale, Gui::GUIP_USE_XY);
     m_CreditsGui->AddOctagonBox(GUI_CREDITS_PANEL, 0, 0, 420, 250, g_Borders);
 
     m_CreditsGui->AddTextArea(GUI_CREDITS_TITLE, g_SmallFont.get(), "CREDITS!", 210, 12, 0, 0,
@@ -664,7 +665,7 @@ void TitleState::CreateMaleFemaleGUI()
 	m_MaleFemaleGui = make_shared<Gui>();
 	m_MaleFemaleGui->m_Font = g_SmallFont;
 
-	m_MaleFemaleGui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
+	m_MaleFemaleGui->SetLayout(g_Engine->LayoutX(), g_Engine->LayoutY(), g_Engine->m_LayoutWidth, g_Engine->m_LayoutHeight, g_DrawScale, Gui::GUIP_USE_XY);
 	m_MaleFemaleGui->AddOctagonBox(GUI_MALEFEMALE_PANEL, 250, 100, 140, 128, g_Borders);
 
 	int y = 106;

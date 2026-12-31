@@ -23,6 +23,23 @@ std::unique_ptr<WeatherSystem> g_WeatherSystem;
 
 namespace
 {
+	// The canvas the weather is drawn on: 640x360, wider or taller on other screen shapes.
+	int CanvasWidth()
+	{
+		return g_Engine && g_Engine->m_RenderWidth > 0.0f ? static_cast<int>(g_Engine->m_RenderWidth) : 640;
+	}
+
+	int CanvasHeight()
+	{
+		return g_Engine && g_Engine->m_RenderHeight > 0.0f ? static_cast<int>(g_Engine->m_RenderHeight) : 360;
+	}
+
+	// Its size compared with 640x360.
+	float CanvasArea()
+	{
+		return CanvasWidth() * CanvasHeight() / (640.0f * 360.0f);
+	}
+
 	constexpr float kFlashDuration = 0.12f;
 	// Daylight multiply at full overcast fade (1 = no dim). Lower = darker.
 	// Was a flat 0.42 (~58% darker) — too heavy for light rain; now intensity-scaled and lighter overall.
@@ -1511,7 +1528,7 @@ void WeatherSystem::Init()
 	m_pending = {};
 	m_music.musicRainTrack = 4;
 	m_music.musicSnowTrack = 5;
-	m_particles.assign(kMaxParticles, Particle{});
+	m_particles.assign(kMaxParticleSlots, Particle{});
 	m_edgeClouds.assign(kMaxEdgeClouds, EdgeCloud{});
 	m_skyClouds.assign(kMaxSkyClouds, SkyCloud{});
 	ClearParticles();
@@ -2294,7 +2311,8 @@ void WeatherSystem::UpdateFlagCloth(float dt)
 
 void WeatherSystem::ConfigureEffectParams(WeatherType type, WeatherIntensity intensity)
 {
-	m_maxCount = ResolveMaxCount(type, intensity);
+	// As thick on a wide or tall screen as on a 640x360 one.
+	m_maxCount = std::min(kMaxParticleSlots, static_cast<int>(ResolveMaxCount(type, intensity) * CanvasArea() + 0.5f));
 	m_fallSpeed = ResolveFallSpeed(type, intensity);
 	m_firstFrame = 0;
 	m_frameCount = 0;
@@ -2754,16 +2772,16 @@ void WeatherSystem::TryAddParticle()
 
 	if (m_type == WeatherType::Sparkle)
 	{
-		p.x = static_cast<float>(GetRandomValue(0, 620));
-		p.y = static_cast<float>(GetRandomValue(0, 340));
+		p.x = static_cast<float>(GetRandomValue(0, CanvasWidth() - 20));
+		p.y = static_cast<float>(GetRandomValue(0, CanvasHeight() - 20));
 		p.endY = p.y;
 		p.frame = m_firstFrame + GetRandomValue(0, std::max(0, m_frameCount - 1));
 	}
 	else
 	{
-		p.x = static_cast<float>(GetRandomValue(-40, 680));
+		p.x = static_cast<float>(GetRandomValue(-40, CanvasWidth() + 40));
 		p.y = static_cast<float>(GetRandomValue(-40, 20));
-		p.endY = static_cast<float>(GetRandomValue(120, 380));
+		p.endY = static_cast<float>(GetRandomValue(120, CanvasHeight() + 20));
 		p.frame = 0;
 	}
 }
@@ -3142,8 +3160,8 @@ void WeatherSystem::UpdateParticles(float dt)
 					{
 						p.frame = sparkleLast;
 						p.forward = false;
-						p.x = static_cast<float>(GetRandomValue(0, 620));
-						p.y = static_cast<float>(GetRandomValue(0, 340));
+						p.x = static_cast<float>(GetRandomValue(0, CanvasWidth() - 20));
+						p.y = static_cast<float>(GetRandomValue(0, CanvasHeight() - 20));
 						p.frame = m_firstFrame + GetRandomValue(0, std::max(0, m_frameCount - 1));
 						p.forward = (GetRandomValue(0, 1) == 1);
 					}
@@ -3210,11 +3228,11 @@ void WeatherSystem::UpdateParticles(float dt)
 			p.y += dy * drift;
 			if (p.x < -40.0f)
 			{
-				p.x += 700.0f;
+				p.x += CanvasWidth() + 60.0f;
 			}
-			else if (p.x > 660.0f)
+			else if (p.x > CanvasWidth() + 20.0f)
 			{
-				p.x -= 700.0f;
+				p.x -= CanvasWidth() + 60.0f;
 			}
 		}
 		if (m_frameCount > 0)
@@ -4823,7 +4841,7 @@ void WeatherSystem::Draw(Camera camera)
 	{
 		const unsigned char a = static_cast<unsigned char>(
 			std::clamp(static_cast<int>(kOvercastVeilAlpha * m_overcastFade * OvercastVeilScale(m_intensity)), 0, 255));
-		DrawRectangle(0, 0, 640, 360, Color{ 40, 45, 55, a });
+		DrawRectangle(0, 0, int(g_Engine->m_RenderWidth), int(g_Engine->m_RenderHeight), Color{ 40, 45, 55, a });
 	}
 
 	if (!sheltered && m_fogFade > 0.01f)
@@ -4832,7 +4850,7 @@ void WeatherSystem::Draw(Camera camera)
 		const float nightBoost = g_isDay ? 1.0f : 1.15f;
 		const unsigned char a = static_cast<unsigned char>(
 			std::clamp(static_cast<int>(kFogVeilAlpha * m_fogFade * nightBoost * m_fogIntensityScale), 0, 255));
-		DrawRectangle(0, 0, 640, 360, Color{ 220, 225, 230, a });
+		DrawRectangle(0, 0, int(g_Engine->m_RenderWidth), int(g_Engine->m_RenderHeight), Color{ 220, 225, 230, a });
 	}
 }
 

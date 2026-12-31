@@ -18,6 +18,69 @@
 
 using namespace std;
 
+namespace
+{
+	constexpr int kCameraSpeedStep = 5;   // percent, one notch of the camera sliders
+
+	struct Resolution
+	{
+		int width;
+		int height;
+	};
+
+	Resolution CurrentResolution()
+	{
+		return { int(g_Engine->m_EngineConfig.GetNumber("h_res")), int(g_Engine->m_EngineConfig.GetNumber("v_res")) };
+	}
+
+	bool SameShape(const Resolution& a, const Resolution& b)
+	{
+		const float shapeA = float(a.width) / float(a.height);
+		const float shapeB = float(b.width) / float(b.height);
+		return std::fabs(shapeA / shapeB - 1.0f) < 0.02f;
+	}
+
+	// The sizes to offer on this monitor, smallest first: the usual ones that fit and
+	// have the monitor's shape, and the monitor's own size. In a window the usual 16:9
+	// sizes are offered as well.
+	std::vector<Resolution> OfferedResolutions(const Resolution& monitor, bool fullScreen)
+	{
+		static const Resolution kUsual[] = {
+			{ 640, 360 }, { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3200, 1800 }, { 3840, 2160 },
+			{ 1280, 800 }, { 1440, 900 }, { 1680, 1050 }, { 1920, 1200 }, { 2560, 1600 },   // 16:10
+			{ 2560, 1080 }, { 3440, 1440 }, { 3840, 1600 },                                 // ultrawide
+			{ 2560, 720 }, { 3840, 1080 }, { 5120, 1440 },                                  // 32:9
+			{ 1024, 768 }, { 1280, 960 }, { 1400, 1050 }, { 1600, 1200 }, { 1280, 1024 }    // older monitors
+		};
+		std::vector<Resolution> sizes;
+		if (monitor.width <= 0 || monitor.height <= 0)
+			return { std::begin(kUsual), std::begin(kUsual) + 7 };
+		for (const Resolution& size : kUsual)
+		{
+			if (size.width > monitor.width || size.height > monitor.height)
+				continue;
+			if (SameShape(size, monitor) || (!fullScreen && SameShape(size, { 16, 9 })))
+				sizes.push_back(size);
+		}
+		sizes.push_back(monitor);
+		// An unusual shape has no usual sizes: offer parts of the monitor's own.
+		if (std::count_if(sizes.begin(), sizes.end(), [&](const Resolution& size) { return SameShape(size, monitor); }) == 1)
+		{
+			sizes.push_back({ monitor.width / 2, monitor.height / 2 });
+			sizes.push_back({ monitor.width * 3 / 4, monitor.height * 3 / 4 });
+		}
+		std::sort(sizes.begin(), sizes.end(), [](const Resolution& a, const Resolution& b)
+		{
+			return a.height != b.height ? a.height < b.height : a.width < b.width;
+		});
+		sizes.erase(std::unique(sizes.begin(), sizes.end(), [](const Resolution& a, const Resolution& b)
+		{
+			return a.width == b.width && a.height == b.height;
+		}), sizes.end());
+		return sizes;
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 //  OptionsState
 ////////////////////////////////////////////////////////////////////////////////
@@ -34,7 +97,6 @@ void OptionsState::Init(const string& configfile)
 
 void OptionsState::OnEnter()
 {
-	m_newDrawScale = g_DrawScale;
 	SetFirstPersonMouseLook(false);
 
 	m_openedFromTitle = (g_StateMachine && g_StateMachine->GetPreviousState() == STATE_TITLESTATE);
@@ -174,6 +236,55 @@ void OptionsState::ApplyCombatStyleFromRadios()
 	SetCombatStylePreference(style);
 }
 
+static void SaveResolution(const Resolution& size)
+{
+	g_Engine->m_EngineConfig.SetNumber("h_res", size.width);
+	g_Engine->m_EngineConfig.SetNumber("v_res", size.height);
+	g_Engine->m_EngineConfig.Save();
+}
+
+void OptionsState::StepResolution(int direction)
+{
+	const int monitor = GetCurrentMonitor();
+	const bool fullScreen = g_Engine->m_EngineConfig.GetNumber("full_screen") == 1;
+	const std::vector<Resolution> sizes = OfferedResolutions({ GetMonitorWidth(monitor), GetMonitorHeight(monitor) }, fullScreen);
+
+	// The next size up or down from the present one, which may not be in the list
+	// itself (set by hand, or on another monitor).
+	const Resolution now = CurrentResolution();
+	auto order = [](const Resolution& size) { return size.height * 100000LL + size.width; };
+	const Resolution* next = nullptr;
+	for (const Resolution& size : sizes)
+	{
+		if (direction > 0 && order(size) > order(now))
+		{
+			next = &size;
+			break;
+		}
+		if (direction < 0 && order(size) < order(now))
+			next = &size;
+	}
+	if (!next)
+		return;
+	SaveResolution(*next);
+	ShowRestartNotice();
+}
+
+void OptionsState::ShowRestartNotice()
+{
+	m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
+		"Please restart to change resolution.";
+}
+
+void OptionsState::ApplyCameraSlider(int sliderId, int valueId, const char* setting)
+{
+	const int percent = kCameraSpeedMin + m_Gui->GetElement(sliderId)->GetValue() * kCameraSpeedStep;
+	m_Gui->GetElement(valueId)->m_String = to_string(percent) + "%";
+	// Written to disk with the other settings, on leaving this screen.
+	if (setting)
+		g_Engine->m_EngineConfig.SetNumber(setting, float(percent));
+}
+
 void OptionsState::Update()
 {
 	if (IsKeyPressed(KEY_ESCAPE))
@@ -237,6 +348,17 @@ void OptionsState::Update()
 		return;
 	}
 
+	if (activeId == GUI_OPTIONS_CAMERA_TURN_SLIDER)
+	{
+		ApplyCameraSlider(GUI_OPTIONS_CAMERA_TURN_SLIDER, GUI_OPTIONS_CAMERA_TURN_VALUE, "camera_turn_percent");
+		return;
+	}
+	if (activeId == GUI_OPTIONS_CAMERA_MOVE_SLIDER)
+	{
+		ApplyCameraSlider(GUI_OPTIONS_CAMERA_MOVE_SLIDER, GUI_OPTIONS_CAMERA_MOVE_VALUE, "camera_move_percent");
+		return;
+	}
+
 	if (activeId == GUI_OPTIONS_BACK_TO_GAME_BUTTON)
 	{
 		g_Engine->m_EngineConfig.SetNumber("music_volume", g_SoundSystem->GetGlobalMusicVolume());
@@ -279,10 +401,18 @@ void OptionsState::Update()
 		if (activeId == GUI_OPTIONS_FULLSCREEN_CHECKBOX)
 		{
 			GuiCheckBox* checkbox = static_cast<GuiCheckBox*>(m_Gui->GetElement(GUI_OPTIONS_FULLSCREEN_CHECKBOX).get());
-			g_Engine->m_EngineConfig.SetNumber("full_screen", checkbox->GetValue());
+			const bool fullScreen = checkbox->GetValue() != 0;
+			g_Engine->m_EngineConfig.SetNumber("full_screen", fullScreen ? 1 : 0);
+			// Start from the sharpest picture in full screen, and in a window from one
+			// that leaves room for the title bar.
+			const int monitor = GetCurrentMonitor();
+			const Resolution whole = { GetMonitorWidth(monitor), GetMonitorHeight(monitor) };
+			if (fullScreen && whole.width > 0)
+				SaveResolution(whole);
+			else if (!fullScreen && CurrentResolution().height >= whole.height)
+				StepResolution(-1);
 			g_Engine->m_EngineConfig.Save();
-			m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-				"Please restart to change resolution.";
+			ShowRestartNotice();
 		}
 
 		if (activeId == GUI_OPTIONS_MUSIC_VOLUME_DOWN_BUTTON)
@@ -295,32 +425,9 @@ void OptionsState::Update()
 			g_SoundSystem->SetGlobalSoundVolume(g_SoundSystem->GetGlobalSoundVolume() + 1.0f);
 
 		if (activeId == GUI_OPTIONS_PREV_RESOLUTION_BUTTON)
-		{
-			if (m_newDrawScale > 1)
-			{
-				m_newDrawScale -= 1;
-				g_Engine->m_EngineConfig.SetNumber("h_res", g_Engine->m_RenderWidth * m_newDrawScale);
-				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * m_newDrawScale);
-				g_Engine->m_EngineConfig.Save();
-				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
-			}
-		}
-
+			StepResolution(-1);
 		if (activeId == GUI_OPTIONS_NEXT_RESOLUTION_BUTTON)
-		{
-			int currentMonitor = GetCurrentMonitor();
-			int maxWidth = GetMonitorWidth(currentMonitor);
-			if ((m_newDrawScale + 1) * g_Engine->m_RenderWidth <= maxWidth)
-			{
-				m_newDrawScale += 1;
-				g_Engine->m_EngineConfig.SetNumber("h_res", g_Engine->m_RenderWidth * (m_newDrawScale));
-				g_Engine->m_EngineConfig.SetNumber("v_res", g_Engine->m_RenderHeight * (m_newDrawScale));
-				g_Engine->m_EngineConfig.Save();
-				m_Gui->GetElement(GUI_OPTIONS_CHANGE_RESOLUTION_NOTIFICATION_TEXT_AREA)->m_String =
-					"Please restart to change resolution.";
-			}
-		}
+			StepResolution(1);
 
 		if (activeId == GUI_OPTIONS_SAVE_GAME_BUTTON && !m_hideSaveLoad)
 		{
@@ -360,8 +467,8 @@ void OptionsState::CreateOptionsGUI()
 	m_Gui = make_shared<Gui>();
 	m_Gui->m_Font = g_guiFont;
 
-	m_Gui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
-	m_Gui->AddOctagonBox(GUI_OPTIONS_PANEL, 190, 60, 260, 220, g_Borders);
+	m_Gui->SetLayout(g_Engine->LayoutX(), g_Engine->LayoutY(), g_Engine->m_LayoutWidth, g_Engine->m_LayoutHeight, g_DrawScale, Gui::GUIP_USE_XY);
+	m_Gui->AddOctagonBox(GUI_OPTIONS_PANEL, 190, 60, 260, 240, g_Borders);
 
 	int x = 210;
 	int y = 70;
@@ -501,6 +608,25 @@ void OptionsState::CreateOptionsGUI()
 		GUI_OPTIONS_AUTO_EAT_CHECKBOX, x, y, 10, 10, 1, 1, GRAY, 0, true);
 	autoEatBox->m_Selected = GetAutoEatOnRest();
 	m_gameplayElementIds.push_back(GUI_OPTIONS_AUTO_EAT_CHECKBOX);
+
+	auto addCameraSlider = [&](int labelId, int sliderId, int valueId, const char* label, float percent)
+	{
+		m_Gui->AddTextArea(labelId, g_guiFont.get(), label, x, y - 1, 0, 0,
+		                   Color{ 255, 255, 255, 255 }, GuiTextArea::LEFT, 0, 1, true);
+		GuiScrollBar* slider = m_Gui->AddScrollBar(sliderId, (kCameraSpeedMax - kCameraSpeedMin) / kCameraSpeedStep,
+		                                           300, y, 100, 9, false, WHITE, Color{ 60, 30, 5, 255 }, 0, true);
+		slider->m_Value = int(std::lround((percent - kCameraSpeedMin) / kCameraSpeedStep));
+		m_Gui->AddTextArea(valueId, g_guiFont.get(), "", 406, y - 1, 0, 0);
+		m_gameplayElementIds.insert(m_gameplayElementIds.end(), { labelId, sliderId, valueId });
+	};
+	y += 22;
+	addCameraSlider(GUI_OPTIONS_CAMERA_TURN_LABEL, GUI_OPTIONS_CAMERA_TURN_SLIDER, GUI_OPTIONS_CAMERA_TURN_VALUE,
+	                "Camera turning:", GetCameraTurnPercent());
+	y += 16;
+	addCameraSlider(GUI_OPTIONS_CAMERA_MOVE_LABEL, GUI_OPTIONS_CAMERA_MOVE_SLIDER, GUI_OPTIONS_CAMERA_MOVE_VALUE,
+	                "Camera moving:", GetCameraMovePercent());
+	ApplyCameraSlider(GUI_OPTIONS_CAMERA_TURN_SLIDER, GUI_OPTIONS_CAMERA_TURN_VALUE, nullptr);
+	ApplyCameraSlider(GUI_OPTIONS_CAMERA_MOVE_SLIDER, GUI_OPTIONS_CAMERA_MOVE_VALUE, nullptr);
 
 	// Menu buttons (System tab; LayoutMenuButtons places them)
 	y = 240;

@@ -67,6 +67,27 @@ public:
 	float m_ScreenWidth;
 	float m_ScreenHeight;
 
+	// The size the menus are laid out for (h_renderres x v_renderres, 640x360).
+	// m_RenderWidth x m_RenderHeight is that size grown to the screen's shape, so
+	// one scale fits both axes: an ultrawide screen gets a wider canvas, a 16:10
+	// one a taller canvas.
+	float m_LayoutWidth = 0.0f;
+	float m_LayoutHeight = 0.0f;
+
+	// How much of the screen's own resolution the 3D view is drawn at (1 = all).
+	// Only below 1 in full screen, when a lower resolution is picked in Options.
+	float m_WorldDetail = 1.0f;
+
+	// Set the canvas for the present m_ScreenWidth x m_ScreenHeight.
+	void FitRenderSize();
+	// Screen pixels to a canvas pixel.
+	float m_DrawScale = 1.0f;
+	// Where a full-screen menu starts, so that it sits in the middle.
+	int LayoutX() const { return int(m_RenderWidth - m_LayoutWidth) / 2; }
+	int LayoutY() const { return int(m_RenderHeight - m_LayoutHeight) / 2; }
+	// How far things along the right-hand edge move over.
+	int RightEdgeShift() const { return int(m_RenderWidth - m_LayoutWidth); }
+
 	// Time tracking
 	int64_t       GameTimeInMS(); // The master clock; everything else is derived from this.
 	double        GameTimeInSeconds() { return GameTimeInMS() / 1000.0f; }

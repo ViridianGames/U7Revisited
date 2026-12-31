@@ -10,9 +10,31 @@
 #include <sstream>
 #include <fstream>
 #include <chrono>
+#include <cmath>
 
 using namespace std;
 using namespace std::chrono;
+
+void Engine::FitRenderSize()
+{
+	if (m_LayoutWidth < 1.0f || m_LayoutHeight < 1.0f || m_ScreenWidth < 1.0f || m_ScreenHeight < 1.0f)
+		return;
+	m_DrawScale = std::min(m_ScreenWidth / m_LayoutWidth, m_ScreenHeight / m_LayoutHeight);
+	m_RenderWidth = std::max(m_LayoutWidth, roundf(m_ScreenWidth / m_DrawScale));
+	m_RenderHeight = std::max(m_LayoutHeight, roundf(m_ScreenHeight / m_DrawScale));
+}
+
+// Resize the window and wait until it has happened: some systems only do it a
+// moment later, and everything after this is sized from the window.
+static void ResizeWindowAndWait(int width, int height)
+{
+	SetWindowSize(width, height);
+	for (int i = 0; i < 40 && (GetScreenWidth() != width || GetScreenHeight() != height); ++i)
+	{
+		PollInputEvents();
+		WaitTime(0.005);
+	}
+}
 
 void Engine::Init(const std::string &configfile)
 {
@@ -38,8 +60,10 @@ void Engine::Init(const std::string &configfile)
 
 	m_debugDrawing = false;
 
-	m_RenderWidth = m_EngineConfig.GetNumber("h_renderres");
-	m_RenderHeight = m_EngineConfig.GetNumber("v_renderres");
+	m_LayoutWidth = m_EngineConfig.GetNumber("h_renderres");
+	m_LayoutHeight = m_EngineConfig.GetNumber("v_renderres");
+	m_RenderWidth = m_LayoutWidth;
+	m_RenderHeight = m_LayoutHeight;
 
 	m_ScreenWidth = m_EngineConfig.GetNumber("h_res");
 	m_ScreenHeight = m_EngineConfig.GetNumber("v_res");
@@ -47,18 +71,45 @@ void Engine::Init(const std::string &configfile)
 	//  Initialize Raylib and the screen.
 	std::string windowTitle = m_EngineConfig.GetString("name");
 	//SetConfigFlags(FLAG_VSYNC_HINT);
-	InitWindow(g_Engine->m_EngineConfig.GetNumber("h_res"), g_Engine->m_EngineConfig.GetNumber("v_res"), windowTitle.c_str());
-	SetExitKey(KEY_NULL); // We'll handle exiting with ESC
-	if (g_Engine->m_EngineConfig.GetNumber("full_screen") == 1)
+	const bool fullScreen = m_EngineConfig.GetNumber("full_screen") == 1;
+	if (fullScreen)
 	{
+		// Full screen always covers the display at the display's own resolution, so
+		// the display never has to change mode (0 x 0 asks for that size). A lower
+		// resolution picked in Options only makes the 3D view coarser.
+#ifdef _WIN32
+		// A frameless window, not ToggleFullscreen(): that takes the display over, and
+		// Windows then stops applying the desktop's brightness, which makes the game
+		// dim while HDR is on.
+		SetConfigFlags(FLAG_WINDOW_UNDECORATED);
+#endif
+		InitWindow(0, 0, windowTitle.c_str());
+		const int wantedHeight = int(m_ScreenHeight);
+		m_ScreenWidth = GetScreenWidth();
+		m_ScreenHeight = GetScreenHeight();
+		if (wantedHeight > 0)
+			m_WorldDetail = std::min(1.0f, wantedHeight / m_ScreenHeight);
+#ifdef _WIN32
+		// One row too tall, off the bottom edge: a window of exactly the display's size
+		// may be promoted to exclusive full screen by the graphics driver, dimming it again.
+		const Vector2 corner = GetMonitorPosition(GetCurrentMonitor());
+		ResizeWindowAndWait(int(m_ScreenWidth), int(m_ScreenHeight) + 1);
+		SetWindowPosition(int(corner.x), int(corner.y));
+#else
 		ToggleFullscreen();
+#endif
 	}
+	else
+	{
+		InitWindow(int(m_ScreenWidth), int(m_ScreenHeight), windowTitle.c_str());
+	}
+	SetExitKey(KEY_NULL); // We'll handle exiting with ESC
 #ifdef __APPLE__
-	else if (m_RenderWidth > 0 && m_RenderHeight > 0)
+	if (!fullScreen && m_LayoutWidth > 0 && m_LayoutHeight > 0)
 	{
 		// macOS shrinks a window that doesn't fit the display, leaving the render targets
 		// (sized from m_ScreenWidth/Height) out of step with it. Pick the largest whole
-		// multiple of the render resolution that fits, matching the sizes OptionsState offers.
+		// multiple of the menus' layout size that fits.
 		// Monitor sizes are in points; reserve the menu bar plus the window title bar.
 		const int kMenuBarHeight = 40;
 		const int kTitleBarHeight = 40;
@@ -67,15 +118,37 @@ void Engine::Init(const std::string &configfile)
 		const int maxH = GetMonitorHeight(monitor) - kMenuBarHeight - kTitleBarHeight;
 		if (m_ScreenWidth > maxW || m_ScreenHeight > maxH)
 		{
-			const int scale = std::max(1, std::min(maxW / (int)m_RenderWidth, maxH / (int)m_RenderHeight));
-			m_ScreenWidth = m_RenderWidth * scale;
-			m_ScreenHeight = m_RenderHeight * scale;
+			const int scale = std::max(1, std::min(maxW / (int)m_LayoutWidth, maxH / (int)m_LayoutHeight));
+			m_ScreenWidth = m_LayoutWidth * scale;
+			m_ScreenHeight = m_LayoutHeight * scale;
 			SetWindowSize((int)m_ScreenWidth, (int)m_ScreenHeight);
 			SetWindowPosition((maxW - (int)m_ScreenWidth) / 2,
 				kMenuBarHeight + kTitleBarHeight + (maxH - (int)m_ScreenHeight) / 2);
 		}
 	}
+#else
+	if (!fullScreen)
+	{
+		// A window bigger than the display (settings from another monitor) would be cut
+		// off or shrunk by the system, and the mouse would no longer match the picture.
+		const int monitor = GetCurrentMonitor();
+		const float maxW = float(GetMonitorWidth(monitor));
+		const float maxH = float(GetMonitorHeight(monitor));
+		if (maxW > 0.0f && maxH > 0.0f && (m_ScreenWidth > maxW || m_ScreenHeight > maxH))
+		{
+			const float shrink = std::min(maxW / m_ScreenWidth, maxH / m_ScreenHeight);
+			m_ScreenWidth = floorf(m_ScreenWidth * shrink);
+			m_ScreenHeight = floorf(m_ScreenHeight * shrink);
+			ResizeWindowAndWait(int(m_ScreenWidth), int(m_ScreenHeight));
+			const Vector2 corner = GetMonitorPosition(monitor);
+			SetWindowPosition(int(corner.x + (maxW - m_ScreenWidth) / 2.0f), int(corner.y + (maxH - m_ScreenHeight) / 2.0f));
+		}
+	}
 #endif
+	FitRenderSize();
+	Log("Screen " + to_string(int(m_ScreenWidth)) + "x" + to_string(int(m_ScreenHeight)) + (fullScreen ? " full screen" : "")
+		+ ", menus " + to_string(int(m_RenderWidth)) + "x" + to_string(int(m_RenderHeight))
+		+ ", 3D view at " + to_string(int(m_WorldDetail * 100.0f + 0.5f)) + "%");
 	SetTargetFPS(60);
 
 	//  Relies on Raylib, so let's set it up after Raylib has started.

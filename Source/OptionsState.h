@@ -57,6 +57,13 @@ enum OptionGuiElements
 	GUI_OPTIONS_AUTO_EAT_LABEL,
 	GUI_OPTIONS_AUTO_EAT_CHECKBOX,
 
+	GUI_OPTIONS_CAMERA_TURN_LABEL,
+	GUI_OPTIONS_CAMERA_TURN_SLIDER,
+	GUI_OPTIONS_CAMERA_TURN_VALUE,
+	GUI_OPTIONS_CAMERA_MOVE_LABEL,
+	GUI_OPTIONS_CAMERA_MOVE_SLIDER,
+	GUI_OPTIONS_CAMERA_MOVE_VALUE,
+
 	GUI_OPTIONS_MAIN_MENU_BUTTON,
 };
 
@@ -88,10 +95,14 @@ public:
 	// that apply show, and only on the System tab.
 	void LayoutMenuButtons();
 	void ApplyCombatStyleFromRadios();
+	// Picks the next larger (1) or smaller (-1) size offered for this monitor.
+	void StepResolution(int direction);
+	void ShowRestartNotice();
+	// Takes over what a camera slider was set to, and shows it beside the slider.
+	void ApplyCameraSlider(int sliderId, int valueId, const char* setting);
 
 	std::shared_ptr<Gui> m_Gui = nullptr;
 
-	int m_newDrawScale = 1;
 	bool m_openedFromTitle = false;
 	// No Save/Load button from the title screen or in Sandbox mode.
 	bool m_hideSaveLoad = false;

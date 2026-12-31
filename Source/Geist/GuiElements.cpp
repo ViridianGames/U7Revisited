@@ -401,13 +401,12 @@ void GuiScrollBar::Update()
 	int adjustedw = m_Width * m_Gui->m_InputScale;
 	int adjustedh = m_Height * m_Gui->m_InputScale;
 
-	//  Previously clicked, try for hysterisis
-	// Only start a new drag if:
-	// 1. We were pressed this frame (no element was active last frame AND no other element claimed it this frame), OR
-	// 2. We were the active element last frame (continuing a drag)
+	// A drag starts when the button goes down on the bar, unless another element took
+	// the click, and goes on until it is let go, also when the pointer slips off the bar.
 	bool anotherElementClaimedClick = (m_Gui->m_ActiveElement != -1 && m_Gui->m_ActiveElement != m_ID);
-	bool startingNewDrag = (m_Gui->m_LastElement == -1 && g_InputSystem->IsLButtonDown() && !anotherElementClaimedClick);
-	bool continuingDrag = (m_Gui->m_LastElement == m_ID);
+	bool startingNewDrag = !anotherElementClaimedClick
+		&& g_InputSystem->WasLButtonJustClickedInRegion(adjustedx, adjustedy, adjustedw, adjustedh);
+	m_Dragging = startingNewDrag || (m_Dragging && g_InputSystem->IsLButtonDown());
 
 	// Clear selection if another element claimed the click
 	if (anotherElementClaimedClick && m_Selected)
@@ -417,7 +416,7 @@ void GuiScrollBar::Update()
 	}
 
 	// Check for click to make this scrollbar "selected" for keyboard input
-	bool inBounds = g_InputSystem->IsMouseInRegion(adjustedx, adjustedy, adjustedx + adjustedw, adjustedy + adjustedh);
+	bool inBounds = g_InputSystem->IsMouseInRegion(adjustedx, adjustedy, adjustedw, adjustedh);
 	bool mousePressed = g_InputSystem->WasLButtonClicked();
 
 	if (inBounds && mousePressed)
@@ -430,7 +429,7 @@ void GuiScrollBar::Update()
 		}
 	}
 
-	if ((startingNewDrag || continuingDrag) && g_InputSystem->IsLButtonDownInRegion(adjustedx, adjustedy, adjustedw, adjustedh))
+	if (m_Dragging)
 	{
 		m_Gui->m_ActiveElement = m_ID;
 
@@ -483,7 +482,7 @@ void GuiScrollBar::Update()
 			}
 		}
 	}
-	else if (g_InputSystem->IsMouseInRegion(adjustedx, adjustedy, adjustedx + adjustedw, adjustedy + adjustedh))
+	else if (g_InputSystem->IsMouseInRegion(adjustedx, adjustedy, adjustedw, adjustedh))
 	{
 		m_Hovered = true;
 	}

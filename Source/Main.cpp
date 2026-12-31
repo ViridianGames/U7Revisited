@@ -143,11 +143,28 @@ static void InstallEngineHooks()
    };
 }
 
+// Every path in the game ("Data/...", "Images/...") is relative to the folder
+// the game runs in. Some ways of starting it run it somewhere else: double-
+// clicking it in the Mac's Finder runs it in the home folder. If the game's
+// files aren't in the current folder but are next to the executable, move there.
+// The current folder comes first so a build kept elsewhere can run from Redist.
+static void EnterGameFolder()
+{
+   std::error_code error;
+   if (exists("Data/engine.cfg", error))
+      return;
+
+   const path gameFolder = GetApplicationDirectory();
+   if (exists(gameFolder / "Data/engine.cfg", error))
+      current_path(gameFolder, error);
+}
+
 int main(int argv, char** argc)
 {
    int exitCode = 0;
    try
    {
+      EnterGameFolder();
       g_Engine = make_unique<Engine>();
       g_Engine->Init("Data/engine.cfg");
       InstallEngineHooks();
@@ -329,7 +346,7 @@ int main(int argv, char** argc)
 
       g_camera.position = Vector3Add(g_camera.target, Vector3{ g_cameraDistance, g_cameraDistance, g_cameraDistance });
       g_camera.up = Vector3 { 0.0f, 1.0f, 0.0f };
-      g_camera.fovy = g_cameraDistance;
+      g_camera.fovy = OverheadViewHeight();
       g_camera.projection = CAMERA_ORTHOGRAPHIC;
 
       //  Initialize globals
@@ -343,7 +360,7 @@ int main(int argv, char** argc)
       g_EmptyTexture = new Texture(LoadTextureFromImage(emptyImg));
       UnloadImage(emptyImg);
 
-      g_DrawScale = g_Engine->m_ScreenHeight / g_Engine->m_RenderHeight;
+      g_DrawScale = g_Engine->m_DrawScale;
 
       U7Localization::Init();
       g_ResourceManager->m_TexturePathResolver = U7Localization::LocalizedPath;
@@ -380,9 +397,9 @@ int main(int argv, char** argc)
 
 
       // World renders at native window resolution for detail + thin screen-space outlines.
-      // GUI stays at virtual renderres (typically 640×360).
-      const int worldW = (int)g_Engine->m_ScreenWidth;
-      const int worldH = (int)g_Engine->m_ScreenHeight;
+      // GUI stays at virtual renderres (640×360, wider or taller on other screen shapes).
+      const int worldW = (int)roundf(g_Engine->m_ScreenWidth * g_Engine->m_WorldDetail);
+      const int worldH = (int)roundf(g_Engine->m_ScreenHeight * g_Engine->m_WorldDetail);
       const int guiW = (int)g_Engine->m_RenderWidth;
       const int guiH = (int)g_Engine->m_RenderHeight;
 

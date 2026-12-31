@@ -16,7 +16,7 @@ using namespace std;
 void ObjectFinderState::Init(const string& configfile)
 {
 	m_gui.m_Font = g_guiFont;
-	m_gui.SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
+	m_gui.SetLayout(g_Engine->LayoutX(), g_Engine->LayoutY(), g_Engine->m_LayoutWidth, g_Engine->m_LayoutHeight, g_DrawScale, Gui::GUIP_USE_XY);
 
 	m_gui.AddOctagonBox(GE_PANEL, 4, 4, 276, 352, g_Borders);
 	m_gui.AddTextArea(GE_TITLE, g_guiFont.get(), "Object Finder", 12, 11);
@@ -311,7 +311,7 @@ int ObjectFinderState::GetInstanceUnderMouse()
 //  Screen-space rectangle inside the map border
 Rectangle ObjectFinderState::GetMapRect()
 {
-	return { 288 * g_DrawScale, 8 * g_DrawScale, 344 * g_DrawScale, 344 * g_DrawScale };
+	return { (g_Engine->LayoutX() + 288) * g_DrawScale, (g_Engine->LayoutY() + 8) * g_DrawScale, 344 * g_DrawScale, 344 * g_DrawScale };
 }
 
 void ObjectFinderState::Draw()

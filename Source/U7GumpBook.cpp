@@ -8,6 +8,7 @@
 #include "InputSystem.h"
 #include "Geist/Config.h"
 #include "Geist/Globals.h"
+#include "Geist/Engine.h"
 #include "Geist/ResourceManager.h"
 #include "U7Globals.h"
 
@@ -49,7 +50,7 @@ void GumpBook::Setup(const int book_type, const std::vector<std::string>& text)
 	m_gui.m_doneButtonId = -3;
 	m_bookType = book_type;
 	m_gui.m_Font = g_SmallFont;
-	m_gui.SetLayout(0, 0, 640, 360, g_DrawScale, Gui::GUIP_USE_XY);
+	m_gui.SetLayout(g_Engine->LayoutX(), g_Engine->LayoutY(), 640, 360, g_DrawScale, Gui::GUIP_USE_XY);
 
 	m_signLines.clear();
 	m_text.clear();
@@ -136,8 +137,8 @@ void GumpBook::Update()
 void GumpBook::BookOrigin(int& bookX, int& bookY) const
 {
 	const BookData& data = m_bookData[m_bookType];
-	bookX = static_cast<int>((580 - data.m_textureSize.x) / 2);
-	bookY = static_cast<int>((360 - data.m_textureSize.y) / 2);
+	bookX = static_cast<int>((580 - data.m_textureSize.x) / 2) + g_Engine->LayoutX();
+	bookY = static_cast<int>((360 - data.m_textureSize.y) / 2) + g_Engine->LayoutY();
 }
 
 int GumpBook::VisibleEnd(int start) const

@@ -176,7 +176,7 @@ LoadingState::~LoadingState()
 
 void LoadingState::Init(const string& configfile)
 {
-	g_minimapSize = g_Engine->m_RenderWidth / 4.5f;
+	g_minimapSize = g_Engine->m_LayoutWidth / 4.5f;
 
 	m_red = 1.0;
 	m_angle = 0.0;

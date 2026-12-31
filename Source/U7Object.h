@@ -79,6 +79,9 @@ constexpr unsigned int kObjFlagProtection = (1u << 9);
 constexpr unsigned int kObjFlagMight      = (1u << 12);
 // Exult Obj_flags::in_action. Set while the Dance spell has this actor spinning.
 constexpr unsigned int kObjFlagInAction   = (1u << 15);
+// Exult Obj_flags::met. Set the first time an NPC's portrait is shown in a
+// conversation; from then on clicking them gives their name, not their type.
+constexpr unsigned int kObjFlagMet        = (1u << 28);
 
 // Food levels run from 0 to 31. Everyone starts at 18 (decomp appts.c). A party
 // member with less than 10 is hungry, and gets no health back over time.
@@ -532,6 +535,16 @@ public:
 	float Pick(); //  Returns distance if hit, -1 if no hit
 	float PickXYZ(Vector3 &pos); // Returns distance and hit point in pos.
 	void RefreshLieFlatPickBox(); // Downed / dead: pick box matches the flat art drawn now.
+	// Does the ray hit this object as it is drawn (its picture or model, not its
+	// box)? Gives the distance along the ray.
+	bool RayHitsDrawn(const Ray& ray, float& distance);
+	// Scenery lying flat on the ground or floor that does nothing when clicked:
+	// blood, carpets, the body in the Trinsic stables. Clicks go to what lies on it.
+	bool IsFlatInertScenery() const;
+	// Something happens when this is clicked, or it can be picked up.
+	bool IsWorthClicking() const;
+	// Small enough to carry: gets a little extra room around it for the mouse.
+	bool CanBePickedUp() const;
 
 	bool AddObjectToInventory(int objectid);
 
@@ -1022,6 +1035,18 @@ public:
 	Color m_color = WHITE;
 
 	BoundingBox m_boundingBox;
+
+	// The upright card a character was last drawn on, for clicks on its picture.
+	struct DrawnCard
+	{
+		Texture texture = { 0 };
+		Vector3 offset = { 0, 0, 0 }; // center, from m_Pos
+		Vector2 size = { 0, 0 };
+		float rotation = 0.0f;
+		double time = -1.0;
+	};
+	DrawnCard m_drawnCard;
+
 	Vector3 m_terrainCenterPoint;
 	Vector3 m_centerPoint;
 

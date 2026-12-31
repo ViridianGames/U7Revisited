@@ -24,6 +24,7 @@
 #include "CombatState.h"
 #include "CombatMode.h"
 #include "PathfindingSystem.h"
+#include "RoofMeshes.h"
 #include "PerfTelemetry.h"
 #include "WeatherSystem.h"
 #include "U7GumpSpellbook.h"
@@ -8610,6 +8611,7 @@ void U7Object::DrawWalkBillboard(const std::vector<std::vector<Texture*>>& walkT
 	DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, true);
 	DrawBillboardPro(g_camera, *finalTexture, Rectangle{ 0, 0, float(finalTexture->width), float(finalTexture->height) }, finalPos, Vector3{ 0, 1, 0 },
 		Vector2{ dims.x, dims.y }, Vector2{ 0, 0 }, billboardAngle, lighting);
+	m_drawnCard = { *finalTexture, Vector3Subtract(finalPos, m_Pos), Vector2{ dims.x, dims.y }, billboardAngle, GetTime() };
 	const bool heldDrawn = DrawHeldWeapon(finalTexture, finalPos, Vector2{ dims.x, dims.y }, billboardAngle, lighting, false);
 	EndShaderMode();
 
@@ -12389,6 +12391,104 @@ float U7Object::PickXYZ(Vector3& pos)
 	{
 		return -1;
 	}
+}
+
+bool U7Object::CanBePickedUp() const
+{
+	return m_UnitType == UnitTypes::UNIT_TYPE_OBJECT
+		&& m_ObjectType >= 0 && m_ObjectType < 1024 && g_isObjectMoveable[m_ObjectType] != 0;
+}
+
+bool U7Object::IsWorthClicking() const
+{
+	if (m_UnitType != UnitTypes::UNIT_TYPE_STATIC && m_UnitType != UnitTypes::UNIT_TYPE_OBJECT)
+		return true;
+	if (CanBePickedUp() || m_hasConversationTree || m_isContainer)
+		return true;
+	if (m_objectData && m_objectData->m_isDoor)
+		return true;
+	return m_shapeData && !m_shapeData->m_luaScript.empty() && m_shapeData->m_luaScript != "default";
+}
+
+bool U7Object::IsFlatInertScenery() const
+{
+	return m_objectData && m_objectData->m_height < 0.5f && !IsWorthClicking()
+		&& !PathfindingSystem::IsRoofShape(m_ObjectType)
+		&& !PathfindingSystem::IsMountainTopShape(m_ObjectType);
+}
+
+bool U7Object::RayHitsDrawn(const Ray& ray, float& distance)
+{
+	if (m_shapeData == nullptr || !m_ShouldDraw || m_drawSuppressedByEmptyFrame || IsUsecodeAvatarOverlay())
+		return false;
+	if (m_objectData && m_objectData->m_name == "rug")
+		return false;
+
+	// Nowhere near: skip the closer tests. Art can be a few tiles bigger than the box.
+	{
+		constexpr float kRoom = 6.0f; // tiles
+		const Vector3 center = Vector3Scale(Vector3Add(m_boundingBox.min, m_boundingBox.max), 0.5f);
+		const float reach = Vector3Distance(m_boundingBox.min, m_boundingBox.max) * 0.5f + kRoom;
+		const Vector3 to = Vector3Subtract(center, ray.position);
+		const float along = Vector3DotProduct(to, ray.direction);
+		if (Vector3LengthSqr(to) - along * along > reach * reach)
+			return false;
+	}
+
+	auto hitsBox = [&]() {
+		const RayCollision hit = GetRayCollisionBox(ray, m_boundingBox);
+		if (!hit.hit)
+			return false;
+		distance = hit.distance;
+		return true;
+	};
+
+	const bool creature = m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_UnitType == UnitTypes::UNIT_TYPE_MONSTER;
+	if (creature)
+	{
+		// In bed the box is already the body on the mattress.
+		Vector3 bedCenter;
+		float bedYaw = 0.0f;
+		int bedFrame = 0;
+		if (GetSleepingInBedPlacement(bedCenter, bedYaw, bedFrame))
+			return hitsBox();
+
+		if (ShouldLieFlat())
+		{
+			int shape = 0;
+			int frame = 0;
+			ResolveLieFlatArt(*this, shape, frame);
+			if (!FlatFrameDrawable(shape, frame))
+				return hitsBox();
+			ShapeData& art = g_shapeTable[shape][frame];
+			return art.RayHitsAsFlat(ray, m_Pos, art.GetDrawType() == ShapeDrawType::OBJECT_DRAW_BILLBOARD, 1, distance);
+		}
+	}
+
+	// Walking figures: the card they were drawn on a moment ago. A little slack
+	// closes the gaps between arms and legs.
+	constexpr double kCardAge = 0.25; // seconds
+	if (m_drawnCard.texture.id > 0 && GetTime() - m_drawnCard.time < kCardAge)
+	{
+		constexpr float kSlack = 0.15f; // tiles
+		const Vector3 center = Vector3Add(m_Pos, m_drawnCard.offset);
+		float u = 0.0f;
+		float v = 0.0f;
+		if (!RayHitsBillboard(ray, center, m_drawnCard.size, m_drawnCard.rotation,
+			m_drawnCard.texture.width, m_drawnCard.texture.height, kSlack, distance, u, v))
+			return false;
+		const int slackPixels = std::max(1, static_cast<int>(
+			kSlack * m_drawnCard.texture.height / std::max(0.1f, m_drawnCard.size.y)));
+		return TextureSolidAt(m_drawnCard.texture, u, v, slackPixels);
+	}
+	if (m_UnitType == UnitTypes::UNIT_TYPE_NPC || m_isCustomMesh || RoofMeshes::OwnsTile(this))
+		return hitsBox();
+
+	Vector3 drawPos = Vector3Add(m_Pos, m_instanceOffset);
+	if (creature)
+		drawPos.y += m_drawHeightOffset;
+	OrreryMoonPosition(this, drawPos);
+	return m_shapeData->RayHitsDrawn(ray, drawPos, m_Angle, m_instanceScale, m_instanceYaw, m_boundingBox, distance);
 }
 
 void U7Object::SetDest(Vector3 dest)

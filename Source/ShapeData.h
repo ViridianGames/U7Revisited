@@ -58,6 +58,18 @@ enum class CuboidSides
 	CUBOID_LAST
 };
 
+// Clicks test the picture, not its rectangle. (u, v) runs 0..1 from the picture's
+// top left; `pad` counts a solid pixel this many pixels away as a hit too.
+bool ImageSolidAt(const Image& image, float u, float v, int pad = 0);
+// The same for a picture that is only on the graphics card. Its solid pixels are
+// read back once, the first time it is asked for.
+bool TextureSolidAt(const Texture& texture, float u, float v, int pad = 0);
+
+// Where a ray crosses a card drawn by raylib 5.0's DrawBillboardPro (up = +Y,
+// origin 0,0). False if it misses the card by more than `pad` tiles.
+bool RayHitsBillboard(const Ray& ray, const Vector3& center, const Vector2& size, float rotation,
+	int pictureWidth, int pictureHeight, float pad, float& distance, float& u, float& v);
+
 class ShapeData
 {
 public:
@@ -125,6 +137,14 @@ public:
 	// north); 90 turns the top to the west, 180 to the south.
 	void DrawAsFlatTurned(const Vector3& center, float yawDegrees,
 		Color color = Color{ 255, 255, 255, 255 });
+
+	// Does a ray hit what Draw shows for the same placement? Pictures count only
+	// where they are solid, and models by their triangles. `box` stands in for
+	// what is drawn as a plain box anyway (cuboids) or moves too freely (flags).
+	bool RayHitsDrawn(const Ray& ray, const Vector3& pos, float angle, const Vector3& instanceScale,
+		float instanceYaw, const BoundingBox& box, float& distance);
+	// The same for DrawAsFlat. `padPixels` as in ImageSolidAt.
+	bool RayHitsAsFlat(const Ray& ray, const Vector3& pos, bool centerOnPos, int padPixels, float& distance);
 
 	// Size of this frame laid flat, in tiles: x = image width, y = image height.
 	Vector2 GetFlatSize() const;
@@ -279,6 +299,15 @@ public:
 	// "spin:<on>,<speed>,<on>,<speed>,<on>,<speed>" for X, Y, Z.
 	std::string SpinToken() const;
 	void ParseSpinToken(const std::string& token);
+
+	// Ray against the model as Draw places it.
+	bool RayHitsMesh(const Ray& ray, const Vector3& pos, const Vector3& instanceScale, float instanceYaw,
+		float& distance);
+	// Ray against flat.obj placed and turned as DrawFlatModel does.
+	bool RayHitsFlatModel(const Ray& ray, const Vector3& finalPos, float rotation, const Vector3& scale,
+		int padPixels, float& distance) const;
+	BoundingBox m_pickMeshBox = { { 0, 0, 0 }, { 0, 0, 0 } }; // the model's own space
+	const Model* m_pickMeshModel = nullptr;                   // the model m_pickMeshBox was measured from
 
 	Vector3 m_spinCenter = { 0, 0, 0 };
 	const Model* m_spinCenterModel = nullptr; // the model m_spinCenter was measured from

@@ -54,7 +54,7 @@ void PatreonVillageState::OnEnter()
 	camPos = Vector3RotateByAxisAngle(camPos, Vector3{ 0, 1, 0 }, g_cameraRotation);
 
 	g_camera.position = Vector3Add(g_camera.target, camPos);
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 
 	//  Move everyone out of New Magincia
 	g_objectList[g_NPCData[129].get()->m_objectID]->SetPos({ 0, 0, 0 });
@@ -201,7 +201,7 @@ void PatreonVillageState::Update()
 
 			g_camera.target = current;
 			g_camera.position = Vector3Add(current, camPos);
-			g_camera.fovy = g_cameraDistance;
+			g_camera.fovy = OverheadViewHeight();
 		}
 	}
 

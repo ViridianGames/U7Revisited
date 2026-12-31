@@ -2006,7 +2006,7 @@ void PatreonParadeState::PlaceCamera(Vector3 target, float view)
 	camPos = Vector3RotateByAxisAngle(camPos, Vector3{ 0, 1, 0 }, g_cameraRotation);
 	g_camera.target = target;
 	g_camera.position = Vector3Add(target, camPos);
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 }
 
 void PatreonParadeState::Update()

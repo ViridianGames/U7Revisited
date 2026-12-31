@@ -31,7 +31,7 @@ function spell_manages_erethian_s_spell_casti_0416(eventid, objectref)
         end
     end
     if var_0001 and var_0003 then
-        switch_talk_to(1, 286)
+        switch_talk_to(286, 1)
         add_dialogue("Amidst muttered curses detailing the uselessness of ether and bothersome inter-dimensional beings, Erethian intones the magical words,")
         add_dialogue("\"An Vas Ailem!   Kal Bet Ailem!\"")
         var_000D = execute_usecode_array(1697, {8021, 3, 17447, 8033, 3, 17447, 8048, 4, 17447, 7791}, objectref)
@@ -60,7 +60,7 @@ function spell_manages_erethian_s_spell_casti_0416(eventid, objectref)
                 end
             end
         end
-        switch_talk_to(1, 286)
+        switch_talk_to(286, 1)
         add_dialogue("Little beads of sweat appear on the elderly mage's furrowed brow. \"That was a bit harder than I'd expected.\" He pauses to mop his forehead with the tip of his sleeve, \"I had to redirect a small underground river for the well to tap. Now, then. Thou shalt have need of some few tools to make use of this equipment, shan't thee?\" His rhetorical question goes unanswered as he once again prepares to unleash his will upon the world.")
         if var_000E and get_object_quality(var_000E) == 100 then
             add_dialogue("He stops himself for a moment and says, \"If perchance thou hadst some item or other laying upon the floor here, thou'lt find it within yonder chest.\" He motions to the chest sitting on the floor, then continues with his spell.")

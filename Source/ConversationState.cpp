@@ -614,13 +614,26 @@ void ConversationState::Init(const string& configfile)
 {
 	m_Gui = new Gui();
 	m_Gui->Init(configfile);
-	m_Gui->SetLayout(0, 0, g_Engine->m_RenderWidth, g_Engine->m_RenderHeight, g_DrawScale, Gui::GUIP_USE_XY);
+	m_Gui->SetLayout(0, 0, g_Engine->m_LayoutWidth, g_Engine->m_LayoutHeight, g_DrawScale, Gui::GUIP_USE_XY);
 	m_GumpNumberBar = make_unique<GumpNumberBar>();
 	m_answers.clear();
 	m_steps.clear();
 	m_waitingForAnswer = false;
 	m_scriptFinished = false;
 	m_conversationActive = false;
+}
+
+// Remember that the player has met this NPC, so that clicking them gives their
+// name. Numbers from 256 up are portraits with no NPC of their own.
+static void MarkNPCMet(int npcId)
+{
+	if (npcId <= 0 || npcId >= 256)
+		return;
+	auto it = g_NPCData.find(npcId);
+	if (it == g_NPCData.end() || !it->second)
+		return;
+	if (U7Object* npc = GetObjectFromID(it->second->m_objectID))
+		npc->m_flags |= kObjFlagMet;
 }
 
 void ConversationState::OnEnter()
@@ -630,6 +643,13 @@ void ConversationState::OnEnter()
 	m_waitingForAnswer = false;
 	m_scriptFinished = false;
 	m_conversationActive = true;
+
+	// Some NPCs' scripts never ask for their portrait: it is simply there from
+	// the start. Check that this is the NPC's own script, because items can start
+	// conversations too, and m_mainNpcId is then whoever was talked to last.
+	if (m_mainNpcId > 0 && !m_luaFunction.empty() && m_luaFunction == FindNPCScriptByID(m_mainNpcId))
+		MarkNPCMet(m_mainNpcId);
+
 	// The release tour has its own pointer, and its own clicks.
 	m_DrawCursor = !g_releaseTourRunning;
 	TakeTourClick();
@@ -744,6 +764,7 @@ void ConversationState::Update()
 		case ConversationStepType::STEP_CHANGE_PORTRAIT:
 			m_npcId = m_steps[0].npcId;
 			m_npcFrame = m_steps[0].frame;
+			MarkNPCMet(m_npcId);
 			EraseTopStep();
 			break;
 		case ConversationStepType::STEP_SECOND_SPEAKER:
@@ -752,6 +773,7 @@ void ConversationState::Update()
 			m_secondSpeakerDialogue = m_steps[0].dialog;
 			m_secondSpeakerActive = true;
 			m_waitingForAnswer = false;
+			MarkNPCMet(m_secondSpeakerId);
 			break;
 		case ConversationStepType::STEP_MULTIPLE_CHOICE:
 		case ConversationStepType::STEP_GET_PURCHASE_OPTION:
@@ -832,8 +854,8 @@ void ConversationState::Update()
 				{
 					const Rectangle& guiRect = answerItems[i].hitRect;
 					const Rectangle screenRect = {
-						guiRect.x * g_DrawScale,
-						guiRect.y * g_DrawScale,
+						(guiRect.x + g_Engine->LayoutX()) * g_DrawScale,
+						(guiRect.y + g_Engine->LayoutY()) * g_DrawScale,
 						guiRect.width * g_DrawScale,
 						guiRect.height * g_DrawScale
 					};
@@ -932,6 +954,10 @@ void ConversationState::Draw()
 
 	BeginTextureMode(g_guiRenderTarget);
 	ClearBackground({0, 0, 0, 0});
+
+	// Everything here is laid out for 640x360: move it to the middle of the canvas.
+	rlPushMatrix();
+	rlTranslatef(float(g_Engine->LayoutX()), float(g_Engine->LayoutY()), 0.0f);
 	DrawRectangleRounded({kDialogueBoxX, kDialogueBoxY, kDialogueBoxW, kDialogueBoxH}, .25, 100, {0, 0, 0, 224});
 
 	m_Gui->Draw();
@@ -957,7 +983,10 @@ void ConversationState::Draw()
 	{
 		if (m_numberBarPending)
 		{
+			// Knows its own place on the canvas.
+			rlPopMatrix();
 			m_GumpNumberBar->Draw();
+			rlPushMatrix();
 		}
 		else if (!m_secondSpeakerActive)
 		{
@@ -991,10 +1020,12 @@ void ConversationState::Draw()
 		}
 	}
 
+	rlPopMatrix();
+
 	if (!g_releaseTourRunning)
 	{
 		DrawConsole();
-		DrawOutlinedText(g_ConversationFont, g_version.c_str(), Vector2{600, 340}, g_ConversationFont->baseSize, 1, WHITE);
+		DrawOutlinedText(g_SmallFont, g_version.c_str(), Vector2{g_Engine->m_RenderWidth - 40, g_Engine->m_RenderHeight - 20}, g_SmallFont->baseSize, 1, WHITE);
 	}
 
 	EndTextureMode();
@@ -1019,7 +1050,7 @@ bool ConversationState::GetAnswerSpot(const std::string& answer, Vector2& spot) 
 	if (items.empty())
 		return false;
 	const Rectangle& rect = items[it - m_answers.begin()].hitRect;
-	spot = {rect.x + rect.width * 0.5f, rect.y + rect.height * 0.8f};   // low, so the hand leaves it readable
+	spot = {g_Engine->LayoutX() + rect.x + rect.width * 0.5f, g_Engine->LayoutY() + rect.y + rect.height * 0.8f};   // low, so the hand leaves it readable
 	return true;
 }
 

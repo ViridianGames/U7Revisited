@@ -209,7 +209,7 @@ void CombatMode::DrawHud(MainState& main)
 	const float hintW = MeasureTextEx(*font, hint.c_str(), fontSize, 1).x;
 	const float boxW = std::max(titleW, hintW) + 24.0f;
 	const float boxH = fontSize * 2.6f + 16.0f;
-	const float boxX = (640.0f - boxW) * 0.5f;
+	const float boxX = (g_Engine->m_RenderWidth - boxW) * 0.5f;
 	const float boxY = 24.0f;
 
 	DrawRectangle(static_cast<int>(boxX), static_cast<int>(boxY),
@@ -261,7 +261,7 @@ void ClampCombatCameraKeepAvatarOnScreen()
 	// Ortho: fovy ≈ visible world height. Keep Avatar inside a ~12% screen margin
 	// by hard-clamping look-at offset from the Avatar (no spring / no bounce).
 	constexpr float kMarginFrac = 0.12f;
-	const float halfH = std::max(g_cameraDistance, 1.0f) * 0.5f;
+	const float halfH = std::max(OverheadViewHeight(), 1.0f) * 0.5f;
 	const float halfW = halfH * (screenW / screenH);
 	const float maxAlongRight = halfW * (1.0f - 2.0f * kMarginFrac);
 	const float maxAlongFwd = halfH * (1.0f - 2.0f * kMarginFrac);
@@ -316,7 +316,7 @@ void ClampCombatCameraKeepAvatarOnScreen()
 	Vector3 camPos = { g_cameraDistance, g_cameraDistance, g_cameraDistance };
 	camPos = Vector3RotateByAxisAngle(camPos, Vector3{ 0, 1, 0 }, g_cameraRotation);
 	g_camera.position = Vector3Add(g_camera.target, camPos);
-	g_camera.fovy = g_cameraDistance;
+	g_camera.fovy = OverheadViewHeight();
 	g_camera.projection = CAMERA_ORTHOGRAPHIC;
 }
 
@@ -454,7 +454,7 @@ void RealTimePauseCombatMode::DrawHud(MainState& main)
 	const float hintW = MeasureTextEx(*font, hint.c_str(), fontSize, 1).x;
 	const float boxW = std::max(titleW, hintW) + 24.0f;
 	const float boxH = fontSize * 2.6f + 16.0f;
-	const float boxX = (640.0f - boxW) * 0.5f;
+	const float boxX = (g_Engine->m_RenderWidth - boxW) * 0.5f;
 	const float boxY = 8.0f;
 	const Color accent = paused ? YELLOW : Color{ 220, 60, 60, 255 };
 
@@ -480,7 +480,7 @@ void RealTimePauseCombatMode::DrawHud(MainState& main)
 				+ " - " + main.DescribeCombatOrder(it->second.get());
 			const float selW = MeasureTextEx(*font, sel.c_str(), fontSize, 1).x;
 			DrawTextEx(*font, sel.c_str(),
-			           Vector2{ (640.0f - selW) * 0.5f, boxY + boxH + 4.0f },
+			           Vector2{ (g_Engine->m_RenderWidth - selW) * 0.5f, boxY + boxH + 4.0f },
 			           fontSize, 1, SKYBLUE);
 		}
 	}
@@ -1351,7 +1351,7 @@ void OriginalCombatMode::DrawHud(MainState& main)
 	const float hintW = MeasureTextEx(*font, hint.c_str(), fontSize, 1).x;
 	const float boxW = std::max(titleW, hintW) + 24.0f;
 	const float boxH = fontSize * 2.6f + 16.0f;
-	const float boxX = (640.0f - boxW) * 0.5f;
+	const float boxX = (g_Engine->m_RenderWidth - boxW) * 0.5f;
 	const float boxY = 8.0f;
 	const Color accent = paused ? YELLOW : Color{ 220, 60, 60, 255 };
 
@@ -1377,7 +1377,7 @@ void OriginalCombatMode::DrawHud(MainState& main)
 				+ " - " + main.DescribeCombatOrder(it->second.get());
 			const float selW = MeasureTextEx(*font, sel.c_str(), fontSize, 1).x;
 			DrawTextEx(*font, sel.c_str(),
-			           Vector2{ (640.0f - selW) * 0.5f, boxY + boxH + 4.0f },
+			           Vector2{ (g_Engine->m_RenderWidth - selW) * 0.5f, boxY + boxH + 4.0f },
 			           fontSize, 1, SKYBLUE);
 		}
 	}

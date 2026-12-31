@@ -38,7 +38,7 @@ GumpNumberBar::GumpNumberBar()
 	m_maxAmount = 20;
 
 	m_gui.m_Font = g_SmallFont;
-	m_gui.SetLayout(253, 170, 220, 150, g_DrawScale, Gui::GUIP_USE_XY);
+	m_gui.SetLayout(g_Engine->LayoutX() + 253, g_Engine->LayoutY() + 170, 220, 150, g_DrawScale, Gui::GUIP_USE_XY);
 	m_gui.AddSprite(1004, 0, 0, g_gumpNumberBarBackground);
 	m_gui.AddIconButton(1005, 2, -2, g_gumpCheckmarkUp, g_gumpCheckmarkDown, g_gumpCheckmarkUp, "", g_SmallFont.get(), Color{255, 255, 255, 255}, 1, 0, 1, false);
 	m_gui.AddIconButton(1006, 24, 5, g_gumpNumberBarLeftArrow, g_gumpNumberBarLeftArrow, g_gumpNumberBarLeftArrow, "", g_SmallFont.get(), Color{255, 255, 255, 255}, 1, 0, 1, false);

@@ -16,7 +16,8 @@ Everything players have reported, from every source, in one place.
   2026-12-30. Names from there start with u/.
 - Not read: Discord, Patreon, email.
 
-**Status:** *Open* = nothing done yet. *Fixed, not released* = fixed since the 0.4.0 download.
+**Status:** *Open* = nothing done yet. *Fixed in 0.4.01* = in the download released
+2026-12-30. *Fixed, not released* = fixed since the newest download.
 *Promised* = Anthony told the player it would be done.
 *Fix ready* = somebody has sent a pull request (PR). "Merges cleanly" means git finds no conflicts
 with the last commit. PRs #101, #103, #104 and #105 were read, built and tested together on 2026-12-30;
@@ -37,18 +38,19 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 
 | # | Task | Difficulty | Why |
 |---|---|---|---|
-| 6, 7, 32, 35, 52, 53 | Inamo; walking with the right mouse button; Avatar's name lost after loading; walking on the spot during conversations; the bedroll; sleeping and food | Done | Only needs releasing |
+| 6, 7, 32, 35, 52, 53 | Inamo; walking with the right mouse button; Avatar's name lost after loading; walking on the spot during conversations; the bedroll; sleeping and food | Done | Released in 0.4.01 |
 | 50 | Crash on the road north of Trinsic | Unknown | Not reproduced; needs the player's save or log. Could be a small fix once found |
 | 51 | Crash when closing a door | Unknown | Not reproduced either |
-| 1 | Clicking on small things and on characters | Medium | Test the mouse against the picture instead of a box. Has to work for flat, standing and 3D objects, without breaking clicks behind walls |
-| 54 | Trinsic inn: room door won't unlock | Medium (?) | The key and the door work when tested directly, so probably part of item 1 |
-| 3 | List of resolutions | Easy | Offer the monitor's own sizes |
-| 2 | Screens that aren't 16:9 | Medium | One menu scale is used in about 150 places. Keeping the menus 16:9 and centered over a full-width world avoids changing most of them |
-| 34 | Dim full screen with HDR on Windows | Easy | Patch exists; do it with item 2. Needs a Windows HDR screen to check |
-| 8, 9 | Camera rotation and zoom speed | Easy | Make the unused `engine.cfg` settings work, add them to Options |
+| 1 | Clicking on small things and on characters | Done | Only needs releasing |
+| 54 | Trinsic inn: room door won't unlock | Medium (?) | The key and the door work when tested directly, so probably the same cause as item 1, which is fixed. Try it by hand |
+| 3 | List of resolutions | Done | Only needs releasing |
+| 2 | Screens that aren't 16:9 | Done | Only needs releasing |
+| 34 | Dim full screen with HDR on Windows | Done | Needs releasing, and a try on a Windows HDR screen |
+| 8 | Camera rotation speed | Done | Only needs releasing |
+| 9 | Mouse wheel zoom speed | Easy | Make the unused `camera_zoom_speed` setting work |
 | 10 | Number and arrow keys in conversations | Easy | One screen; PR #48 shows how |
 | 55 | Checkerboard shadows under characters | Easy | One small picture to replace, plus soft edges |
-| 56 | Zooming out further | Easy | The limit is already a setting in `engine.cfg`; add it to Options with a warning about speed |
+| 56 | Zooming out further | Not planned | Anthony's decision: showing too much spoils the immersion, and it costs speed |
 | 37 | Crash in MinGW builds | Easy | One line |
 | 36 | Arcadion's mirror colors | Easy | Special case for one shape |
 
@@ -67,7 +69,7 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 | 15 | Headaches and nausea | Medium (?) | Ask the player what sets it off, then offer options |
 | 14 | Real-time combat hard to read | Medium | Needs a design decision first |
 | 17 | Combat too easy | Medium | A difficulty setting; the combat code has a place for one but nothing uses it |
-| 39 | Spoken dialogue, PR #101 | Medium | Already written; about 1,900 lines to review, and a decision about AI voices |
+| 39 | Spoken dialogue, PR #101 | On hold | Anthony, 2026-12-30: no AI-generated content in this project. The menu translations in the same PR are separate (item 12) |
 
 ### 3. Bigger features
 
@@ -117,36 +119,36 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 
 | # | Issue | Reported by | Status | What the code shows |
 |---|---|---|---|---|
-| 1 | **Clicking on things is hard.** The key in the Trinsic stables took 10 tries; feeding companions only works on one square instead of the whole character; the camera has to be rotated to pick things up. One player on Linux gave up after 30 minutes over this. | @Maximum-Ws, @Pulse-10101, u/landingwinglet9316 (the same key) | Open. **Promised: a patch "next week"** | The mouse is tested against each object's box, not its picture (`U7Object::PickXYZ`), and the nearest box wins. That would explain both complaints. Not reproduced yet. |
-| 2 | **Screens that aren't 16:9 aren't supported.** Ultrawide (3440x1440) is never offered in Options; set by hand in `engine.cfg`, the menus don't line up with the mouse. Another player has a 16:10 screen (2560x1600). | @cjen1959, RazMTL (#107) | Open. **Promised: a patch** | Options only offers multiples of 640x360, and the menu scale is worked out from the height alone, so any screen that isn't 16:9 goes wrong. |
-| 3 | **The list of resolutions changes depending on which one you're on.** | @cjen1959 | Open | Each step adds or subtracts 1 from the current scale, so starting from an in-between size gives a different list. It also checks only the monitor's width, so it can offer a size that is too tall. |
+| 1 | **Clicking on things is hard.** The key in the Trinsic stables took 10 tries; feeding companions only works on one square instead of the whole character; the camera has to be rotated to pick things up. One player on Linux gave up after 30 minutes over this. | @Maximum-Ws, @Pulse-10101, u/landingwinglet9316 (the same key) | Fixed, not released. **Promised: a patch "next week"** | The body's box covered the whole key at the starting camera angle and four of the seven others. Clicks now test the picture or model instead of the box, flat scenery (blood, carpets, the body) gives way to what lies on it, and things that can be picked up have a few pixels of margin. Clicks also go through the see-through hole in walls. |
+| 2 | **Screens that aren't 16:9 aren't supported.** Ultrawide (3440x1440) is never offered in Options; set by hand in `engine.cfg`, the menus don't line up with the mouse. Another player has a 16:10 screen (2560x1600). | @cjen1959, RazMTL (#107) | Fixed, not released. **Promised: a patch** | The menus' canvas now takes the screen's shape (860x360 on an ultrawide, 640x400 at 16:10), so the mouse lines up and nothing is stretched. Panels stay at the edges or in the middle, and wide or tall screens see more of the world. Full screen always uses the monitor's own size; a lower resolution only makes the 3D view coarser. |
+| 3 | **The list of resolutions changes depending on which one you're on.** | @cjen1959 | Fixed, not released | Options now has a fixed list: the usual sizes that fit the monitor both ways and have its shape, plus the monitor's own size, and in a window the 16:9 sizes too. Before, each step added or subtracted 1 from the current scale, so starting from an in-between size gave a different list. It also checked only the monitor's width, so it can offer a size that is too tall. |
 | 4 | **The sea is silent** outside Trinsic. | @Pulse-10101 | Open | The engine can loop a sound on an object, and fountains and moongates do, but nothing starts one for the surf. Exult's table has surf as sound 49, which we have, and also lists bubbles, slimes and the generators. |
 | 5 | **Characters don't sit properly on furniture.** | @wiglord | Open | Seen in the trailer. Not looked into yet. |
-| 6 | **The dead gargoyle (Inamo) is missing** from the Trinsic stables. | @Pulse-10101, RazMTL (#107) | Fixed, not released | Saves made with 0.4.0 have already lost him; a new game is needed. |
-| 7 | **Holding the right mouse button doesn't walk,** and walking speed doesn't depend on how far the mouse is from the Avatar. One of the players is disabled and finds the keyboard difficult. | Paulyboy69 (#106), @mynameisawesomeman | Fixed, not released. **Promised** | Hold the right mouse button; the arrow's length sets the speed. |
-| 32 | **The Avatar's name turns into Victor or Victoria after loading a save,** and saving again keeps the wrong name. | bigbill003 (#102), confirmed by eaudetcobello | Fixed, not released (PR #104) | A save that was already made with the wrong name keeps it. |
+| 6 | **The dead gargoyle (Inamo) is missing** from the Trinsic stables. | @Pulse-10101, RazMTL (#107) | Fixed in 0.4.01 | Saves made with 0.4.0 have already lost him; a new game is needed. |
+| 7 | **Holding the right mouse button doesn't walk,** and walking speed doesn't depend on how far the mouse is from the Avatar. One of the players is disabled and finds the keyboard difficult. | Paulyboy69 (#106), @mynameisawesomeman | Fixed in 0.4.01. **Promised** | Hold the right mouse button; the arrow's length sets the speed. |
+| 32 | **The Avatar's name turns into Victor or Victoria after loading a save,** and saving again keeps the wrong name. | bigbill003 (#102), confirmed by eaudetcobello | Fixed in 0.4.01 (PR #104) | A save that was already made with the wrong name keeps it. |
 | 33 | **The ground is black on some AMD graphics cards under Linux,** with large grey or blue blocks. | patmansk (#99) | Open | Reported against builds from before 0.4.0. A 0.4.0 player says it runs well on a Steam Deck, which also has AMD graphics, so ask patmansk to try 0.4.0. They offered to test fixes. |
-| 34 | **Full screen is dim on Windows when HDR is on.** | bigbill003 (#102) | Patch in the issue, not a PR | The patch uses a borderless window instead. It keeps the picture 16:9 with the desktop showing around it, so do it together with item 2. |
-| 35 | **Characters keep walking on the spot during conversations.** | eaudetcobello (#103) | Fixed, not released (PR #103) | |
+| 34 | **Full screen is dim on Windows when HDR is on.** | bigbill003 (#102) | Fixed, not released, not tried on a Windows HDR screen | Full screen on Windows is now a borderless window, as in bigbill003's patch, but filling the whole screen. |
+| 35 | **Characters keep walking on the spot during conversations.** | eaudetcobello (#103) | Fixed in 0.4.01 (PR #103) | |
 | 36 | **Arcadion's mirror flickers blue instead of fire colors.** | gapfrey (#78) | Open | White is used by both the water and fire colors, and the engine picks water. The issue suggests a fix for that one shape. |
 | 37 | **Crash while loading in some home-made Windows builds** (MinGW). The official build is fine. | bigbill003 (#102) | Open, small fix | `Hash01(int, int)` in `WeatherSystem.cpp` overflows signed numbers. |
 | 50 | **Crash on the way north from Trinsic to Paws,** just after passing the Fellowship. | u/FewEqual8736 | Open. Anthony asked them to join the Discord | Not reproduced: the test game went north there twice in full, by day, without a crash. It jumped along the road rather than walking, so fights and long walks weren't covered. |
 | 51 | **Crash when closing a door,** once. | u/jackstalke | Open | Not reproduced: every door found in Trinsic was opened and closed twice. Ask which door, and for `runlog.txt`. |
-| 52 | **The bedroll disappears** when double-clicked on the ground. | u/jackstalke | Fixed, not released | It is laid out as a bed if there is room, slept in, and rolled up again. A bedroll already lost in a save stays lost. |
-| 53 | **No way to rest and heal.** | u/jackstalke | Fixed, not released | Beds and bedrolls work. Party members with 10 or more food heal, and food now counts: everyone starts with 18, eating fills them, and older saves are raised to 18. Each says once when they get hungry; nobody starves. Options has "Auto-eat on rest". |
+| 52 | **The bedroll disappears** when double-clicked on the ground. | u/jackstalke | Fixed in 0.4.01 | It is laid out as a bed if there is room, slept in, and rolled up again. A bedroll already lost in a save stays lost. |
+| 53 | **No way to rest and heal.** | u/jackstalke | Fixed in 0.4.01 | Beds and bedrolls work. Party members with 10 or more food heal, and food now counts: everyone starts with 18, eating fills them, and older saves are raised to 18. Each says once when they get hungry; nobody starves. Options has "Auto-eat on rest". |
 | 54 | **The bedroom door at the Trinsic inn won't unlock** after paying for a room. | u/jackstalke | Open | Both room doors unlock and open when the key is used on them by script. So the likely cause is choosing the door with the mouse (item 1), or the key Apollonia hands over. Not checked by hand yet. |
 
 ## Controls and options
 
 | # | Request | Asked for by | Status | What the code shows |
 |---|---|---|---|---|
-| 8 | **Slower or adjustable camera rotation (Q/E).** | @mynameisawesomeman, @Pulse-10101 | Open | The speed is fixed in the code. `engine.cfg` has `camera_rotate_*` settings, but nothing reads them. Dragging with the middle mouse button (not released yet) gives finer control. |
+| 8 | **Slower or adjustable camera rotation (Q/E).** | @mynameisawesomeman, @Pulse-10101 | Fixed, not released | The view was moved twice a frame, so it turned at about 375 degrees a second and stopped almost dead. It now turns at 150, glides to a stop when the key is let go, and Options (Gameplay tab) has sliders for turning and moving, 25% to 200%. |
 | 9 | **Adjustable mouse wheel zoom speed.** | @mynameisawesomeman | Open | Also fixed in the code; `camera_zoom_speed` in `engine.cfg` is not read either. |
 | 10 | **Number keys, or arrow keys and Enter, to pick conversation answers.** | @EditioCastigata | Open; old PR #48 does the number keys | The conversation screen only handles Escape. PR #48 (July 2025, richardszalay) no longer merges cleanly, but it is only about ten lines. |
 | 11 | **Choose the dialogue font and color, or the original font.** | @mynameisawesomeman, @MichaelPohoreski | Open. Others like the new font for being readable, so offer both | |
 | 12 | **Choose the language in the game.** Language packs for the original don't work. | @NeonayIndoril, patmansk, @Ype, @commercial-center6183 (French) | Partly there. Somebody was working on a Russian translation in May. **Promised: Anthony will look at patmansk's PRs "next week"** (written December 25) | The engine supports `language = xx` in `engine.cfg` (PR #98, merged), but no translations ship with it and Options has no setting. Translated menus and item names (PR #100) are closed but are also part of PR #101. |
 | 13 | **Controller support.** | @tannimdragon5745 (for co-op) | Open. **Promised: "coming soon"** | |
-| 56 | **Zoom out further,** especially at high resolutions. Editing the settings didn't help much. | u/Nyarlathotep-1 | Open. Anthony said the limit is there for speed | `camera_far_limit` in `engine.cfg` (36) sets it. |
+| 56 | **Zoom out further,** especially at high resolutions. Editing the settings didn't help much. | u/Nyarlathotep-1 | Not planned (Anthony, 2026-12-30): it spoils the immersion and costs speed | `camera_far_limit` in `engine.cfg` (36) sets it. |
 
 ## Gameplay and visuals
 
@@ -173,7 +175,7 @@ Ratings marked (?) are guesses until somebody has looked closer. The numbers mat
 | 21 | World editor for players | @hpholland, @sirellyn | **Promised: "eventually there will be a full World Editor"** |
 | 22 | Local co-op with controllers | @tannimdragon5745 | Open |
 | 23 | VR | @ronangarey7327 | Open |
-| 39 | Spoken dialogue, made on the player's own computer; off by default | patmansk (#101) | **PR #101 ready to review,** merges cleanly; about 1,900 new lines. It makes voices with AI, so see item 29 |
+| 39 | Spoken dialogue, made on the player's own computer; off by default | patmansk (#101) | **On hold:** the voices are made with AI, and the project uses no AI-generated content. The PR also holds the menu translations, which are wanted (item 12) |
 | 40 | Soft shadows in corners (ambient occlusion) | rsaarelm (#23) | Open since March 2025 |
 | 58 | Real light and shadows; joining up with the Britannia Relit project | u/jael182, u/-dag- | Open, not answered |
 

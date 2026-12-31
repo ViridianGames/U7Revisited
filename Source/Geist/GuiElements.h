@@ -251,6 +251,7 @@ public:
 	int m_Value;
 	int m_ValueRange;
 	bool m_Selected = false;
+	bool m_Dragging = false;   // the button went down on this bar and is still held
 
 	int m_SpurLocation;
 

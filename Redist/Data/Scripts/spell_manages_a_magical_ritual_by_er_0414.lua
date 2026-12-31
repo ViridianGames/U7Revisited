@@ -3,7 +3,7 @@ function spell_manages_a_magical_ritual_by_er_0414(eventid, objectref, arg1)
     local var_0000, var_0001
 
     start_conversation()
-    switch_talk_to(1, 286) --- Guess: Switches dialogue to Erethian
+    switch_talk_to(286, 1) --- Guess: Switches dialogue to Erethian
     add_dialogue("@A look of grim determination comes to Erethian's lined features. He pushes up his sleeves like a blacksmith about to shoe a high strung horse,@")
     add_dialogue("\"Careful, now.\" The old mage says solicitously, \"The powers I am about to release are capricious and fickle. I wouldst not like to see something untoward happen to thee.\"")
     if not get_flag(3) then

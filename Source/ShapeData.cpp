@@ -2240,6 +2240,347 @@ void ShapeData::Draw(const Vector3& pos, float angle, Color color, Vector3 scali
 	}
 }
 
+///////////////////////////////////////////////////////////////////////////
+//  CLICKING ON WHAT IS DRAWN
+//  Each test undoes the placement the matching case of Draw uses.
+///////////////////////////////////////////////////////////////////////////
+
+namespace
+{
+	// Below this the world shaders throw a pixel away (alphaDiscard's cutoff).
+	constexpr int kSolidAlpha = 128;
+
+	// `solid(x, y)` tells whether a pixel is drawn.
+	template <typename Solid>
+	bool SolidNear(int width, int height, float u, float v, int pad, Solid solid)
+	{
+		const int px = static_cast<int>(floorf(u * width));
+		const int py = static_cast<int>(floorf(v * height));
+		for (int y = std::max(0, py - pad); y <= std::min(height - 1, py + pad); ++y)
+			for (int x = std::max(0, px - pad); x <= std::min(width - 1, px + pad); ++x)
+				if (solid(x, y))
+					return true;
+		return false;
+	}
+
+	// Distance along the ray to a triangle, or a negative number. raylib's own test
+	// gives up on very small triangles, and big models are often small ones scaled up.
+	// `u` and `v` are how far along ab and ac the point is.
+	float RayTriangle(const Vector3& origin, const Vector3& dir, const Vector3& a, const Vector3& b, const Vector3& c,
+		float& u, float& v)
+	{
+		const Vector3 e1 = Vector3Subtract(b, a);
+		const Vector3 e2 = Vector3Subtract(c, a);
+		const Vector3 p = Vector3CrossProduct(dir, e2);
+		const float det = Vector3DotProduct(e1, p);
+		if (fabsf(det) < 1e-12f)
+			return -1.0f;
+		const float inv = 1.0f / det;
+		const Vector3 t = Vector3Subtract(origin, a);
+		u = Vector3DotProduct(t, p) * inv;
+		if (u < 0.0f || u > 1.0f)
+			return -1.0f;
+		const Vector3 q = Vector3CrossProduct(t, e1);
+		v = Vector3DotProduct(dir, q) * inv;
+		if (v < 0.0f || u + v > 1.0f)
+			return -1.0f;
+		return Vector3DotProduct(e2, q) * inv;
+	}
+
+	bool RayMeetsBox(const Vector3& origin, const Vector3& dir, const BoundingBox& box)
+	{
+		const float o[3] = { origin.x, origin.y, origin.z };
+		const float d[3] = { dir.x, dir.y, dir.z };
+		const float lo[3] = { box.min.x, box.min.y, box.min.z };
+		const float hi[3] = { box.max.x, box.max.y, box.max.z };
+		float t0 = 0.0f;
+		float t1 = 1e30f;
+		for (int i = 0; i < 3; ++i)
+		{
+			if (fabsf(d[i]) < 1e-12f)
+			{
+				if (o[i] < lo[i] || o[i] > hi[i])
+					return false;
+				continue;
+			}
+			float a = (lo[i] - o[i]) / d[i];
+			float b = (hi[i] - o[i]) / d[i];
+			if (a > b)
+				std::swap(a, b);
+			t0 = std::max(t0, a);
+			t1 = std::min(t1, b);
+			if (t0 > t1)
+				return false;
+		}
+		return true;
+	}
+}
+
+bool ImageSolidAt(const Image& image, float u, float v, int pad)
+{
+	if (image.data == nullptr || image.width <= 0 || image.height <= 0)
+		return true; // Nothing to look at: count the whole card.
+	return SolidNear(image.width, image.height, u, v, pad,
+		[&](int x, int y) { return GetImageColor(image, x, y).a >= kSolidAlpha; });
+}
+
+bool TextureSolidAt(const Texture& texture, float u, float v, int pad)
+{
+	struct Mask
+	{
+		int width = 0;
+		int height = 0;
+		std::vector<bool> solid;
+	};
+	static std::unordered_map<unsigned int, Mask> s_masks;
+
+	if (texture.id == 0 || texture.width <= 0 || texture.height <= 0)
+		return true;
+	Mask& mask = s_masks[texture.id];
+	if (mask.width != texture.width || mask.height != texture.height)
+	{
+		mask.width = texture.width;
+		mask.height = texture.height;
+		mask.solid.assign(static_cast<size_t>(texture.width) * texture.height, true);
+		Image image = LoadImageFromTexture(texture);
+		if (image.data != nullptr)
+		{
+			for (int y = 0; y < image.height; ++y)
+				for (int x = 0; x < image.width; ++x)
+					mask.solid[static_cast<size_t>(y) * image.width + x] = GetImageColor(image, x, y).a >= kSolidAlpha;
+			UnloadImage(image);
+		}
+	}
+	return SolidNear(mask.width, mask.height, u, v, pad,
+		[&](int x, int y) { return mask.solid[static_cast<size_t>(y) * mask.width + x]; });
+}
+
+bool RayHitsBillboard(const Ray& ray, const Vector3& center, const Vector2& size, float rotation,
+	int pictureWidth, int pictureHeight, float pad, float& distance, float& u, float& v)
+{
+	if (pictureWidth <= 0 || pictureHeight <= 0)
+		return false;
+	// raylib 5.0 draws the card size.x times the picture's width/height wide.
+	const float width = size.x * static_cast<float>(pictureWidth) / static_cast<float>(pictureHeight);
+	const float height = size.y;
+	if (width <= 0.0f || height <= 0.0f)
+		return false;
+
+	const Matrix view = GetCameraMatrix(g_camera);
+	const Vector3 right = Vector3Normalize(Vector3{ view.m0, view.m4, view.m8 });
+	const Vector3 up{ 0, 1, 0 };
+	const Vector3 normal = Vector3CrossProduct(right, up);
+	const float along = Vector3DotProduct(ray.direction, normal);
+	if (fabsf(along) < 1e-5f)
+		return false;
+	const float t = Vector3DotProduct(Vector3Subtract(center, ray.position), normal) / along;
+	if (t < 0.0f)
+		return false;
+
+	const Vector3 hit = Vector3Subtract(Vector3Add(ray.position, Vector3Scale(ray.direction, t)), center);
+	const float hx = Vector3DotProduct(hit, right);
+	const float hy = hit.y;
+	// The card is turned anticlockwise by `rotation`: turn the point back.
+	const float turn = rotation * DEG2RAD;
+	const float x = hx * cosf(turn) + hy * sinf(turn);
+	const float y = -hx * sinf(turn) + hy * cosf(turn);
+	if (fabsf(x) > width * 0.5f + pad || fabsf(y) > height * 0.5f + pad)
+		return false;
+	u = x / width + 0.5f;
+	v = 0.5f - y / height;
+	distance = t;
+	return true;
+}
+
+bool ShapeData::RayHitsFlatModel(const Ray& ray, const Vector3& finalPos, float rotation, const Vector3& scale,
+	int padPixels, float& distance) const
+{
+	if (scale.x <= 0.0f || scale.z <= 0.0f || fabsf(ray.direction.y) < 1e-5f)
+		return false;
+	const float t = (finalPos.y - ray.position.y) / ray.direction.y;
+	if (t < 0.0f)
+		return false;
+	const float dx = ray.position.x + ray.direction.x * t - finalPos.x;
+	const float dz = ray.position.z + ray.direction.z * t - finalPos.z;
+	// DrawModelEx turns about +Y: x' = x cos + z sin, z' = -x sin + z cos. Undo it.
+	const float turn = rotation * DEG2RAD;
+	const float x = dx * cosf(turn) - dz * sinf(turn);
+	const float z = dx * sinf(turn) + dz * cosf(turn);
+	// flat.obj covers x [0, scale.x] and z [-scale.z, 0], the picture's top at -scale.z.
+	const float u = x / scale.x;
+	const float v = 1.0f + z / scale.z;
+	const float pad = padPixels / 8.0f;
+	if (u < -pad / scale.x || u > 1.0f + pad / scale.x || v < -pad / scale.z || v > 1.0f + pad / scale.z)
+		return false;
+	if (m_texture != nullptr && m_drawType != ShapeDrawType::OBJECT_DRAW_ANIMFLAT
+		&& !ImageSolidAt(m_texture->m_Image, u, v, padPixels))
+		return false;
+	distance = t;
+	return true;
+}
+
+bool ShapeData::RayHitsAsFlat(const Ray& ray, const Vector3& pos, bool centerOnPos, int padPixels, float& distance)
+{
+	// Same sizes and placement as DrawAsFlat.
+	const Vector2 size = GetFlatSize();
+	if (size.x <= 0.0f || size.y <= 0.0f)
+		return false;
+	const Vector3 savedDims = m_Dims;
+	m_Dims = Vector3{ size.x, 0.0f, size.y };
+	Vector3 finalPos{};
+	Vector3 scale{};
+	float rotation = 0.0f;
+	if (centerOnPos)
+		GetCenteredFlatTransform(pos, Vector3{ 1, 1, 1 }, finalPos, scale);
+	else
+		GetFlatDrawTransform(pos, 0.0f, Vector3{ 1, 1, 1 }, finalPos, scale, rotation);
+	m_Dims = savedDims;
+	return RayHitsFlatModel(ray, finalPos, rotation, scale, padPixels, distance);
+}
+
+bool ShapeData::RayHitsMesh(const Ray& ray, const Vector3& pos, const Vector3& instanceScale, float instanceYaw,
+	float& distance)
+{
+	Model& model = m_customMesh->GetModel();
+
+	// A skinned model's current pose is in animVertices.
+	auto verticesOf = [](const Mesh& mesh) { return mesh.animVertices != nullptr ? mesh.animVertices : mesh.vertices; };
+
+	if (m_pickMeshModel != &model)
+	{
+		bool any = false;
+		for (int i = 0; i < model.meshCount; ++i)
+		{
+			if (model.meshes[i].vertices == nullptr)
+				continue;
+			const BoundingBox box = GetMeshBoundingBox(model.meshes[i]);
+			m_pickMeshBox.min = any ? Vector3Min(m_pickMeshBox.min, box.min) : box.min;
+			m_pickMeshBox.max = any ? Vector3Max(m_pickMeshBox.max, box.max) : box.max;
+			any = true;
+		}
+		// Room for an animated model to move in.
+		const Vector3 size = Vector3Subtract(m_pickMeshBox.max, m_pickMeshBox.min);
+		const float room = std::max({ size.x, size.y, size.z }) * (m_customMesh->CanApplySkeletalAnimation() ? 0.5f : 0.01f);
+		m_pickMeshBox.min = Vector3SubtractValue(m_pickMeshBox.min, room);
+		m_pickMeshBox.max = Vector3AddValue(m_pickMeshBox.max, room);
+		m_pickMeshModel = &model;
+	}
+
+	// The matrix DrawModelEx uses. The ray goes the other way, into the model's
+	// own space; its direction isn't normalized there, so distances along it stay
+	// world distances.
+	const Vector3 scale{ m_Scaling.x * instanceScale.x, m_Scaling.y * instanceScale.y, m_Scaling.z * instanceScale.z };
+	if (scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f)
+		return false;
+	const Vector3 at = Vector3Add(pos, m_TweakPos);
+	Matrix place = MatrixMultiply(
+		MatrixMultiply(MatrixScale(scale.x, scale.y, scale.z),
+			MatrixRotate(Vector3{ 0, 1, 0 }, (m_rotation + instanceYaw) * DEG2RAD)),
+		MatrixTranslate(at.x, at.y, at.z));
+	Matrix own = model.transform;
+	if (HasSpin())
+		own = MatrixMultiply(GetSpinMatrix(model), own);
+	const Matrix back = MatrixInvert(MatrixMultiply(own, place));
+	const Vector3 origin = Vector3Transform(ray.position, back);
+	const Vector3 dir = Vector3Subtract(Vector3Transform(Vector3Add(ray.position, ray.direction), back), origin);
+	if (!RayMeetsBox(origin, dir, m_pickMeshBox))
+		return false;
+
+	// These have clear texels that show what is behind them: a click goes through too.
+	const bool cutout = IsGlassCounterMesh(m_shape, m_frame) || IsBedCoverMesh(m_shape, m_frame);
+
+	float best = -1.0f;
+	for (int i = 0; i < model.meshCount; ++i)
+	{
+		const Mesh& mesh = model.meshes[i];
+		const float* vertices = verticesOf(mesh);
+		if (vertices == nullptr)
+			continue;
+		auto index = [&](int n) { return mesh.indices != nullptr ? static_cast<int>(mesh.indices[n]) : n; };
+		auto vertex = [&](int n) {
+			const int k = index(n);
+			return Vector3{ vertices[k * 3], vertices[k * 3 + 1], vertices[k * 3 + 2] };
+		};
+		auto isClear = [&](int n, float u, float v) {
+			if (!cutout || mesh.texcoords == nullptr || model.meshMaterial == nullptr)
+				return false;
+			const float* a = &mesh.texcoords[index(n * 3) * 2];
+			const float* b = &mesh.texcoords[index(n * 3 + 1) * 2];
+			const float* c = &mesh.texcoords[index(n * 3 + 2) * 2];
+			const float tx = a[0] + (b[0] - a[0]) * u + (c[0] - a[0]) * v;
+			const float ty = a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * v;
+			const Texture& texture = model.materials[model.meshMaterial[i]].maps[MATERIAL_MAP_DIFFUSE].texture;
+			return !TextureSolidAt(texture, tx - floorf(tx), ty - floorf(ty));
+		};
+		for (int n = 0; n < mesh.triangleCount; ++n)
+		{
+			float u = 0.0f;
+			float v = 0.0f;
+			const float t = RayTriangle(origin, dir, vertex(n * 3), vertex(n * 3 + 1), vertex(n * 3 + 2), u, v);
+			if (t > 0.0f && (best < 0.0f || t < best) && !isClear(n, u, v))
+				best = t;
+		}
+	}
+	if (best < 0.0f)
+		return false;
+	distance = best;
+	return true;
+}
+
+bool ShapeData::RayHitsDrawn(const Ray& ray, const Vector3& pos, float angle, const Vector3& instanceScale,
+	float instanceYaw, const BoundingBox& box, float& distance)
+{
+	if (!m_isValid)
+		return false;
+
+	switch (m_drawType)
+	{
+	case ShapeDrawType::OBJECT_DRAW_ANIMFLAT:
+	case ShapeDrawType::OBJECT_DRAW_FLAT:
+	{
+		Vector3 finalPos{};
+		Vector3 scale{};
+		float rotation = 0.0f;
+		GetFlatDrawTransform(pos, angle + instanceYaw, instanceScale, finalPos, scale, rotation);
+		return RayHitsFlatModel(ray, finalPos, rotation, scale, 0, distance);
+	}
+
+	case ShapeDrawType::OBJECT_DRAW_BILLBOARD:
+	{
+		if (m_texture == nullptr)
+			return false;
+		Vector3 center = Vector3Add(pos, m_TweakPos);
+		center.x += 0.5f;
+		center.y += m_Dims.y * 0.60f;
+		center.z += 0.5f;
+		const Vector2 size{ m_Dims.x * m_Scaling.x * instanceScale.x, m_Dims.y * m_Scaling.y * instanceScale.y };
+		float u = 0.0f;
+		float v = 0.0f;
+		return RayHitsBillboard(ray, center, size, 315.0f + m_rotation,
+				m_texture->m_Texture.width, m_texture->m_Texture.height, 0.0f, distance, u, v)
+			&& ImageSolidAt(m_texture->m_Image, u, v);
+	}
+
+	case ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH:
+	case ShapeDrawType::OBJECT_DRAW_CUSTOM_MESH_DEFER:
+		if (m_customMesh != nullptr && !IsFlagClothShape(m_shape))
+			return RayHitsMesh(ray, pos, instanceScale, instanceYaw, distance);
+		break;
+
+	case ShapeDrawType::OBJECT_DRAW_CUBOID:
+		break;
+
+	default:
+		return false;
+	}
+
+	const RayCollision hit = GetRayCollisionBox(ray, box);
+	if (!hit.hit)
+		return false;
+	distance = hit.distance;
+	return true;
+}
+
 void ShapeData::SetTextureForMeshFromSideData(CuboidSides side)
 {
 	switch (m_sideTextures[static_cast<int>(side)])
