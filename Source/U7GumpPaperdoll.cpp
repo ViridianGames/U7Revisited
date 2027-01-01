@@ -1054,14 +1054,21 @@ U7Object* GumpPaperdoll::GetObjectUnderMousePointer()
 
 bool GumpPaperdoll::IsMouseOverSolidPixel(Vector2 mousePos)
 {
+	// Convert mouse position to local paperdoll coordinates
+	const float localX = mousePos.x - m_gui.m_Pos.x;
+	const float localY = mousePos.y - m_gui.m_Pos.y;
+
+	// Must be inside the paperdoll itself. The sheet holds the other gumps too, so
+	// without this the Equip panel claimed half the screen, wherever some other
+	// gump's picture would have been.
+	if (localX < 0 || localY < 0 ||
+		localX >= m_data.m_textureSize.x || localY >= m_data.m_textureSize.y)
+		return false;
+
 	// Check if over solid background pixel (transparent areas let world clicks through)
 	const Image* img = GetCachedGuiImage(GUMPS_TEXTURE_PATH);
 	if (!img || img->data == nullptr)
 		return true;
-
-	// Convert mouse position to local paperdoll coordinates
-	const float localX = mousePos.x - m_gui.m_Pos.x;
-	const float localY = mousePos.y - m_gui.m_Pos.y;
 
 	const int texX = int(m_data.m_texturePos.x + localX);
 	const int texY = int(m_data.m_texturePos.y + localY);
